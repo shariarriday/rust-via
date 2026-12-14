@@ -57,7 +57,7 @@
   <AppHeader {controller} {toasts} />
   <main>
     {#if controller.connection.status === 'ready'}
-      <Workspace {controller} {toasts} {confirm} {registry} />
+      <Workspace {controller} {toasts} {confirm} {registry} {native} />
     {:else}
       <ConnectScreen {controller} desktop={native !== null} {plugged} onconnect={connect} />
     {/if}

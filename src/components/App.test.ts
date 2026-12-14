@@ -43,6 +43,10 @@ describe('App', () => {
     render(App, { props: { native } });
     expect(await screen.findByTestId('key-0-0')).toBeInTheDocument();
     expect(screen.queryByText('Demo')).not.toBeInTheDocument();
+
+    // Per-app profiles live in the desktop app's Rust core.
+    await fireEvent.click(screen.getByRole('tab', { name: 'Profiles' }));
+    expect(await screen.findByRole('navigation', { name: 'Profiles' })).toBeInTheDocument();
   });
 
   it('follows the keyboard being unplugged and plugged back in', async () => {

@@ -3,9 +3,11 @@
   import KeymapTab from './keymap/KeymapTab.svelte';
   import LightingTab from './lighting/LightingTab.svelte';
   import MacrosTab from './macros/MacrosTab.svelte';
+  import ProfilesTab from './profiles/ProfilesTab.svelte';
   import KeyTesterTab from './tester/KeyTesterTab.svelte';
   import SettingsTab from './settings/SettingsTab.svelte';
   import type { DefinitionRegistry } from '$lib/definition/registry';
+  import type { Native } from '$lib/native';
   import type { ConfirmStore } from '$lib/state/confirm.svelte';
   import type { KeyboardController } from '$lib/state/keyboard-controller.svelte';
   import type { ToastStore } from '$lib/state/toasts.svelte';
@@ -15,16 +17,19 @@
     toasts: ToastStore;
     confirm: ConfirmStore;
     registry: DefinitionRegistry;
+    /** The desktop app's Rust core; per-app profiles need it. */
+    native: Native | null;
   }
 
-  let { controller, toasts, confirm, registry }: Props = $props();
+  let { controller, toasts, confirm, registry, native }: Props = $props();
 
-  type TabId = 'keymap' | 'lighting' | 'macros' | 'tester' | 'settings';
+  type TabId = 'keymap' | 'lighting' | 'macros' | 'profiles' | 'tester' | 'settings';
 
   const ICONS: Record<TabId, IconName> = {
     keymap: 'keyboard',
     lighting: 'lighting',
     macros: 'macros',
+    profiles: 'profiles',
     tester: 'tester',
     settings: 'settings',
   };
@@ -38,6 +43,7 @@
         visible: (controller.definition?.menus.length ?? 0) > 0,
       },
       { id: 'macros', label: 'Macros', visible: (controller.info?.macroCount ?? 0) > 0 },
+      { id: 'profiles', label: 'Profiles', visible: native !== null },
       { id: 'tester', label: 'Key tester', visible: true },
       { id: 'settings', label: 'Settings', visible: true },
     ].filter((tab) => tab.visible) as { id: TabId; label: string }[],
@@ -83,6 +89,8 @@
     <LightingTab {controller} />
   {:else if current === 'macros'}
     <MacrosTab {controller} {toasts} {confirm} />
+  {:else if current === 'profiles' && native}
+    <ProfilesTab {controller} {native} {toasts} {confirm} />
   {:else if current === 'tester'}
     <KeyTesterTab {controller} />
   {:else}

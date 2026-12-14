@@ -40,6 +40,8 @@ impl Mods {
 
 impl Key {
     #[cfg(target_os = "linux")]
+    pub const LCTRL: Key = Key(0xE0);
+    #[cfg(target_os = "linux")]
     pub const LSHIFT: Key = Key(0xE1);
     #[cfg(any(windows, test))]
     pub const ENTER: Key = Key(0x28);

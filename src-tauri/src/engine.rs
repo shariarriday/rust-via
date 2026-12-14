@@ -22,6 +22,17 @@ pub enum Step {
     Text(String),
     Wait(Duration),
     Run(String),
+    /// Taps a key that does nothing, so releasing Win or Alt alone does not
+    /// open the Start menu or a menu bar.
+    Mask,
+}
+
+/// Whether the steps can be carried out at once, inside the key handler:
+/// they neither wait nor start programs.
+pub fn instant(steps: &[Step]) -> bool {
+    !steps
+        .iter()
+        .any(|step| matches!(step, Step::Wait(_) | Step::Run(_)))
 }
 
 /// What became of a key that is held down.
@@ -36,6 +47,9 @@ enum Held {
 pub struct Engine {
     profiles: Compiled,
     app: Option<String>,
+    /// While this app's own window is in front, profiles rest: keys pass and
+    /// the keyboard shows its own lighting, so it can be edited and recorded.
+    resting: bool,
     held: HashMap<Key, Held>,
 }
 
@@ -49,11 +63,18 @@ impl Engine {
         self.app = app;
     }
 
+    pub fn set_resting(&mut self, resting: bool) {
+        self.resting = resting;
+    }
+
     pub fn profile_name(&self) -> Option<&str> {
         self.profiles.profile_name(self.app.as_deref())
     }
 
     pub fn lighting(&self) -> Vec<Setting> {
+        if self.resting {
+            return Vec::new();
+        }
         self.profiles.lighting(self.app.as_deref())
     }
 
@@ -61,6 +82,26 @@ impl Engine {
     /// Whether any key could be changed, so keys need watching at all.
     pub fn wants_keys(&self) -> bool {
         self.profiles.has_bindings()
+    }
+
+    /// Forgets modifiers the system says are up: their release went to a
+    /// screen the keyboard hook cannot see, such as the lock screen.
+    #[cfg(any(windows, test))]
+    pub fn forget_released(&mut self, is_down: impl Fn(Key) -> bool) {
+        self.held.retain(|&key, held| {
+            let seen = match held {
+                Held::Passed => key,
+                Held::Remapped(target) => *target,
+                Held::Swallowed => return true,
+            };
+            seen.modifier().is_none() || is_down(seen)
+        });
+    }
+
+    /// Forgets every held key, such as when the keyboard is taken over or let go.
+    #[cfg(any(target_os = "linux", test))]
+    pub fn forget_held(&mut self) {
+        self.held.clear();
     }
 
     /// Handles a key going down (again, when held) or up. `None` lets it through
@@ -81,20 +122,32 @@ impl Engine {
                 Held::Swallowed => Some(Vec::new()),
             };
         }
-        let (held, steps) = match self.profiles.binding(self.app.as_deref(), self.mods(), key) {
+        let mods = self.mods();
+        let bound = match self.resting {
+            true => None,
+            false => self.profiles.binding(self.app.as_deref(), mods, key),
+        };
+        // A swallowed key leaves Win or Alt pressed and released alone.
+        let mask = (mods.0 & (Mods::WIN.0 | Mods::ALT.0) != 0).then_some(Step::Mask);
+        let (held, steps) = match bound {
             None => (Held::Passed, None),
             Some(Bound::Remap(target)) => (
                 Held::Remapped(*target),
                 Some(vec![Step::Key(*target, Press::Down)]),
             ),
-            Some(Bound::Run(command)) => (Held::Swallowed, Some(vec![Step::Run(command.clone())])),
+            Some(Bound::Run(command)) => (
+                Held::Swallowed,
+                Some(
+                    mask.into_iter()
+                        .chain([Step::Run(command.clone())])
+                        .collect(),
+                ),
+            ),
             Some(Bound::Macro(steps)) => {
                 // Let go of the shortcut's modifiers first, or "Ctrl+M" would type Ctrl+letters.
                 let release = self.held_modifiers().map(|m| Step::Key(m, Press::Up));
-                (
-                    Held::Swallowed,
-                    Some(release.chain(steps.iter().cloned()).collect()),
-                )
+                let steps = mask.into_iter().chain(release).chain(steps.iter().cloned());
+                (Held::Swallowed, Some(steps.collect()))
             }
         };
         self.held.insert(key, held);
@@ -223,6 +276,66 @@ mod tests {
             engine.on_key(k("F1"), true),
             Some(vec![Step::Run("calc".into())])
         );
+    }
+
+    #[test]
+    fn masks_win_and_alt_for_swallowed_keys() {
+        let mut engine = engine(
+            &[("Win+F1", Action::Run, "a"), ("Alt+F2", Action::Macro, "b")],
+            &[],
+        );
+        engine.on_key(k("LGUI"), true);
+        assert_eq!(
+            engine.on_key(k("F1"), true),
+            Some(vec![Step::Mask, Step::Run("a".into())])
+        );
+        engine.on_key(k("LGUI"), false);
+        engine.on_key(k("RALT"), true);
+        assert_eq!(
+            engine.on_key(k("F2"), true),
+            Some(vec![
+                Step::Mask,
+                Step::Key(k("RALT"), Press::Up),
+                Step::Text("b".into())
+            ])
+        );
+    }
+
+    #[test]
+    fn rests_while_its_own_window_is_in_front() {
+        let mut engine = engine(&[("F1", Action::Run, "help")], &[]);
+        engine.set_resting(true);
+        assert_eq!(engine.on_key(k("F1"), true), None);
+        assert_eq!(engine.on_key(k("F1"), false), None);
+        engine.set_resting(false);
+        assert_eq!(
+            engine.on_key(k("F1"), true),
+            Some(vec![Step::Run("help".into())])
+        );
+    }
+
+    #[test]
+    fn forgets_keys_released_out_of_sight() {
+        let mut engine = engine(&[("F1", Action::Run, "help")], &[]);
+        engine.on_key(k("LCTL"), true);
+        engine.on_key(k("A"), true);
+        // Ctrl's release went to the lock screen: F1 alone must still work.
+        engine.forget_released(|_| false);
+        assert_eq!(
+            engine.on_key(k("F1"), true),
+            Some(vec![Step::Run("help".into())])
+        );
+        // Ordinary keys stay, so their release is still recognised.
+        assert_eq!(engine.on_key(k("A"), true), None);
+        engine.forget_held();
+        assert_eq!(engine.on_key(k("F1"), false), None);
+    }
+
+    #[test]
+    fn tells_instant_steps_apart() {
+        assert!(instant(&[Step::Mask, Step::Text("a".into())]));
+        assert!(!instant(&[Step::Run("a".into())]));
+        assert!(!instant(&[Step::Wait(Duration::from_millis(1))]));
     }
 
     #[test]

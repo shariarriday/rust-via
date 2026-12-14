@@ -12,8 +12,8 @@ use windows_sys::Win32::System::Threading::{
     OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
 };
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
-    INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP,
-    KEYEVENTF_SCANCODE, KEYEVENTF_UNICODE, SendInput,
+    GetAsyncKeyState, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_EXTENDEDKEY,
+    KEYEVENTF_KEYUP, KEYEVENTF_SCANCODE, KEYEVENTF_UNICODE, SendInput,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     CallNextHookEx, GetForegroundWindow, GetMessageW, GetWindowThreadProcessId, HC_ACTION,
@@ -21,6 +21,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     WM_KEYDOWN, WM_SYSKEYDOWN,
 };
 
+use super::Problem;
 use crate::device::Connection;
 use crate::engine::{Engine, Press, Step};
 use crate::keys::Key;
@@ -86,6 +87,20 @@ impl Output {
     }
 }
 
+impl Output {
+    /// Taps virtual key 0xE8, which is unassigned: no app reacts to it, but
+    /// Windows no longer sees Win or Alt pressed and released alone.
+    pub fn mask(&mut self) {
+        send(&[vk_input(0xE8, 0), vk_input(0xE8, KEYEVENTF_KEYUP)]);
+    }
+}
+
+fn vk_input(vk: u16, flags: u32) -> INPUT {
+    let mut input = input(0, flags);
+    input.Anonymous.ki.wVk = vk;
+    input
+}
+
 fn scan_input(code: u16, up: bool) -> INPUT {
     let mut flags = KEYEVENTF_SCANCODE;
     if code >> 8 == 0xE0 {
@@ -124,19 +139,20 @@ fn send(inputs: &[INPUT]) {
 
 struct Hook {
     engine: Arc<Mutex<Engine>>,
-    steps: Sender<Vec<Step>>,
+    later: Sender<Vec<Step>>,
 }
 
 static HOOK: OnceLock<Hook> = OnceLock::new();
 
-/// Watches every key press and sends the steps of bound keys to `steps`.
+/// Watches every key press, carrying out what bound keys do.
 pub fn watch_keys(
     engine: Arc<Mutex<Engine>>,
     _keyboard: Arc<Connection>,
-    steps: Sender<Vec<Step>>,
+    later: Sender<Vec<Step>>,
+    problem: Problem,
 ) -> Output {
-    if HOOK.set(Hook { engine, steps }).is_ok() {
-        thread::spawn(|| {
+    if HOOK.set(Hook { engine, later }).is_ok() {
+        thread::spawn(move || {
             // SAFETY: the hook procedure has the required signature; the hook
             // only runs while this thread pumps messages, so it pumps forever.
             unsafe {
@@ -147,7 +163,8 @@ pub fn watch_keys(
                     0,
                 );
                 if hook.is_null() {
-                    eprintln!("key bindings are off: could not watch the keyboard");
+                    *lock(&problem) =
+                        Some("Key bindings are off: Windows refused to report key presses.".into());
                     return;
                 }
                 let mut msg: MSG = mem::zeroed();
@@ -156,6 +173,15 @@ pub fn watch_keys(
         });
     }
     Output
+}
+
+/// Whether Windows thinks a modifier key is down.
+fn is_down(key: Key) -> bool {
+    // Virtual keys of LCtrl, LShift, LAlt, LWin, RCtrl, RShift, RAlt and RWin.
+    const VK: [i32; 8] = [0xA2, 0xA0, 0xA4, 0x5B, 0xA3, 0xA1, 0xA5, 0x5C];
+    let vk = key.0.checked_sub(0xE0).and_then(|i| VK.get(usize::from(i)));
+    // SAFETY: a plain query; the high bit is set while the key is down.
+    vk.is_some_and(|&vk| unsafe { GetAsyncKeyState(vk) } < 0)
 }
 
 unsafe extern "system" fn on_key(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
@@ -171,13 +197,18 @@ unsafe extern "system" fn on_key(code: i32, wparam: WPARAM, lparam: LPARAM) -> L
             };
             let down = matches!(wparam as u32, WM_KEYDOWN | WM_SYSKEYDOWN);
             let key = Key::from_scan_code(info.scanCode as u16 | extended);
-            if let (Some(hook), Some(key)) = (HOOK.get(), key)
-                && let Some(todo) = lock(&hook.engine).on_key(key, down)
-            {
-                if !todo.is_empty() {
-                    let _ = hook.steps.send(todo);
+            if let (Some(hook), Some(key)) = (HOOK.get(), key) {
+                let steps = {
+                    let mut engine = lock(&hook.engine);
+                    if down {
+                        engine.forget_released(is_down);
+                    }
+                    engine.on_key(key, down)
+                };
+                if let Some(steps) = steps {
+                    super::dispatch(steps, &mut Output, &hook.later);
+                    return 1;
                 }
-                return 1;
             }
         }
     }

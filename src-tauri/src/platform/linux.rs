@@ -8,7 +8,7 @@ use std::os::fd::AsRawFd;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex};
-use std::thread;
+use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
 use anyhow::{Result, bail};
@@ -18,6 +18,7 @@ use x11rb::connection::Connection as _;
 use x11rb::protocol::xproto::{AtomEnum, ConnectionExt, Window};
 use x11rb::rust_connection::RustConnection;
 
+use super::Problem;
 use crate::device::Connection;
 use crate::engine::{Engine, Press, Step};
 use crate::keys::{self, Key};
@@ -83,6 +84,7 @@ impl X11 {
 type Virtual = Arc<Mutex<Option<VirtualDevice>>>;
 
 /// Presses keys for the user.
+#[derive(Clone)]
 pub struct Output(Virtual);
 
 impl Output {
@@ -114,8 +116,16 @@ impl Output {
         }
     }
 
+    /// Taps Ctrl, which desktops take as "not a lone Super or Alt press".
+    pub fn mask(&mut self) {
+        self.emit(&[key_event(Key::LCTRL, 1)]);
+        self.emit(&[key_event(Key::LCTRL, 0)]);
+    }
+
     fn emit(&self, events: &[InputEvent]) {
-        if let Some(device) = lock(&self.0).as_mut() {
+        if !events.is_empty()
+            && let Some(device) = lock(&self.0).as_mut()
+        {
             let _ = device.emit(events);
         }
     }
@@ -125,50 +135,60 @@ fn key_event(key: Key, value: i32) -> InputEvent {
     InputEvent::new(EventType::KEY.0, key.evdev(), value)
 }
 
-/// Takes over the connected keyboard's keys whenever a profile binds any, and
-/// sends the steps of bound keys to `steps`.
+/// The keyboard taken over: one reader thread per input device.
+struct Grab {
+    stop: Arc<AtomicBool>,
+    readers: Vec<JoinHandle<()>>,
+}
+
+impl Grab {
+    /// Readers stop by themselves when the keyboard goes away.
+    fn ended(&self) -> bool {
+        self.stop.load(Ordering::Relaxed)
+    }
+
+    /// Lets go of the keyboard, returning once no reader uses it.
+    fn release(self) {
+        self.stop.store(true, Ordering::Relaxed);
+        for reader in self.readers {
+            let _ = reader.join();
+        }
+    }
+}
+
+/// Takes over the connected keyboard's keys whenever a profile binds any.
 pub fn watch_keys(
     engine: Arc<Mutex<Engine>>,
     keyboard: Arc<Connection>,
-    steps: Sender<Vec<Step>>,
+    later: Sender<Vec<Step>>,
+    problem: Problem,
 ) -> Output {
-    let virtual_keyboard: Virtual = Arc::default();
-    let output = Output(virtual_keyboard.clone());
+    let output = Output(Arc::default());
+    let out = output.clone();
     thread::spawn(move || {
-        let mut stop: Option<Arc<AtomicBool>> = None;
-        let mut last_error = String::new();
+        let mut grab: Option<Grab> = None;
         loop {
-            // Readers stop by themselves when the keyboard goes away.
-            if stop.as_ref().is_some_and(|s| s.load(Ordering::Relaxed)) {
-                stop = None;
+            let wants_keys = lock(&engine).wants_keys();
+            let wanted = if wants_keys { keyboard.info() } else { None };
+            if let Some(current) = grab.take_if(|g| g.ended() || wanted.is_none()) {
+                current.release();
+                *lock(&out.0) = None;
+                lock(&engine).forget_held();
             }
-            let wanted = lock(&engine)
-                .wants_keys()
-                .then(|| keyboard.info())
-                .flatten();
-            match (&wanted, &stop) {
-                (Some(info), None) => match grab(
-                    info.vendor_id,
-                    info.product_id,
-                    &engine,
-                    &steps,
-                    &virtual_keyboard,
-                ) {
-                    Ok(started) => stop = Some(started),
-                    Err(error) if error.to_string() != last_error => {
-                        last_error = error.to_string();
-                        eprintln!("key bindings are off: {error}");
+            match (&wanted, &grab) {
+                (Some(info), None) => {
+                    match take_over(info.vendor_id, info.product_id, &engine, &later, &out) {
+                        Ok(taken) => grab = taken,
+                        Err(error) => {
+                            *lock(&problem) = Some(format!("Key bindings are off: {error}"))
+                        }
                     }
-                    Err(_) => {}
-                },
-                (None, Some(running)) => {
-                    running.store(true, Ordering::Relaxed);
-                    stop = None;
                 }
+                (None, _) => *lock(&problem) = None,
                 _ => {}
             }
-            if stop.is_none() {
-                *lock(&virtual_keyboard) = None;
+            if grab.is_some() {
+                *lock(&problem) = None;
             }
             thread::sleep(Duration::from_secs(1));
         }
@@ -176,23 +196,34 @@ pub fn watch_keys(
     output
 }
 
-fn grab(
+/// Grabs the keyboard's input devices; `None` while keys are held, to try again later.
+fn take_over(
     vendor: u16,
     product: u16,
     engine: &Arc<Mutex<Engine>>,
-    steps: &Sender<Vec<Step>>,
-    virtual_keyboard: &Virtual,
-) -> Result<Arc<AtomicBool>> {
+    later: &Sender<Vec<Step>>,
+    out: &Output,
+) -> Result<Option<Grab>> {
     let mut devices: Vec<Device> = evdev::enumerate()
         .map(|(_, device)| device)
         .filter(|d| d.input_id().vendor() == vendor && d.input_id().product() == product)
+        // Keys and media keys, but not its mouse: only key events are passed on.
         .filter(|d| {
-            d.supported_keys()
-                .is_some_and(|keys| keys.contains(KeyCode::KEY_A))
+            d.supported_keys().is_some()
+                && d.supported_relative_axes().is_none()
+                && d.supported_absolute_axes().is_none()
         })
         .collect();
     if devices.is_empty() {
         bail!("cannot read the keyboard's keys; install the udev rule from the README");
+    }
+    // A key held now would be released on the virtual keyboard, which never
+    // pressed it, and repeat forever: wait until every key is up.
+    if devices.iter().any(|d| {
+        d.get_key_state()
+            .is_ok_and(|keys| keys.iter().next().is_some())
+    }) {
+        return Ok(None);
     }
 
     // The virtual keyboard can press every key the real one has, and every key a macro may use.
@@ -206,7 +237,7 @@ fn grab(
     for key in keys::all() {
         supported.insert(KeyCode(key.evdev()));
     }
-    let device = VirtualDevice::builder()?
+    let virtual_keyboard = VirtualDevice::builder()?
         .name("rust-via virtual keyboard")
         .with_keys(&supported)?
         .build()?;
@@ -214,27 +245,27 @@ fn grab(
     for device in &mut devices {
         device.grab()?;
     }
-    *lock(virtual_keyboard) = Some(device);
+    *lock(&out.0) = Some(virtual_keyboard);
+    lock(engine).forget_held();
 
     let stop = Arc::new(AtomicBool::new(false));
-    for device in devices {
-        let (stop, engine, steps, out) = (
-            stop.clone(),
-            engine.clone(),
-            steps.clone(),
-            virtual_keyboard.clone(),
-        );
-        thread::spawn(move || read_keys(device, &stop, &engine, &steps, &out));
-    }
-    Ok(stop)
+    let readers = devices
+        .into_iter()
+        .map(|device| {
+            let (stop, engine, later, out) =
+                (stop.clone(), engine.clone(), later.clone(), out.clone());
+            thread::spawn(move || read_keys(device, &stop, &engine, &later, out))
+        })
+        .collect();
+    Ok(Some(Grab { stop, readers }))
 }
 
 fn read_keys(
     mut device: Device,
     stop: &AtomicBool,
     engine: &Mutex<Engine>,
-    steps: &Sender<Vec<Step>>,
-    out: &Virtual,
+    later: &Sender<Vec<Step>>,
+    mut out: Output,
 ) {
     let mut poll = libc::pollfd {
         fd: device.as_raw_fd(),
@@ -247,28 +278,27 @@ fn read_keys(
         if unsafe { libc::poll(&mut poll, 1, 200) } <= 0 {
             continue;
         }
-        let Ok(events) = device.fetch_events() else {
-            break;
+        let events: Vec<InputEvent> = match device.fetch_events() {
+            Ok(events) => events
+                .filter(|e| e.event_type() == EventType::KEY)
+                .collect(),
+            Err(_) => break,
         };
         let mut passed = Vec::new();
-        for event in events.filter(|e| e.event_type() == EventType::KEY) {
-            let handled = Key::from_evdev(event.code())
-                .and_then(|key| lock(engine).on_key(key, event.value() != 0));
-            match handled {
+        for event in events {
+            let key = Key::from_evdev(event.code());
+            match key.and_then(|key| lock(engine).on_key(key, event.value() != 0)) {
                 None => passed.push(event),
-                Some(todo) if !todo.is_empty() => {
-                    let _ = steps.send(todo);
+                Some(steps) => {
+                    // Keys before this one go first.
+                    out.emit(&std::mem::take(&mut passed));
+                    super::dispatch(steps, &mut out, later);
                 }
-                Some(_) => {}
             }
         }
-        if !passed.is_empty()
-            && let Some(out) = lock(out).as_mut()
-        {
-            let _ = out.emit(&passed);
-        }
+        out.emit(&passed);
     }
     // The keyboard is gone or no longer watched: stop the other readers too.
-    // Dropping `device` lets go of the keyboard.
+    // Dropping `device` lets go of it.
     stop.store(true, Ordering::Relaxed);
 }

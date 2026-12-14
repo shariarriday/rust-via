@@ -1,6 +1,7 @@
 // Renders the app icon in every size the web app manifest and browsers need.
 // The SVG below is the single source of truth; run after changing it:
 //   docker compose run --rm e2e node scripts/generate-icons.mjs
+//   docker compose run --rm dev npx tauri icon src-tauri/icons/app-icon.png
 import { mkdir, writeFile } from 'node:fs/promises';
 import { chromium } from '@playwright/test';
 
@@ -46,6 +47,8 @@ function iconSvg({ maskable = false } = {}) {
 }
 
 const targets = [
+  // Source for `tauri icon`, which makes the desktop app's .ico, .icns and PNGs.
+  { file: '../src-tauri/icons/app-icon.png', size: 1024, maskable: false },
   { file: 'icons/icon-192.png', size: 192, maskable: false },
   { file: 'icons/icon-512.png', size: 512, maskable: false },
   { file: 'icons/maskable-512.png', size: 512, maskable: true },
@@ -54,6 +57,7 @@ const targets = [
 ];
 
 await mkdir(new URL('icons/', PUBLIC), { recursive: true });
+await mkdir(new URL('../src-tauri/icons/', PUBLIC), { recursive: true });
 await writeFile(new URL('favicon.svg', PUBLIC), iconSvg());
 
 const browser = await chromium.launch();

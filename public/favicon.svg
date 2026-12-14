@@ -19,11 +19,10 @@
     </filter>
   </defs>
   <rect width="512" height="512" rx="112" fill="url(#bg)"/>
-  
-    <rect x="132" y="96" width="248" height="236" rx="48" fill="#8d97ab"/>
-    <rect x="156" y="108" width="200" height="182" rx="34" fill="url(#cap)"/>
-    <path d="M216 244V156l80 88v-88" fill="none" stroke="#1a1f2c" stroke-width="24"
-      stroke-linecap="round" stroke-linejoin="round"/>
-    <rect x="108" y="372" width="296" height="34" rx="17" fill="url(#bar)" filter="url(#glow)"/>
-    <rect x="108" y="378" width="296" height="22" rx="11" fill="url(#bar)"/>
+  <rect x="132" y="96" width="248" height="236" rx="48" fill="#8d97ab"/>
+  <rect x="156" y="108" width="200" height="182" rx="34" fill="url(#cap)"/>
+  <path d="M216 244V156l80 88v-88" fill="none" stroke="#1a1f2c" stroke-width="24"
+    stroke-linecap="round" stroke-linejoin="round"/>
+  <rect x="108" y="372" width="296" height="34" rx="17" fill="url(#bar)" filter="url(#glow)"/>
+  <rect x="108" y="378" width="296" height="22" rx="11" fill="url(#bar)"/>
 </svg>

@@ -1,26 +1,17 @@
-// Renders the app icon in every size the web app manifest and browsers need.
-// The SVG below is the single source of truth; run after changing it:
+// Renders the app icon: the window favicon and the source image that `tauri icon`
+// turns into the desktop app's .ico, .icns and PNGs. The SVG below is the single
+// source of truth; run after changing it:
 //   docker compose run --rm e2e node scripts/generate-icons.mjs
 //   docker compose run --rm dev npx tauri icon src-tauri/icons/app-icon.png
-import { mkdir, writeFile } from 'node:fs/promises';
+import { writeFile } from 'node:fs/promises';
 import { chromium } from '@playwright/test';
 
-const PUBLIC = new URL('../public/', import.meta.url);
+const SIZE = 1024;
+const FAVICON = new URL('../public/favicon.svg', import.meta.url);
+const APP_ICON = new URL('../src-tauri/icons/app-icon.png', import.meta.url);
 
-/**
- * A keycap above a glowing light bar.
- * `maskable` fills the whole square and keeps the artwork inside the central
- * safe zone, so launchers can crop it to any shape.
- */
-function iconSvg({ maskable = false } = {}) {
-  const artwork = `
-    <rect x="132" y="96" width="248" height="236" rx="48" fill="#8d97ab"/>
-    <rect x="156" y="108" width="200" height="182" rx="34" fill="url(#cap)"/>
-    <path d="M216 244V156l80 88v-88" fill="none" stroke="#1a1f2c" stroke-width="24"
-      stroke-linecap="round" stroke-linejoin="round"/>
-    <rect x="108" y="372" width="296" height="34" rx="17" fill="url(#bar)" filter="url(#glow)"/>
-    <rect x="108" y="378" width="296" height="22" rx="11" fill="url(#bar)"/>`;
-  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+/** A keycap above a glowing light bar. */
+const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
   <defs>
     <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
       <stop offset="0" stop-color="#202637"/>
@@ -40,38 +31,26 @@ function iconSvg({ maskable = false } = {}) {
       <feGaussianBlur stdDeviation="16"/>
     </filter>
   </defs>
-  <rect width="512" height="512" rx="${maskable ? 0 : 112}" fill="url(#bg)"/>
-  ${maskable ? `<g transform="translate(256 256) scale(0.8) translate(-256 -256)">${artwork}</g>` : artwork}
+  <rect width="512" height="512" rx="112" fill="url(#bg)"/>
+  <rect x="132" y="96" width="248" height="236" rx="48" fill="#8d97ab"/>
+  <rect x="156" y="108" width="200" height="182" rx="34" fill="url(#cap)"/>
+  <path d="M216 244V156l80 88v-88" fill="none" stroke="#1a1f2c" stroke-width="24"
+    stroke-linecap="round" stroke-linejoin="round"/>
+  <rect x="108" y="372" width="296" height="34" rx="17" fill="url(#bar)" filter="url(#glow)"/>
+  <rect x="108" y="378" width="296" height="22" rx="11" fill="url(#bar)"/>
 </svg>
 `;
-}
 
-const targets = [
-  // Source for `tauri icon`, which makes the desktop app's .ico, .icns and PNGs.
-  { file: '../src-tauri/icons/app-icon.png', size: 1024, maskable: false },
-  { file: 'icons/icon-192.png', size: 192, maskable: false },
-  { file: 'icons/icon-512.png', size: 512, maskable: false },
-  { file: 'icons/maskable-512.png', size: 512, maskable: true },
-  // iOS rounds the corners itself and does not support transparency.
-  { file: 'icons/apple-touch-icon.png', size: 180, maskable: true },
-];
-
-await mkdir(new URL('icons/', PUBLIC), { recursive: true });
-await mkdir(new URL('../src-tauri/icons/', PUBLIC), { recursive: true });
-await writeFile(new URL('favicon.svg', PUBLIC), iconSvg());
-
+await writeFile(FAVICON, svg);
 const browser = await chromium.launch();
 try {
-  const page = await browser.newPage();
-  for (const { file, size, maskable } of targets) {
-    await page.setViewportSize({ width: size, height: size });
-    const svg = iconSvg({ maskable }).replace('<svg ', `<svg width="${size}" height="${size}" `);
-    await page.setContent(
-      `<style>html,body{margin:0;background:transparent}svg{display:block}</style>${svg}`,
-    );
-    await page.screenshot({ path: new URL(file, PUBLIC).pathname, omitBackground: true });
-    console.warn(`wrote public/${file}`);
-  }
+  const page = await browser.newPage({ viewport: { width: SIZE, height: SIZE } });
+  await page.setContent(
+    `<style>html,body{margin:0;background:transparent}svg{display:block}</style>` +
+      svg.replace('<svg ', `<svg width="${SIZE}" height="${SIZE}" `),
+  );
+  await page.screenshot({ path: APP_ICON.pathname, omitBackground: true });
+  console.warn('wrote public/favicon.svg and src-tauri/icons/app-icon.png');
 } finally {
   await browser.close();
 }

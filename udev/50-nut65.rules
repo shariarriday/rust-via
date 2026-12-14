@@ -1,6 +1,0 @@
-# Lets the logged-in user configure the Weikav NUT65 from the browser (WebHID).
-# Install:
-#   sudo cp udev/50-nut65.rules /etc/udev/rules.d/
-#   sudo udevadm control --reload-rules && sudo udevadm trigger
-# Then unplug and replug the keyboard.
-KERNEL=="hidraw*", SUBSYSTEM=="hidraw", ATTRS{idVendor}=="342d", ATTRS{idProduct}=="e51a", MODE="0660", TAG+="uaccess"

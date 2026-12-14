@@ -1,0 +1,15 @@
+# Lets the logged-in user's rust-via talk to the keyboard. The deb and rpm
+# packages install this file; for the AppImage, install it by hand:
+#   sudo cp udev/70-rust-via.rules /etc/udev/rules.d/
+#   sudo udevadm control --reload-rules && sudo udevadm trigger
+# then unplug and replug the keyboard.
+#
+# For another VIA keyboard, copy the first two rules with its USB vendor and
+# product id (shown by `lsusb`).
+
+# Weikav NUT65: VIA settings (hidraw) and its keys, for per-app key bindings (input).
+KERNEL=="hidraw*", SUBSYSTEM=="hidraw", ATTRS{idVendor}=="342d", ATTRS{idProduct}=="e51a", TAG+="uaccess"
+SUBSYSTEM=="input", KERNEL=="event*", ATTRS{idVendor}=="342d", ATTRS{idProduct}=="e51a", TAG+="uaccess"
+
+# The virtual keyboard that types for key bindings.
+KERNEL=="uinput", SUBSYSTEM=="misc", TAG+="uaccess", OPTIONS+="static_node=uinput"

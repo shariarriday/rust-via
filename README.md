@@ -26,7 +26,9 @@ Download the file for your system from the [Releases](../../releases) page.
 _More info_, then _Run anyway_.
 
 **Linux:** the deb and rpm packages install a udev rule that lets the logged-in user reach the
-keyboard and `/dev/uinput`. Replug the keyboard after installing. With the AppImage, install the
+keyboard and `/dev/uinput`. Replug the keyboard after installing. `/dev/uinput` lets rust-via type
+for you; note that any program of the logged-in user can then type, as with Steam's controller
+support. With the AppImage, install the
 rule yourself:
 
 ```sh
@@ -39,8 +41,8 @@ by `lsusb`.
 
 ## Per-app profiles
 
-Open the **Profiles** tab. The _Default_ profile applies everywhere. An app profile adds to it while
-its app is in front. Apps are matched by program name, such as `code.exe` or `firefox`, ignoring
+Open the **Profiles** tab. The _Default_ profile, the one profile without apps, applies everywhere.
+An app profile adds to it while its app is in front; each app belongs to one profile. Apps are matched by program name, such as `code.exe` or `firefox`, ignoring
 case and `.exe`, so the same profile works on Windows and Linux.
 
 Each key binding has a trigger and an action. A trigger is a key or a shortcut such as
@@ -60,7 +62,9 @@ Macro syntax: plain text is typed, `{KC_ENT}` taps a key, `{KC_LCTL,KC_C}` press
 profile. A profile's lighting is applied without saving it to the keyboard. The keyboard's own
 lighting comes back when you switch away, pause profiles or quit.
 
-Pause profiles from the tray menu or the Profiles tab. Profiles are stored in `profiles.json`:
+Profiles rest while the rust-via window is in front: keys pass unchanged and the keyboard shows its
+own lighting, so you can record keys and change lighting safely. Pause profiles from the tray menu
+or the Profiles tab. Problems, such as missing access to the keyboard, show in the Profiles tab. Profiles are stored in `profiles.json`:
 
 - **Windows:** `%APPDATA%\io.github.rustvia\`
 - **Linux:** `~/.config/io.github.rustvia/`
@@ -72,6 +76,7 @@ Pause profiles from the tray menu or the Profiles tab. Profiles are stored in `p
   administrator.
 - **Linux:** bindings apply to the VIA keyboard only. Telling which app is in front needs X11; on
   Wayland only the Default profile applies. Macros type text as a US layout would.
+- **Keys:** Pause, LNG1 and LNG2 cannot be bound yet.
 
 ## The NUT65 light bar
 

@@ -18,8 +18,9 @@
     "test:watch": "vitest",
     "test:coverage": "vitest run --coverage",
     "test:e2e": "playwright test",
-    "verify": "npm run lint && npm run check && npm run test:coverage && npm run build",
-    "tauri": "tauri"
+    "verify": "npm run lint && npm run check && npm run test:coverage && npm run build && npm run verify:rust",
+    "tauri": "tauri",
+    "verify:rust": "cd src-tauri && cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo clippy --all-targets --target x86_64-pc-windows-gnu -- -D warnings && cargo test"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",

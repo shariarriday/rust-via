@@ -10,8 +10,10 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, anyhow, bail};
-use hidapi::{HidApi, HidDevice};
+use hidapi::{HidApi, HidDevice, HidError};
 use serde::Serialize;
+
+use crate::lock;
 
 pub const REPORT_SIZE: usize = 32;
 pub const UNHANDLED: u8 = 0xFF;
@@ -108,9 +110,18 @@ pub fn pad(command: &[u8]) -> Result<Report> {
 
 /// Whether `reply` answers `command`.
 pub fn is_reply(command: &[u8], reply: &[u8]) -> bool {
-    reply
-        .first()
-        .is_some_and(|&id| Some(&id) == command.first() || id == UNHANDLED)
+    let (Some((&id, args)), Some((&answer, echo))) = (command.split_first(), reply.split_first())
+    else {
+        return false;
+    };
+    // Custom values echo their channel and id: a late answer about another
+    // setting must not be taken for this one.
+    let checked = if (0x07..=0x09).contains(&id) {
+        args.len().min(2)
+    } else {
+        0
+    };
+    (answer == id || answer == UNHANDLED) && echo.get(..checked) == Some(&args[..checked])
 }
 
 /// The keyboard the app is connected to, shared by the UI and the background
@@ -118,29 +129,35 @@ pub fn is_reply(command: &[u8], reply: &[u8]) -> bool {
 #[derive(Default)]
 pub struct Connection {
     keyboard: Mutex<Option<Keyboard>>,
+    /// Kept apart, so asking which keyboard it is never waits for a command.
+    info: Mutex<Option<DeviceInfo>>,
 }
 
 impl Connection {
     pub fn info(&self) -> Option<DeviceInfo> {
-        self.lock().as_ref().map(|keyboard| keyboard.info.clone())
+        lock(&self.info).clone()
     }
 
     pub fn set(&self, keyboard: Option<Keyboard>) {
-        *self.lock() = keyboard;
-    }
-
-    fn lock(&self) -> std::sync::MutexGuard<'_, Option<Keyboard>> {
-        crate::lock(&self.keyboard)
+        let mut current = lock(&self.keyboard);
+        *lock(&self.info) = keyboard.as_ref().map(|k| k.info.clone());
+        *current = keyboard;
     }
 }
 
 impl Via for Connection {
     fn request(&self, command: &[u8]) -> Result<Report> {
-        let guard = self.lock();
-        let keyboard = guard
+        let mut current = lock(&self.keyboard);
+        let keyboard = current
             .as_ref()
             .ok_or_else(|| anyhow!("no keyboard is connected"))?;
-        keyboard.request(command)
+        let reply = keyboard.request(command);
+        // The device failed, not just stayed quiet: let go, so it is opened afresh.
+        if reply.as_ref().is_err_and(|error| error.is::<HidError>()) {
+            *current = None;
+            *lock(&self.info) = None;
+        }
+        reply
     }
 }
 
@@ -152,25 +169,26 @@ pub fn watch(connection: Arc<Connection>, on_change: impl Fn(Option<DeviceInfo>)
             Ok(api) => api,
             Err(error) => return eprintln!("HID is unavailable: {error}"),
         };
+        let mut announced = None;
         loop {
             let present = list(&mut api).unwrap_or_default();
-            match connection.info() {
-                Some(info) if !present.contains(&info) => {
-                    connection.set(None);
-                    on_change(None);
-                }
-                Some(_) => {}
-                None => {
-                    // Opening fails without permission (e.g. no udev rule on Linux); retry later.
-                    if let Some(keyboard) = present
-                        .into_iter()
-                        .find_map(|info| Keyboard::open(&api, info).ok())
-                    {
-                        let info = keyboard.info.clone();
-                        connection.set(Some(keyboard));
-                        on_change(Some(info));
-                    }
-                }
+            if connection
+                .info()
+                .is_some_and(|info| !present.contains(&info))
+            {
+                connection.set(None);
+            }
+            if connection.info().is_none() {
+                // Opening fails without permission (e.g. no udev rule on Linux); retry later.
+                let opened = present
+                    .into_iter()
+                    .find_map(|info| Keyboard::open(&api, info).ok());
+                connection.set(opened);
+            }
+            let now = connection.info();
+            if now != announced {
+                announced = now.clone();
+                on_change(now);
             }
             thread::sleep(PLUG_POLL);
         }
@@ -196,6 +214,11 @@ mod tests {
         assert!(is_reply(&[0x08, 3, 1], &[UNHANDLED, 3, 1]));
         assert!(!is_reply(&[0x08, 3, 1], &[0x07, 3, 1]));
         assert!(!is_reply(&[0x08], &[]));
+        // A late answer about another setting.
+        assert!(!is_reply(&[0x08, 3, 1], &[0x08, 3, 2, 9]));
+        assert!(is_reply(&[0x09, 3], &[0x09, 3]));
+        // Other commands are matched by id alone.
+        assert!(is_reply(&[0x02, 1], &[0x02, 0, 5]));
     }
 
     #[test]

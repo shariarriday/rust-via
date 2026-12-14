@@ -8,7 +8,7 @@ import { defineConfig } from 'vitest/config';
 const usePolling = process.env.VITE_USE_POLLING === 'true';
 
 export default defineConfig({
-  // Relative asset URLs let the build be served from any path (e.g. GitHub Pages).
+  // Relative asset URLs work both inside the desktop app and on any static host.
   base: './',
   plugins: [svelte(), svelteTesting()],
   resolve: {
@@ -29,7 +29,6 @@ export default defineConfig({
   },
   build: {
     target: 'es2022',
-    sourcemap: true,
   },
   test: {
     environment: 'jsdom',

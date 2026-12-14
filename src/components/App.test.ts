@@ -1,21 +1,19 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import App from '../App.svelte';
 import { SimulatedKeyboard } from '$lib/device/simulated-keyboard';
-import { InstallPrompt } from '$lib/state/install.svelte';
-import { FakeHid, FakeHidDevice } from '../test/fake-hid';
+import { FakeNative } from '../test/fake-native';
 import { nut65Keyboard } from '../test/fixtures';
 
 describe('App', () => {
-  it('explains when WebHID is unavailable and still offers the demo', () => {
-    render(App, { props: { hid: null } });
-    expect(screen.getByText(/cannot talk to keyboards/i)).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Connect keyboard' })).not.toBeInTheDocument();
+  it('offers the demo when running in a plain browser', () => {
+    render(App, { props: { native: null } });
+    expect(screen.getByText('Running in a browser')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Try the demo' })).toBeInTheDocument();
   });
 
   it('opens the demo keyboard and moves between sections', async () => {
-    render(App, { props: { hid: null } });
+    render(App, { props: { native: null } });
     await fireEvent.click(screen.getByRole('button', { name: 'Try the demo' }));
 
     const tabs = await screen.findByRole('tablist', { name: 'Sections' });
@@ -39,35 +37,46 @@ describe('App', () => {
     );
   });
 
-  it('connects to a keyboard chosen in the browser dialog', async () => {
-    const hid = new FakeHid();
-    hid.chooserResult = [new FakeHidDevice(nut65Keyboard())];
-    render(App, { props: { hid: hid.asHid() } });
-    await fireEvent.click(screen.getByRole('button', { name: 'Connect keyboard' }));
+  it('connects to the keyboard that is already plugged in', async () => {
+    const native = new FakeNative();
+    native.plug(nut65Keyboard());
+    render(App, { props: { native } });
     expect(await screen.findByTestId('key-0-0')).toBeInTheDocument();
     expect(screen.queryByText('Demo')).not.toBeInTheDocument();
   });
 
-  it('reconnects automatically and notices when the keyboard is unplugged', async () => {
-    const hid = new FakeHid();
-    const device = new FakeHidDevice(nut65Keyboard());
-    hid.granted = [device];
-    render(App, { props: { hid: hid.asHid() } });
+  it('follows the keyboard being unplugged and plugged back in', async () => {
+    const native = new FakeNative();
+    render(App, { props: { native } });
+    expect(await screen.findByText(/Waiting for a keyboard/)).toBeInTheDocument();
+
+    const keyboard = nut65Keyboard();
+    native.plug(keyboard);
     expect(await screen.findByTestId('key-0-0')).toBeInTheDocument();
 
-    hid.emit('disconnect', device);
+    native.unplug();
     expect(await screen.findByText('The keyboard was disconnected.')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Connect keyboard' })).toBeInTheDocument();
+    expect(screen.getByText(/Waiting for a keyboard/)).toBeInTheDocument();
 
-    hid.emit('connect', device);
+    native.plug(keyboard);
+    expect(await screen.findByTestId('key-0-0')).toBeInTheDocument();
+  });
+
+  it('reconnects on request after leaving a keyboard', async () => {
+    const native = new FakeNative();
+    native.plug(nut65Keyboard(), 'NUT65');
+    render(App, { props: { native } });
+    expect(await screen.findByTestId('key-0-0')).toBeInTheDocument();
+
+    await fireEvent.click(screen.getByRole('button', { name: 'Disconnect' }));
+    await fireEvent.click(await screen.findByRole('button', { name: 'Connect NUT65' }));
     expect(await screen.findByTestId('key-0-0')).toBeInTheDocument();
   });
 
   it('asks for a definition when the keyboard is unknown', async () => {
-    const hid = new FakeHid();
-    const keyboard = new SimulatedKeyboard({ vendorId: 1, productId: 2, rows: 1, cols: 1 });
-    hid.granted = [new FakeHidDevice(keyboard, { productName: 'Mystery' })];
-    render(App, { props: { hid: hid.asHid() } });
+    const native = new FakeNative();
+    native.plug(new SimulatedKeyboard({ vendorId: 1, productId: 2, rows: 1, cols: 1 }), 'Mystery');
+    render(App, { props: { native } });
     expect(await screen.findByText('Unknown keyboard')).toBeInTheDocument();
     expect(screen.getByText('Mystery')).toBeInTheDocument();
 
@@ -83,30 +92,5 @@ describe('App', () => {
       target: { files: [new File([JSON.stringify(definition)], 'mystery.json')] },
     });
     expect(await screen.findByTestId('key-0-0')).toBeInTheDocument();
-  });
-
-  it('offers to install the app when the browser allows it', async () => {
-    const win = new EventTarget() as unknown as Window;
-    const install = new InstallPrompt(win);
-    render(App, { props: { hid: null, install } });
-    expect(screen.queryByRole('button', { name: 'Install app' })).not.toBeInTheDocument();
-
-    const offer = (prompt: () => Promise<void>) => {
-      const event = new Event('beforeinstallprompt', { cancelable: true });
-      Object.assign(event, { prompt, userChoice: Promise.resolve({ outcome: 'accepted' }) });
-      win.dispatchEvent(event);
-    };
-
-    offer(() => Promise.reject(new Error('Not now')));
-    await fireEvent.click(await screen.findByRole('button', { name: 'Install app' }));
-    expect(await screen.findByText('Install failed: Not now')).toBeInTheDocument();
-
-    const prompt = vi.fn(() => Promise.resolve());
-    offer(prompt);
-    await fireEvent.click(await screen.findByRole('button', { name: 'Install app' }));
-    expect(prompt).toHaveBeenCalledOnce();
-    expect(await screen.findByText(/^Installed\./)).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Install app' })).not.toBeInTheDocument();
-    expect(screen.queryByRole('heading', { name: 'Install it as an app' })).not.toBeInTheDocument();
   });
 });

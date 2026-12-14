@@ -7,77 +7,63 @@
   import Toasts from './components/common/Toasts.svelte';
   import { BUILTIN_DEFINITIONS } from '$lib/definition/builtin';
   import { DefinitionRegistry } from '$lib/definition/registry';
-  import {
-    getAuthorizedViaDevices,
-    getWebHid,
-    hasViaInterface,
-    WebHidDevice,
-  } from '$lib/hid/webhid';
-  import { browserStorage } from '$lib/pwa';
+  import { tauriNative, type Native, type NativeKeyboardInfo } from '$lib/native';
+  import { NativeKeyboard } from '$lib/native/keyboard';
   import { ConfirmStore } from '$lib/state/confirm.svelte';
-  import { InstallPrompt } from '$lib/state/install.svelte';
   import { KeyboardController } from '$lib/state/keyboard-controller.svelte';
   import { ToastStore } from '$lib/state/toasts.svelte';
+  import { browserStorage } from '$lib/utils/storage';
 
   interface Props {
-    /** WebHID entry point; injectable for tests. `null` when unsupported. */
-    hid?: HID | null;
-    /** Offers installing the app; injectable for tests. */
-    install?: InstallPrompt;
+    /** The desktop app's Rust core; injectable for tests. `null` in a plain browser. */
+    native?: Native | null;
   }
 
-  let { hid = getWebHid(), install = new InstallPrompt() }: Props = $props();
+  let { native = tauriNative() }: Props = $props();
 
   const toasts = new ToastStore();
   const confirm = new ConfirmStore();
   const registry = new DefinitionRegistry(browserStorage(), BUILTIN_DEFINITIONS);
   const controller = new KeyboardController({ registry, notify: toasts.push });
+  /** The keyboard plugged in right now, as reported by the Rust core. */
+  let plugged = $state<NativeKeyboardInfo | null>(null);
+
+  function connect(info: NativeKeyboardInfo) {
+    if (native) void controller.connect(new NativeKeyboard(native, info));
+  }
 
   onMount(() => {
-    const webHid = hid;
-    if (!webHid) return;
+    const api = native;
+    if (!api) return;
+    let unsubscribe = () => {};
 
-    // Reconnect automatically when an authorised keyboard is plugged in.
-    const onConnect = (event: HIDConnectionEvent) => {
-      if (controller.connection.status === 'disconnected' && hasViaInterface(event.device)) {
-        void controller.connect(new WebHidDevice(event.device));
-      }
+    const onChange = (info: NativeKeyboardInfo | null) => {
+      const removed = plugged;
+      plugged = info;
+      if (info && controller.connection.status === 'disconnected') connect(info);
+      if (!info && removed) void controller.handleDeviceRemoved(removed);
     };
-    const onDisconnect = (event: HIDConnectionEvent) => {
-      void controller.handleDeviceRemoved(event.device);
-    };
-    webHid.addEventListener('connect', onConnect);
-    webHid.addEventListener('disconnect', onDisconnect);
-
-    // Connect straight away if the user already granted access to one keyboard.
-    void getAuthorizedViaDevices(webHid)
-      .then(async (devices) => {
-        const [only] = devices;
-        if (devices.length === 1 && only && controller.connection.status === 'disconnected') {
-          await controller.connect(only);
-        }
-      })
-      .catch(() => undefined);
+    void api.onKeyboardChanged(onChange).then((stop) => (unsubscribe = stop));
+    void api.keyboard().then((info) => info && !plugged && onChange(info));
 
     return () => {
-      webHid.removeEventListener('connect', onConnect);
-      webHid.removeEventListener('disconnect', onDisconnect);
+      unsubscribe();
       void controller.disconnect();
     };
   });
 </script>
 
 <div class="app">
-  <AppHeader {controller} {toasts} {install} />
+  <AppHeader {controller} {toasts} />
   <main>
     {#if controller.connection.status === 'ready'}
       <Workspace {controller} {toasts} {confirm} {registry} />
     {:else}
-      <ConnectScreen {controller} {hid} {install} />
+      <ConnectScreen {controller} desktop={native !== null} {plugged} onconnect={connect} />
     {/if}
   </main>
   <footer class="muted">
-    Runs entirely in your browser. Nothing is uploaded; settings are stored on the keyboard.
+    Runs entirely on this computer. Nothing is uploaded; settings are stored on the keyboard.
   </footer>
 </div>
 

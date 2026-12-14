@@ -1,6 +1,5 @@
 <script lang="ts">
   import Icon from './common/Icon.svelte';
-  import type { InstallPrompt } from '$lib/state/install.svelte';
   import type { KeyboardController } from '$lib/state/keyboard-controller.svelte';
   import type { ToastStore } from '$lib/state/toasts.svelte';
   import { errorMessage } from '$lib/utils/async';
@@ -8,10 +7,9 @@
   interface Props {
     controller: KeyboardController;
     toasts: ToastStore;
-    install: InstallPrompt;
   }
 
-  let { controller, toasts, install }: Props = $props();
+  let { controller, toasts }: Props = $props();
   let identifying = $state(false);
 
   async function identify() {
@@ -24,22 +22,12 @@
       identifying = false;
     }
   }
-
-  async function installApp() {
-    try {
-      if (await install.install()) {
-        toasts.push('success', 'Installed. Open NUT65 Configurator from your apps like any other.');
-      }
-    } catch (error) {
-      toasts.push('error', `Install failed: ${errorMessage(error)}`);
-    }
-  }
 </script>
 
 <header class="header">
   <div class="brand">
     <img src="./favicon.svg" alt="" width="30" height="30" />
-    <span class="title">NUT65 <span class="muted">Configurator</span></span>
+    <span class="title">rust-via</span>
   </div>
 
   <div class="right">
@@ -61,12 +49,6 @@
       <button class="btn btn-sm" onclick={() => controller.disconnect()}>
         <Icon name="power" size={16} />
         <span class="label">Disconnect</span>
-      </button>
-    {/if}
-    {#if install.available && !install.installed}
-      <button class="btn btn-primary btn-sm" onclick={installApp} title="Install as a desktop app">
-        <Icon name="install" size={16} />
-        <span class="label">Install app</span>
       </button>
     {/if}
   </div>
@@ -99,10 +81,6 @@
   .brand img {
     display: block;
     border-radius: 8px;
-  }
-
-  .title .muted {
-    font-weight: 550;
   }
 
   .right {
@@ -152,10 +130,6 @@
   }
 
   @media (max-width: 720px) {
-    .title .muted {
-      display: none;
-    }
-
     /* Icon-only buttons on small screens; the label stays for screen readers. */
     .label {
       position: absolute;

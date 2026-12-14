@@ -16,10 +16,10 @@ async function openDemo(page: Page) {
 
 test('shows the connect screen', async ({ page }) => {
   await page.goto('/');
-  await expect(page).toHaveTitle('NUT65 Configurator');
-  await expect(page.getByRole('heading', { name: 'Configure your NUT65' })).toBeVisible();
-  // Playwright's Chromium supports WebHID, so the connect button is offered.
-  await expect(page.getByRole('button', { name: 'Connect keyboard' })).toBeVisible();
+  await expect(page).toHaveTitle('rust-via');
+  await expect(page.getByRole('heading', { name: 'Configure your keyboard' })).toBeVisible();
+  // Outside the desktop app only the demo keyboard is available.
+  await expect(page.getByText('Running in a browser')).toBeVisible();
 });
 
 test('remaps a key in the demo', async ({ page }) => {
@@ -104,36 +104,6 @@ test('works on a narrow screen', async ({ page }) => {
   await page.getByRole('tab', { name: 'Macros' }).click();
   await expect(page.getByLabel('Macro 0 text')).toBeVisible();
   expect(errors).toEqual([]);
-});
-
-test('keeps working offline after the first visit', async ({ page, context }) => {
-  await page.goto('/');
-  await page.evaluate(async () => {
-    await navigator.serviceWorker.ready;
-  });
-  // The service worker caches the app shell and assets as they are fetched.
-  await page.reload();
-  await expect(page.getByRole('button', { name: 'Try the demo' })).toBeVisible();
-
-  await context.setOffline(true);
-  await page.reload();
-  await page.getByRole('button', { name: 'Try the demo' }).click();
-  await expect(page.getByTestId('key-0-0')).toBeVisible();
-});
-
-test('meets the browser requirements for installing as an app', async ({ page, context }) => {
-  await page.goto('/');
-  await page.evaluate(async () => {
-    await navigator.serviceWorker.ready;
-  });
-  const cdp = await context.newCDPSession(page);
-  const { installabilityErrors } = await cdp.send('Page.getInstallabilityErrors');
-  expect(installabilityErrors).toEqual([]);
-
-  const manifest = await (await page.request.get('/manifest.webmanifest')).json();
-  for (const icon of manifest.icons) {
-    expect((await page.request.get(new URL(icon.src, page.url()).href)).ok()).toBe(true);
-  }
 });
 
 test('previews the lighting', async ({ page }) => {

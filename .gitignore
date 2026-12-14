@@ -25,7 +25,7 @@ Thumbs.db
 .env.*
 !.env.example
 
-# Claude Code local settings
+# Local tool settings
 .claude/settings.local.json
 
 # Rust / Tauri

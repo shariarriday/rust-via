@@ -5,9 +5,8 @@
   import { NUT65_DEFINITION } from '$lib/definition/builtin';
   import { resolveLayout } from '$lib/definition/layout';
   import { createDemoKeyboard } from '$lib/device/demo';
-  import { requestViaDevice } from '$lib/hid/webhid';
   import { previewKeyColor, type LightingPreview } from '$lib/lighting/preview';
-  import type { InstallPrompt } from '$lib/state/install.svelte';
+  import type { NativeKeyboardInfo } from '$lib/native';
   import type { KeyboardController } from '$lib/state/keyboard-controller.svelte';
   import { errorMessage } from '$lib/utils/async';
   import { readJsonFile } from '$lib/utils/files';
@@ -15,12 +14,14 @@
 
   interface Props {
     controller: KeyboardController;
-    hid: HID | null;
-    install: InstallPrompt;
+    /** Running as the desktop app (false in a plain browser, where only the demo works). */
+    desktop: boolean;
+    /** The keyboard plugged in right now, if any. */
+    plugged: NativeKeyboardInfo | null;
+    onconnect: (info: NativeKeyboardInfo) => void;
   }
 
-  let { controller, hid, install }: Props = $props();
-  let requestError = $state('');
+  let { controller, desktop, plugged, onconnect }: Props = $props();
   let definitionError = $state('');
 
   const connection = $derived(controller.connection);
@@ -39,19 +40,7 @@
   const showcase = resolveLayout(NUT65_DEFINITION.keys);
   const LIGHT_BAR = 'linear-gradient(90deg, #ff5f7e, #ffb457, #3fe0b0, #6f8cff, #ff5f7e)';
 
-  async function connect() {
-    if (!hid) return;
-    requestError = '';
-    try {
-      const device = await requestViaDevice(hid);
-      if (device) await controller.connect(device);
-    } catch (error) {
-      requestError = errorMessage(error);
-    }
-  }
-
   function tryDemo() {
-    requestError = '';
     void controller.connect(createDemoKeyboard(), { demo: true });
   }
 
@@ -72,11 +61,11 @@
 <section class="connect">
   <div class="hero">
     <div class="intro">
-      <p class="eyebrow">Local · Private · Works offline</p>
-      <h1>Configure your NUT65</h1>
+      <p class="eyebrow">Local · Private · Always ready</p>
+      <h1>Configure your keyboard</h1>
       <p class="lead">
-        Remap keys, edit layers and macros, tune the RGB lighting and test switches. Everything runs
-        in your browser and talks to the keyboard directly over USB.
+        Remap keys, edit layers and macros, tune the RGB lighting and set up per-app profiles. The
+        app talks to your VIA keyboard directly over USB and keeps running in the tray.
       </p>
 
       {#if connection.status === 'needs-definition'}
@@ -98,10 +87,14 @@
         </div>
       {:else}
         <div class="actions">
-          {#if hid}
-            <button class="btn btn-primary btn-lg" onclick={connect} disabled={busy}>
+          {#if plugged}
+            <button
+              class="btn btn-primary btn-lg"
+              onclick={() => onconnect(plugged)}
+              disabled={busy}
+            >
               <Icon name="plug" />
-              {busy ? 'Connecting…' : 'Connect keyboard'}
+              {busy ? 'Connecting…' : `Connect ${plugged.name}`}
             </button>
           {/if}
           <button class="btn btn-lg" onclick={tryDemo} disabled={busy}>
@@ -115,17 +108,18 @@
         {:else if connection.status === 'error'}
           <p class="error-text" role="alert">{connection.message}</p>
         {/if}
-        {#if requestError}<p class="error-text" role="alert">{requestError}</p>{/if}
-
-        {#if !hid}
+        {#if !desktop}
           <div class="notice" role="note">
-            <h2>This browser cannot talk to keyboards</h2>
+            <h2>Running in a browser</h2>
             <p>
-              Keyboard access uses WebHID, which is available in <strong>Chrome</strong>,
-              <strong>Edge</strong>, <strong>Opera</strong> and <strong>Brave</strong> on desktop. Open
-              this page in one of them. You can still explore the app in demo mode.
+              Keyboards are reached through the desktop app. Here you can explore everything with
+              the demo keyboard.
             </p>
           </div>
+        {:else if !plugged && connection.status !== 'connecting'}
+          <p class="muted waiting" role="status">
+            Waiting for a keyboard. Plug it in with a USB cable.
+          </p>
         {/if}
       {/if}
     </div>
@@ -160,10 +154,10 @@
     <div class="tip">
       <Icon name="keyboard" />
       <div>
-        <h2>Keyboard not listed?</h2>
+        <h2>Keyboard not found?</h2>
         <p class="muted">
-          Close VIA, Vial or the vendor's software (only one app can use the keyboard at a time),
-          then reconnect. On Linux, install the udev rule from the README.
+          It must run VIA-compatible firmware. On Linux, install the udev rule from the README so
+          the app may open it, then replug the keyboard.
         </p>
       </div>
     </div>
@@ -177,23 +171,6 @@
         </p>
       </div>
     </div>
-    {#if !install.installed}
-      <div class="tip">
-        <Icon name="install" />
-        <div>
-          <h2>Install it as an app</h2>
-          <p class="muted">
-            {#if install.available}
-              Use <strong>Install app</strong> at the top right to get a desktop app that opens in its
-              own window and works offline.
-            {:else}
-              In Chrome or Edge, use the install icon in the address bar to get a desktop app that
-              opens in its own window and works offline.
-            {/if}
-          </p>
-        </div>
-      </div>
-    {/if}
   </div>
 </section>
 
@@ -233,6 +210,10 @@
 
   .actions {
     margin: 1.5rem 0 0.75rem;
+  }
+
+  .waiting {
+    margin: 0;
   }
 
   .notice {

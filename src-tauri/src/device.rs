@@ -130,10 +130,7 @@ impl Connection {
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, Option<Keyboard>> {
-        // A panic while holding the lock leaves nothing half-written; keep going.
-        self.keyboard
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+        crate::lock(&self.keyboard)
     }
 }
 

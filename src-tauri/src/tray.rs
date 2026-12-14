@@ -1,11 +1,20 @@
 //! The tray icon that keeps the app reachable while its window is closed.
 
+use std::sync::Arc;
+
 use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-use tauri::AppHandle;
+use tauri::{AppHandle, Manager, Wry};
 use tauri_plugin_autostart::ManagerExt;
 
+use crate::background::Background;
+
+/// The "Pause profiles" menu item, kept to show changes made elsewhere.
+struct PauseItem(CheckMenuItem<Wry>);
+
 pub fn create(app: &AppHandle) -> tauri::Result<()> {
+    let paused = app.state::<Arc<Background>>().config().paused;
+    let pause = CheckMenuItem::with_id(app, "pause", "Pause profiles", true, paused, None::<&str>)?;
     let autostart = CheckMenuItem::with_id(
         app,
         "autostart",
@@ -18,6 +27,7 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
         app,
         &[
             &MenuItem::with_id(app, "open", "Open rust-via", true, None::<&str>)?,
+            &pause,
             &autostart,
             &PredefinedMenuItem::separator(app)?,
             &MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?,
@@ -30,6 +40,12 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
         .show_menu_on_left_click(false)
         .on_menu_event(move |app, event| match event.id.as_ref() {
             "open" => crate::show_main_window(app),
+            "pause" => {
+                let paused = !app.state::<Arc<Background>>().config().paused;
+                if crate::set_paused(app, paused).is_err() {
+                    show_paused(app, !paused);
+                }
+            }
             "autostart" => {
                 let login = app.autolaunch();
                 let enabled = login.is_enabled().unwrap_or(false);
@@ -58,5 +74,12 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
         tray = tray.icon(icon.clone());
     }
     tray.build(app)?;
+    app.manage(PauseItem(pause));
     Ok(())
+}
+
+pub fn show_paused(app: &AppHandle, paused: bool) {
+    if let Some(item) = app.try_state::<PauseItem>() {
+        let _ = item.0.set_checked(paused);
+    }
 }

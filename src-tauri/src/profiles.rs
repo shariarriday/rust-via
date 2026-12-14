@@ -5,6 +5,7 @@
 
 use std::collections::HashMap;
 use std::fs;
+use std::io::Write;
 use std::path::Path;
 
 use anyhow::{Context, Result, anyhow, bail};
@@ -98,7 +99,7 @@ struct Ready {
 impl Config {
     /// Checks every profile; the error names the profile and binding at fault.
     pub fn compile(&self) -> Result<Compiled> {
-        let profiles = self
+        let profiles: Vec<Ready> = self
             .profiles
             .iter()
             .map(|p| {
@@ -106,6 +107,22 @@ impl Config {
                     .with_context(|| format!("profile \"{}\"", p.name))
             })
             .collect::<Result<_>>()?;
+        // Each app, and "every app", may belong to one profile only.
+        let mut owners: HashMap<&str, &str> = HashMap::new();
+        for profile in &profiles {
+            let apps = profile.apps.iter().map(String::as_str);
+            for app in apps.clone().chain(profile.apps.is_empty().then_some("")) {
+                if let Some(other) = owners.insert(app, &profile.name) {
+                    match app {
+                        "" => bail!(
+                            "\"{other}\" and \"{}\" both have no apps; add the apps each one is for",
+                            profile.name
+                        ),
+                        app => bail!("\"{app}\" is in both \"{other}\" and \"{}\"", profile.name),
+                    }
+                }
+            }
+        }
         Ok(Compiled {
             paused: self.paused,
             profiles,
@@ -237,7 +254,10 @@ pub fn save(path: &Path, config: &Config) -> Result<()> {
         fs::create_dir_all(dir)?;
     }
     let temp = path.with_extension("json.tmp");
-    fs::write(&temp, serde_json::to_string_pretty(config)?)?;
+    let mut file = fs::File::create(&temp)?;
+    file.write_all(serde_json::to_string_pretty(config)?.as_bytes())?;
+    // On disk before it replaces the old file, so a power cut cannot leave it empty.
+    file.sync_all()?;
     fs::rename(&temp, path)?;
     Ok(())
 }
@@ -428,6 +448,31 @@ mod tests {
                 vec![]
             ))
             .contains("not closed")
+        );
+    }
+
+    #[test]
+    fn gives_each_app_one_profile() {
+        let error = |profiles: Vec<Profile>| {
+            let config = Config {
+                paused: false,
+                profiles,
+            };
+            config.compile().unwrap_err().to_string()
+        };
+        assert_eq!(
+            error(vec![
+                profile("A", &[], vec![], vec![]),
+                profile("B", &[], vec![], vec![])
+            ]),
+            "\"A\" and \"B\" both have no apps; add the apps each one is for"
+        );
+        assert_eq!(
+            error(vec![
+                profile("A", &["Code.exe"], vec![], vec![]),
+                profile("B", &["code"], vec![], vec![])
+            ]),
+            "\"code\" is in both \"A\" and \"B\""
         );
     }
 

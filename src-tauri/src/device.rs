@@ -82,7 +82,9 @@ impl Via for Keyboard {
             if left.is_zero() {
                 bail!("the keyboard did not answer command 0x{:02X}", command[0]);
             }
-            let read = self.device.read_timeout(&mut reply, left.as_millis().max(1) as i32)?;
+            let read = self
+                .device
+                .read_timeout(&mut reply, left.as_millis().max(1) as i32)?;
             // Skip stray reports, such as a late answer to an earlier request.
             if read > 0 && is_reply(command, &reply) {
                 return Ok(reply);
@@ -94,7 +96,10 @@ impl Via for Keyboard {
 /// Pads a command to a full report.
 pub fn pad(command: &[u8]) -> Result<Report> {
     if command.is_empty() || command.len() > REPORT_SIZE {
-        bail!("a VIA command must be 1-{REPORT_SIZE} bytes, got {}", command.len());
+        bail!(
+            "a VIA command must be 1-{REPORT_SIZE} bytes, got {}",
+            command.len()
+        );
     }
     let mut report = [0u8; REPORT_SIZE];
     report[..command.len()].copy_from_slice(command);
@@ -103,7 +108,9 @@ pub fn pad(command: &[u8]) -> Result<Report> {
 
 /// Whether `reply` answers `command`.
 pub fn is_reply(command: &[u8], reply: &[u8]) -> bool {
-    reply.first().is_some_and(|&id| Some(&id) == command.first() || id == UNHANDLED)
+    reply
+        .first()
+        .is_some_and(|&id| Some(&id) == command.first() || id == UNHANDLED)
 }
 
 /// The keyboard the app is connected to, shared by the UI and the background
@@ -124,14 +131,18 @@ impl Connection {
 
     fn lock(&self) -> std::sync::MutexGuard<'_, Option<Keyboard>> {
         // A panic while holding the lock leaves nothing half-written; keep going.
-        self.keyboard.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+        self.keyboard
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 }
 
 impl Via for Connection {
     fn request(&self, command: &[u8]) -> Result<Report> {
         let guard = self.lock();
-        let keyboard = guard.as_ref().ok_or_else(|| anyhow!("no keyboard is connected"))?;
+        let keyboard = guard
+            .as_ref()
+            .ok_or_else(|| anyhow!("no keyboard is connected"))?;
         keyboard.request(command)
     }
 }
@@ -154,7 +165,10 @@ pub fn watch(connection: Arc<Connection>, on_change: impl Fn(Option<DeviceInfo>)
                 Some(_) => {}
                 None => {
                     // Opening fails without permission (e.g. no udev rule on Linux); retry later.
-                    if let Some(keyboard) = present.into_iter().find_map(|info| Keyboard::open(&api, info).ok()) {
+                    if let Some(keyboard) = present
+                        .into_iter()
+                        .find_map(|info| Keyboard::open(&api, info).ok())
+                    {
                         let info = keyboard.info.clone();
                         connection.set(Some(keyboard));
                         on_change(Some(info));

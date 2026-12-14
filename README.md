@@ -86,7 +86,8 @@ mode.
 
 ## Development
 
-Everything builds and runs in Docker; nothing else needs installing.
+Everything builds and runs in Docker; nothing else needs installing. [AGENTS.md](AGENTS.md) has the
+project's rules and conventions, and [spec/](spec/README.md) describes what is implemented and how.
 
 ```sh
 docker compose run --rm check     # all checks: lint, types, UI tests, build, Rust lints and tests

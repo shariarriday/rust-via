@@ -1,0 +1,197 @@
+<script lang="ts">
+  import KeyboardView from '../keyboard/KeyboardView.svelte';
+  import KeyCap from '../keyboard/KeyCap.svelte';
+  import KeycodePicker from './KeycodePicker.svelte';
+  import { gridLayout, resolveLayout } from '$lib/definition/layout';
+  import type { LayoutKey } from '$lib/definition/types';
+  import { keycodeNameForCode } from '$lib/keycodes/browser';
+  import type { KeycodeCodec } from '$lib/keycodes/codec';
+  import type { KeyboardController } from '$lib/state/keyboard-controller.svelte';
+
+  interface Props {
+    controller: KeyboardController;
+  }
+
+  let { controller }: Props = $props();
+
+  let layer = $state(0);
+  let selectedIndex = $state<number | null>(null);
+  let capturing = $state(false);
+
+  const definition = $derived(controller.definition);
+  const codec = $derived(controller.codec as KeycodeCodec);
+  const layerCount = $derived(controller.info?.layerCount ?? controller.keymap.length);
+  const layout = $derived(resolveLayout(definition?.keys ?? [], controller.layoutOptions));
+  const hidden = $derived(gridLayout(layout.stackedKeys, 15));
+  const order = $derived([...layout.keys, ...layout.stackedKeys]);
+  const selected = $derived(order.find((key) => key.index === selectedIndex) ?? null);
+  const selectedCode = $derived(selected ? keycodeAt(selected) : null);
+
+  function keycodeAt(key: LayoutKey): number {
+    return controller.keymap[layer]?.[key.row]?.[key.col] ?? 0;
+  }
+
+  function select(key: LayoutKey) {
+    selectedIndex = selectedIndex === key.index ? null : key.index;
+  }
+
+  async function assign(code: number) {
+    const key = selected;
+    if (!key) return;
+    const position = order.indexOf(key);
+    selectedIndex = order[position + 1]?.index ?? null;
+    if (selectedIndex === null) capturing = false;
+    await controller.setKeycode(layer, key.row, key.col, code);
+  }
+
+  function onWindowKeydown(event: KeyboardEvent) {
+    if (!capturing || !selected) return;
+    const target = event.target;
+    if (target instanceof Element && target.closest('input, textarea, select')) return;
+    const name = keycodeNameForCode(event.code);
+    if (!name) return;
+    event.preventDefault();
+    void assign(codec.parse(name));
+  }
+</script>
+
+<svelte:window onkeydown={onWindowKeydown} />
+
+<div class="toolbar">
+  <div class="chip-tabs" role="group" aria-label="Layer">
+    {#each { length: layerCount }, index (index)}
+      <button
+        class="chip"
+        class:active={layer === index}
+        aria-pressed={layer === index}
+        onclick={() => (layer = index)}
+      >
+        Layer {index}
+      </button>
+    {/each}
+  </div>
+  <label class="capture" title="Assign keys by pressing them on your computer's keyboard">
+    <input type="checkbox" bind:checked={capturing} />
+    Assign by pressing keys
+  </label>
+</div>
+
+<div class="stage">
+  <KeyboardView {layout} label="Layer {layer} keymap">
+    {#snippet key(k, box)}
+      {@const legend = codec.describe(keycodeAt(k))}
+      <KeyCap
+        {box}
+        main={legend.main}
+        top={legend.top}
+        title={legend.title}
+        kind={legend.kind}
+        selected={selectedIndex === k.index}
+        onclick={() => select(k)}
+        testId="key-{k.row}-{k.col}"
+      />
+    {/snippet}
+  </KeyboardView>
+
+  {#if hidden.keys.length > 0}
+    <details class="hidden-keys card">
+      <summary>
+        Hidden matrix positions <span class="muted">({hidden.keys.length})</span>
+      </summary>
+      <p class="muted">
+        The layout file stacks these positions underneath other keys, so most tools cannot show
+        them. They usually have no physical switch, but you can remap them here.
+      </p>
+      <KeyboardView layout={hidden} label="Hidden matrix positions" maxUnit={48} chrome="flat">
+        {#snippet key(k, box)}
+          {@const legend = codec.describe(keycodeAt(k))}
+          <KeyCap
+            {box}
+            main={legend.main}
+            top={legend.top}
+            title="Row {k.row}, column {k.col}. {legend.title}"
+            kind={legend.kind}
+            selected={selectedIndex === k.index}
+            onclick={() => select(k)}
+            testId="key-{k.row}-{k.col}"
+          />
+        {/snippet}
+      </KeyboardView>
+    </details>
+  {/if}
+</div>
+
+<div class="card picker-card">
+  <div class="selection" aria-live="polite">
+    {#if selected && selectedCode !== null}
+      <strong>Layer {layer} · row {selected.row}, column {selected.col}</strong>
+      <span class="muted">{codec.describe(selectedCode).title}</span>
+      {#if capturing}<span class="hint">Press a key on your keyboard to assign it…</span>{/if}
+    {:else}
+      <span class="muted">Select a key above, then pick what it should do.</span>
+    {/if}
+  </div>
+  <KeycodePicker
+    {codec}
+    current={selectedCode}
+    {layerCount}
+    disabled={!selected}
+    onpick={(code) => assign(code)}
+  />
+</div>
+
+<style>
+  .toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    margin-bottom: 0.9rem;
+  }
+
+  .capture {
+    display: flex;
+    align-items: center;
+    gap: 0.45rem;
+    color: var(--muted);
+    font-size: 0.92rem;
+    cursor: pointer;
+  }
+
+  .stage {
+    margin-bottom: 1.25rem;
+  }
+
+  .hidden-keys {
+    margin-top: 1.25rem;
+    padding: 0.8rem 1.1rem;
+  }
+
+  .hidden-keys summary {
+    cursor: pointer;
+    font-weight: 600;
+  }
+
+  .hidden-keys p {
+    margin: 0.5rem 0 0.75rem;
+    font-size: 0.9rem;
+  }
+
+  .selection {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 0.4rem 0.8rem;
+    margin: -1.15rem -1.3rem 1rem;
+    padding: 0.85rem 1.3rem;
+    border-bottom: 1px solid var(--border);
+    border-radius: var(--radius) var(--radius) 0 0;
+    background: var(--surface-2);
+  }
+
+  .hint {
+    color: var(--accent);
+    font-weight: 600;
+  }
+</style>

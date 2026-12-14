@@ -1,0 +1,179 @@
+<script lang="ts">
+  import Icon from './common/Icon.svelte';
+  import type { InstallPrompt } from '$lib/state/install.svelte';
+  import type { KeyboardController } from '$lib/state/keyboard-controller.svelte';
+  import type { ToastStore } from '$lib/state/toasts.svelte';
+  import { errorMessage } from '$lib/utils/async';
+
+  interface Props {
+    controller: KeyboardController;
+    toasts: ToastStore;
+    install: InstallPrompt;
+  }
+
+  let { controller, toasts, install }: Props = $props();
+  let identifying = $state(false);
+
+  async function identify() {
+    identifying = true;
+    try {
+      await controller.identify();
+    } catch (error) {
+      toasts.push('error', `Identify failed: ${errorMessage(error)}`);
+    } finally {
+      identifying = false;
+    }
+  }
+
+  async function installApp() {
+    try {
+      if (await install.install()) {
+        toasts.push('success', 'Installed. Open NUT65 Configurator from your apps like any other.');
+      }
+    } catch (error) {
+      toasts.push('error', `Install failed: ${errorMessage(error)}`);
+    }
+  }
+</script>
+
+<header class="header">
+  <div class="brand">
+    <img src="./favicon.svg" alt="" width="30" height="30" />
+    <span class="title">NUT65 <span class="muted">Configurator</span></span>
+  </div>
+
+  <div class="right">
+    {#if controller.ready}
+      <div class="device" aria-live="polite">
+        <span class="dot" aria-hidden="true"></span>
+        <span class="name">{controller.productName}</span>
+        {#if controller.isDemo}<span class="badge">Demo</span>{/if}
+      </div>
+      <button
+        class="btn btn-ghost btn-sm"
+        onclick={identify}
+        disabled={identifying}
+        title="Blink the keyboard's lighting"
+      >
+        <Icon name="identify" size={16} />
+        <span class="label">{identifying ? 'Blinking…' : 'Identify'}</span>
+      </button>
+      <button class="btn btn-sm" onclick={() => controller.disconnect()}>
+        <Icon name="power" size={16} />
+        <span class="label">Disconnect</span>
+      </button>
+    {/if}
+    {#if install.available && !install.installed}
+      <button class="btn btn-primary btn-sm" onclick={installApp} title="Install as a desktop app">
+        <Icon name="install" size={16} />
+        <span class="label">Install app</span>
+      </button>
+    {/if}
+  </div>
+</header>
+
+<style>
+  .header {
+    position: sticky;
+    top: 0;
+    z-index: 10;
+    display: flex;
+    align-items: center;
+    gap: 1rem;
+    min-height: 3.5rem;
+    padding: 0.55rem 1.25rem;
+    background: color-mix(in srgb, var(--bg) 80%, transparent);
+    backdrop-filter: blur(12px);
+    border-bottom: 1px solid var(--border);
+  }
+
+  .brand {
+    display: flex;
+    align-items: center;
+    gap: 0.65rem;
+    font-weight: 750;
+    font-size: 1.02rem;
+    letter-spacing: 0.01em;
+  }
+
+  .brand img {
+    display: block;
+    border-radius: 8px;
+  }
+
+  .title .muted {
+    font-weight: 550;
+  }
+
+  .right {
+    display: flex;
+    align-items: center;
+    gap: 0.4rem;
+    margin-left: auto;
+  }
+
+  .device {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    margin-right: 0.4rem;
+    padding: 0.3rem 0.75rem;
+    border: 1px solid var(--border);
+    border-radius: 999px;
+    background: var(--surface);
+    font-size: 0.9rem;
+  }
+
+  .name {
+    max-width: 14rem;
+    overflow: hidden;
+    font-weight: 600;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: var(--success);
+    box-shadow: 0 0 0 3px var(--success-soft);
+  }
+
+  .badge {
+    padding: 0.02rem 0.45rem;
+    border-radius: 999px;
+    background: var(--accent-soft);
+    color: var(--accent);
+    font-size: 0.7rem;
+    font-weight: 750;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+  }
+
+  @media (max-width: 720px) {
+    .title .muted {
+      display: none;
+    }
+
+    /* Icon-only buttons on small screens; the label stays for screen readers. */
+    .label {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      overflow: hidden;
+      clip: rect(0 0 0 0);
+      white-space: nowrap;
+    }
+
+    .device {
+      margin-right: 0;
+    }
+  }
+
+  @media (max-width: 480px) {
+    .name {
+      max-width: 6.5rem;
+    }
+  }
+</style>

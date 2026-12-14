@@ -1,0 +1,413 @@
+import { parseBackup, createBackup, type LayoutBackupFile } from '$lib/backup/backup';
+import type { DefinitionRegistry, DefinitionSource } from '$lib/definition/registry';
+import { collectControls, type MenuControl } from '$lib/definition/menus';
+import { packLayoutOptions, unpackLayoutOptions } from '$lib/definition/layout-options';
+import type { KeyboardDefinition } from '$lib/definition/types';
+import { SimulatedKeyboard } from '$lib/device/simulated-keyboard';
+import { CommandChannel } from '$lib/hid/command-channel';
+import type { RawHidDevice } from '$lib/hid/types';
+import { keycodeNameForCode } from '$lib/keycodes/browser';
+import { KeycodeCodec } from '$lib/keycodes/codec';
+import type { MacroAction } from '$lib/macros/types';
+import { KeyboardService, type DeviceInfo } from '$lib/services/keyboard-service';
+import { debounce, errorMessage, LatestValueQueue, type Debounced } from '$lib/utils/async';
+import { ViaClient } from '$lib/via/client';
+import type { Keymap } from '$lib/via/keymap';
+import type { ToastKind } from './toasts.svelte';
+
+export type ConnectionState =
+  | { readonly status: 'disconnected' }
+  | { readonly status: 'connecting'; readonly message: string }
+  | {
+      readonly status: 'needs-definition';
+      readonly vendorId: number;
+      readonly productId: number;
+      readonly productName: string;
+    }
+  | { readonly status: 'ready' }
+  | { readonly status: 'error'; readonly message: string };
+
+export interface ControllerDeps {
+  readonly registry: DefinitionRegistry;
+  readonly notify: (kind: ToastKind, message: string) => void;
+  /** Delay before lighting changes are written to EEPROM. */
+  readonly saveDelayMs?: number;
+}
+
+/**
+ * Application state for one connected keyboard: connection lifecycle,
+ * keymap, macros and custom-menu (lighting) values. UI components read the
+ * reactive fields and call the methods; all device I/O goes through
+ * {@link KeyboardService}.
+ */
+export class KeyboardController {
+  connection = $state<ConnectionState>({ status: 'disconnected' });
+  isDemo = $state(false);
+  productName = $state('');
+  definition = $state.raw<KeyboardDefinition | null>(null);
+  definitionSource = $state<DefinitionSource | null>(null);
+  info = $state.raw<DeviceInfo | null>(null);
+  codec = $state.raw<KeycodeCodec | null>(null);
+  keymap = $state<Keymap>([]);
+  macros = $state.raw<MacroAction[][]>([]);
+  menuValues = $state<Record<string, number[]>>({});
+  unsupportedMenuIds = $state.raw<readonly string[]>([]);
+  layoutOptions = $state.raw<number[]>([]);
+
+  private device: RawHidDevice | null = null;
+  private channel: CommandChannel | null = null;
+  private service: KeyboardService | null = null;
+  // Internal bookkeeping, deliberately not reactive.
+  // eslint-disable-next-line svelte/prefer-svelte-reactivity
+  private readonly senders = new Map<string, LatestValueQueue<number[]>>();
+  // eslint-disable-next-line svelte/prefer-svelte-reactivity
+  private readonly saves = new Map<number, Debounced>();
+
+  constructor(private readonly deps: ControllerDeps) {}
+
+  get ready(): boolean {
+    return this.connection.status === 'ready';
+  }
+
+  // ---- connection -----------------------------------------------------------
+
+  async connect(device: RawHidDevice, options: { demo?: boolean } = {}): Promise<void> {
+    await this.disconnect();
+    this.isDemo = options.demo ?? false;
+    this.connection = { status: 'connecting', message: 'Opening the keyboard…' };
+    try {
+      await device.open();
+      this.device = device;
+      this.productName = device.productName;
+      const found = this.deps.registry.find(device.vendorId, device.productId);
+      if (!found) {
+        this.connection = {
+          status: 'needs-definition',
+          vendorId: device.vendorId,
+          productId: device.productId,
+          productName: device.productName,
+        };
+        return;
+      }
+      await this.load(found.definition, found.source);
+    } catch (error) {
+      await this.teardown();
+      this.connection = { status: 'error', message: connectErrorMessage(error) };
+    }
+  }
+
+  /** Adds a VIA definition for the waiting device and continues connecting. */
+  async provideDefinition(json: unknown): Promise<void> {
+    const definition = this.deps.registry.add(json);
+    const state = this.connection;
+    if (state.status !== 'needs-definition' || !this.device) return;
+    if (definition.vendorId !== state.vendorId || definition.productId !== state.productId) {
+      throw new Error(`That definition is for ${definition.name}, not for the connected keyboard.`);
+    }
+    try {
+      await this.load(definition, 'user');
+    } catch (error) {
+      await this.teardown();
+      this.connection = { status: 'error', message: connectErrorMessage(error) };
+    }
+  }
+
+  async disconnect(): Promise<void> {
+    if (!this.device) {
+      this.resetState();
+      return;
+    }
+    await this.flushPendingWrites().catch(() => undefined);
+    await this.teardown();
+    this.resetState();
+  }
+
+  /** Called when the browser reports that a HID device was unplugged. */
+  async handleDeviceRemoved(native: unknown): Promise<void> {
+    if (!this.device?.matches(native)) return;
+    await this.teardown();
+    this.resetState();
+    this.deps.notify('info', 'The keyboard was disconnected.');
+  }
+
+  isConnectedTo(native: unknown): boolean {
+    return this.device?.matches(native) ?? false;
+  }
+
+  // ---- keymap ---------------------------------------------------------------
+
+  async setKeycode(layer: number, row: number, col: number, keycode: number): Promise<void> {
+    const service = this.requireService();
+    const line = this.keymap[layer]?.[row];
+    if (!line || line[col] === undefined) throw new RangeError('That key does not exist.');
+    const previous = line[col];
+    if (previous === keycode) return;
+    line[col] = keycode;
+    try {
+      await service.client.setKeycode(layer, row, col, keycode);
+    } catch (error) {
+      line[col] = previous;
+      this.deps.notify('error', `Could not change the key: ${errorMessage(error)}`);
+    }
+  }
+
+  async resetKeymap(): Promise<void> {
+    const service = this.requireService();
+    await service.client.resetKeymap();
+    this.keymap = await service.readKeymap(this.requireInfo().layerCount);
+  }
+
+  // ---- macros ---------------------------------------------------------------
+
+  /** Encoded size of macros, to show buffer usage before saving. */
+  macroSize(macros: readonly (readonly MacroAction[])[]): number {
+    return this.requireService().macroSize(macros);
+  }
+
+  async saveMacros(macros: MacroAction[][]): Promise<void> {
+    const service = this.requireService();
+    const info = this.requireInfo();
+    await service.writeMacros(macros, info);
+    this.macros = Array.from({ length: info.macroCount }, (_, i) => macros[i] ?? []);
+  }
+
+  async resetMacros(): Promise<void> {
+    await this.requireService().client.resetMacros();
+    this.macros = Array.from({ length: this.requireInfo().macroCount }, () => []);
+  }
+
+  // ---- custom menus / lighting ---------------------------------------------
+
+  /**
+   * Changes a menu value. The device is updated immediately (coalescing rapid
+   * changes such as slider drags) and saved to EEPROM shortly after the last
+   * change, to avoid wearing out the EEPROM.
+   */
+  setMenuValue(control: MenuControl, value: number[]): void {
+    const service = this.requireService();
+    this.menuValues[control.id] = value;
+    let sender = this.senders.get(control.id);
+    if (!sender) {
+      sender = new LatestValueQueue(
+        (bytes) => service.setMenuValue(control, bytes),
+        (error) =>
+          this.deps.notify('error', `Could not apply ${control.label}: ${errorMessage(error)}`),
+      );
+      this.senders.set(control.id, sender);
+    }
+    void sender.push(value);
+
+    const channel = control.command[0] ?? 0;
+    let save = this.saves.get(channel);
+    if (!save) {
+      save = debounce(async () => {
+        await Promise.all([...this.senders.values()].map((queue) => queue.idle()));
+        try {
+          await service.saveMenuValues(control);
+        } catch (error) {
+          this.deps.notify('error', `Could not save lighting: ${errorMessage(error)}`);
+        }
+      }, this.deps.saveDelayMs ?? 600);
+      this.saves.set(channel, save);
+    }
+    save();
+  }
+
+  /** Waits for queued lighting writes and saves. */
+  async flushPendingWrites(): Promise<void> {
+    await Promise.all([...this.senders.values()].map((queue) => queue.idle()));
+    await Promise.all([...this.saves.values()].map((save) => save.flush()));
+  }
+
+  // ---- layout options -------------------------------------------------------
+
+  async setLayoutOptions(selected: number[]): Promise<void> {
+    const definition = this.requireDefinition();
+    const value = packLayoutOptions(selected, definition.layoutOptions);
+    await this.requireService().client.setLayoutOptions(value);
+    this.layoutOptions = unpackLayoutOptions(value, definition.layoutOptions);
+  }
+
+  // ---- tools ----------------------------------------------------------------
+
+  readMatrix(): Promise<boolean[][]> {
+    return this.requireService().readMatrix();
+  }
+
+  async identify(): Promise<void> {
+    await this.requireService().identify();
+  }
+
+  /** Factory reset of everything VIA stores (only if the firmware allows it). */
+  async resetEeprom(): Promise<void> {
+    const service = this.requireService();
+    await service.client.resetEeprom();
+    await this.load(service.definition, this.definitionSource ?? 'builtin');
+  }
+
+  /**
+   * Demo mode only: mirrors physical key presses on this computer onto the
+   * simulated keyboard's switch matrix, using the base layer to find the key.
+   */
+  simulateKeyEvent(code: string, pressed: boolean): boolean {
+    const device = this.device;
+    if (!(device instanceof SimulatedKeyboard) || !this.codec) return false;
+    const name = keycodeNameForCode(code);
+    if (!name) return false;
+    const keycode = this.codec.parse(name);
+    let found = false;
+    this.keymap[0]?.forEach((row, r) =>
+      row.forEach((value, c) => {
+        if (value !== keycode) return;
+        device.setSwitch(r, c, pressed);
+        found = true;
+      }),
+    );
+    return found;
+  }
+
+  // ---- backup ---------------------------------------------------------------
+
+  exportBackup(): LayoutBackupFile {
+    const definition = this.requireDefinition();
+    return createBackup({
+      definition,
+      codec: this.requireCodec(),
+      keymap: $state.snapshot(this.keymap),
+      macros: this.macros,
+      layoutOptions:
+        definition.layoutOptions.length > 0
+          ? packLayoutOptions(this.layoutOptions, definition.layoutOptions)
+          : null,
+      customValues: $state.snapshot(this.menuValues),
+    });
+  }
+
+  /** Validates a backup and writes it to the keyboard. Returns warnings. */
+  async importBackup(json: unknown): Promise<string[]> {
+    const service = this.requireService();
+    const info = this.requireInfo();
+    const definition = this.requireDefinition();
+    const { contents, warnings } = parseBackup(json, {
+      definition,
+      codec: this.requireCodec(),
+      layerCount: info.layerCount,
+      macroCount: info.macroCount,
+    });
+
+    await service.writeLayers(contents.layers, $state.snapshot(this.keymap));
+    this.keymap = await service.readKeymap(info.layerCount);
+
+    if (contents.macros && info.macroCount > 0) await this.saveMacros(contents.macros);
+
+    const controls = collectControls(definition.menus);
+    for (const [id, bytes] of Object.entries(contents.customValues)) {
+      const control = controls.find((candidate) => candidate.id === id);
+      if (!control || this.unsupportedMenuIds.includes(id)) continue;
+      this.setMenuValue(control, bytes.slice(0, control.width));
+    }
+    await this.flushPendingWrites();
+
+    if (contents.layoutOptions !== null && definition.layoutOptions.length > 0) {
+      await this.setLayoutOptions(
+        unpackLayoutOptions(contents.layoutOptions, definition.layoutOptions),
+      );
+    }
+    return warnings;
+  }
+
+  // ---- internals ------------------------------------------------------------
+
+  private async load(definition: KeyboardDefinition, source: DefinitionSource): Promise<void> {
+    const device = this.device;
+    if (!device) throw new Error('No keyboard is open.');
+    this.connection = { status: 'connecting', message: 'Reading the keyboard…' };
+    this.channel?.dispose();
+    this.channel = new CommandChannel(device);
+    const client = await ViaClient.connect(this.channel);
+    if (client.protocolVersion === 0 || client.protocolVersion === 0xffff) {
+      throw new Error('The keyboard did not report a VIA protocol version.');
+    }
+    const service = new KeyboardService(client, definition);
+    const info = await service.readInfo();
+    const keymap = await service.readKeymap(info.layerCount);
+    const macros = await service.readMacros(info);
+    const menu = await service.readMenuValues();
+
+    this.service = service;
+    this.senders.clear();
+    this.saves.clear();
+    this.definition = definition;
+    this.definitionSource = source;
+    this.info = info;
+    this.codec = new KeycodeCodec({
+      protocolVersion: info.protocolVersion,
+      customKeycodes: definition.customKeycodes,
+      layerCount: info.layerCount,
+      macroCount: info.macroCount,
+      lighting: definition.keycodeGroups.includes('qmk_lighting'),
+      keyboardName: definition.name,
+    });
+    this.keymap = keymap;
+    this.macros = macros;
+    this.menuValues = menu.values;
+    this.unsupportedMenuIds = menu.unsupported;
+    this.layoutOptions = unpackLayoutOptions(info.layoutOptions ?? 0, definition.layoutOptions);
+    this.connection = { status: 'ready' };
+  }
+
+  private async teardown(): Promise<void> {
+    for (const save of this.saves.values()) save.cancel();
+    this.saves.clear();
+    this.senders.clear();
+    this.channel?.dispose();
+    this.channel = null;
+    this.service = null;
+    const device = this.device;
+    this.device = null;
+    if (device) await device.close().catch(() => undefined);
+  }
+
+  private resetState(): void {
+    this.connection = { status: 'disconnected' };
+    this.isDemo = false;
+    this.productName = '';
+    this.definition = null;
+    this.definitionSource = null;
+    this.info = null;
+    this.codec = null;
+    this.keymap = [];
+    this.macros = [];
+    this.menuValues = {};
+    this.unsupportedMenuIds = [];
+    this.layoutOptions = [];
+  }
+
+  private requireService(): KeyboardService {
+    if (!this.service) throw new Error('No keyboard is connected.');
+    return this.service;
+  }
+
+  private requireInfo(): DeviceInfo {
+    if (!this.info) throw new Error('No keyboard is connected.');
+    return this.info;
+  }
+
+  private requireDefinition(): KeyboardDefinition {
+    if (!this.definition) throw new Error('No keyboard is connected.');
+    return this.definition;
+  }
+
+  private requireCodec(): KeycodeCodec {
+    if (!this.codec) throw new Error('No keyboard is connected.');
+    return this.codec;
+  }
+}
+
+function connectErrorMessage(error: unknown): string {
+  const message = errorMessage(error);
+  if (error instanceof DOMException && /open|access/i.test(message)) {
+    return `${message} Close other apps that use the keyboard (such as VIA or the vendor's software) and try again.`;
+  }
+  return message;
+}

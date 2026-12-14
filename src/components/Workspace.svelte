@@ -1,0 +1,140 @@
+<script lang="ts">
+  import Icon, { type IconName } from './common/Icon.svelte';
+  import KeymapTab from './keymap/KeymapTab.svelte';
+  import LightingTab from './lighting/LightingTab.svelte';
+  import MacrosTab from './macros/MacrosTab.svelte';
+  import KeyTesterTab from './tester/KeyTesterTab.svelte';
+  import SettingsTab from './settings/SettingsTab.svelte';
+  import type { DefinitionRegistry } from '$lib/definition/registry';
+  import type { ConfirmStore } from '$lib/state/confirm.svelte';
+  import type { KeyboardController } from '$lib/state/keyboard-controller.svelte';
+  import type { ToastStore } from '$lib/state/toasts.svelte';
+
+  interface Props {
+    controller: KeyboardController;
+    toasts: ToastStore;
+    confirm: ConfirmStore;
+    registry: DefinitionRegistry;
+  }
+
+  let { controller, toasts, confirm, registry }: Props = $props();
+
+  type TabId = 'keymap' | 'lighting' | 'macros' | 'tester' | 'settings';
+
+  const ICONS: Record<TabId, IconName> = {
+    keymap: 'keyboard',
+    lighting: 'lighting',
+    macros: 'macros',
+    tester: 'tester',
+    settings: 'settings',
+  };
+
+  const tabs = $derived(
+    [
+      { id: 'keymap', label: 'Keymap', visible: true },
+      {
+        id: 'lighting',
+        label: 'Lighting',
+        visible: (controller.definition?.menus.length ?? 0) > 0,
+      },
+      { id: 'macros', label: 'Macros', visible: (controller.info?.macroCount ?? 0) > 0 },
+      { id: 'tester', label: 'Key tester', visible: true },
+      { id: 'settings', label: 'Settings', visible: true },
+    ].filter((tab) => tab.visible) as { id: TabId; label: string }[],
+  );
+
+  let active = $state<TabId>('keymap');
+  const current = $derived(tabs.some((tab) => tab.id === active) ? active : 'keymap');
+
+  function onKeydown(event: KeyboardEvent, index: number) {
+    const offset = event.key === 'ArrowRight' ? 1 : event.key === 'ArrowLeft' ? -1 : 0;
+    if (!offset) return;
+    event.preventDefault();
+    const next = tabs[(index + offset + tabs.length) % tabs.length];
+    if (!next) return;
+    active = next.id;
+    document.getElementById(`tab-${next.id}`)?.focus();
+  }
+</script>
+
+<div class="tabs" role="tablist" aria-label="Sections">
+  {#each tabs as tab, index (tab.id)}
+    <button
+      id="tab-{tab.id}"
+      role="tab"
+      class="tab"
+      class:active={current === tab.id}
+      aria-selected={current === tab.id}
+      aria-controls="panel-{tab.id}"
+      tabindex={current === tab.id ? 0 : -1}
+      onclick={() => (active = tab.id)}
+      onkeydown={(event) => onKeydown(event, index)}
+    >
+      <Icon name={ICONS[tab.id]} size={17} />
+      <span>{tab.label}</span>
+    </button>
+  {/each}
+</div>
+
+<div id="panel-{current}" role="tabpanel" aria-labelledby="tab-{current}" class="panel">
+  {#if current === 'keymap'}
+    <KeymapTab {controller} />
+  {:else if current === 'lighting'}
+    <LightingTab {controller} />
+  {:else if current === 'macros'}
+    <MacrosTab {controller} {toasts} {confirm} />
+  {:else if current === 'tester'}
+    <KeyTesterTab {controller} />
+  {:else}
+    <SettingsTab {controller} {toasts} {confirm} {registry} />
+  {/if}
+</div>
+
+<style>
+  .tabs {
+    display: flex;
+    gap: 0.25rem;
+    width: max-content;
+    max-width: 100%;
+    margin-bottom: 1.4rem;
+    padding: 0.3rem;
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    background: var(--surface);
+    overflow-x: auto;
+  }
+
+  .tab {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.45rem;
+    padding: 0.45rem 0.95rem;
+    border: none;
+    border-radius: 9px;
+    background: none;
+    color: var(--muted);
+    font: inherit;
+    font-size: 0.93rem;
+    font-weight: 600;
+    cursor: pointer;
+    white-space: nowrap;
+    transition:
+      background-color 120ms ease,
+      color 120ms ease;
+  }
+
+  .tab:hover {
+    color: var(--text);
+    background: var(--surface-2);
+  }
+
+  .tab.active {
+    color: var(--text);
+    background: var(--accent-soft);
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 45%, transparent);
+  }
+
+  .tab.active :global(.icon) {
+    color: var(--accent);
+  }
+</style>

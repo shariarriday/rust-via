@@ -1,5 +1,6 @@
 import { invoke, isTauri } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
+import type { ProfilesConfig, ProfilesStatus } from '$lib/profiles/model';
 
 /** A VIA keyboard found by the desktop app. */
 export interface NativeKeyboardInfo {
@@ -20,6 +21,12 @@ export interface Native {
   onKeyboardChanged(listener: (info: NativeKeyboardInfo | null) => void): Promise<() => void>;
   /** Sends one VIA command and resolves with the keyboard's 32-byte reply. */
   viaRequest(command: Uint8Array): Promise<Uint8Array>;
+  getProfiles(): Promise<ProfilesConfig>;
+  /** Checks and saves profiles; rejects with a message naming what is wrong. */
+  saveProfiles(config: ProfilesConfig): Promise<void>;
+  pauseProfiles(paused: boolean): Promise<void>;
+  profilesStatus(): Promise<ProfilesStatus>;
+  onProfilesStatus(listener: (status: ProfilesStatus) => void): Promise<() => void>;
 }
 
 /** The Rust core of the desktop app, or null in a plain browser. */
@@ -31,5 +38,11 @@ export function tauriNative(): Native | null {
       listen<NativeKeyboardInfo | null>('keyboard-changed', (event) => listener(event.payload)),
     viaRequest: async (command) =>
       Uint8Array.from(await invoke<number[]>('via_request', { command: Array.from(command) })),
+    getProfiles: () => invoke<ProfilesConfig>('get_profiles'),
+    saveProfiles: (config) => invoke('save_profiles', { config }),
+    pauseProfiles: (paused) => invoke('pause_profiles', { paused }),
+    profilesStatus: () => invoke<ProfilesStatus>('profiles_status'),
+    onProfilesStatus: (listener) =>
+      listen<ProfilesStatus>('profiles-status', (event) => listener(event.payload)),
   };
 }

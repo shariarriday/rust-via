@@ -2,6 +2,11 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod device;
+mod engine;
+mod keys;
+mod lighting;
+mod macros;
+mod profiles;
 mod tray;
 
 use std::sync::Arc;

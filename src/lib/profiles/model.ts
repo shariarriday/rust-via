@@ -39,13 +39,15 @@ export interface ProfilesConfig {
 
 export interface ProfilesStatus {
   paused: boolean;
-  /** The app in front. */
+  /** This window is in front, so profiles rest: keys and lighting are the keyboard's own. */
+  resting: boolean;
+  /** The last app in front other than this one. */
   app: string | null;
   profile: string | null;
   /** Apps seen in front lately, newest first. */
   recentApps: string[];
-  /** Why the profile's lighting could not be applied. */
-  problem: string | null;
+  /** What keeps profiles from working fully. */
+  problems: string[];
 }
 
 export const ACTIONS: readonly { value: Action; label: string; placeholder: string }[] = [

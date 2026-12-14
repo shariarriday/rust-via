@@ -2,7 +2,6 @@
   import Icon from '../common/Icon.svelte';
   import { collectControls } from '$lib/definition/menus';
   import { findLightingControls } from '$lib/lighting/preview';
-  import type { Native } from '$lib/native';
   import {
     ACTIONS,
     appId,
@@ -13,20 +12,18 @@
   } from '$lib/profiles/model';
   import type { ConfirmStore } from '$lib/state/confirm.svelte';
   import type { KeyboardController } from '$lib/state/keyboard-controller.svelte';
-  import { ProfilesStore } from '$lib/state/profiles.svelte';
+  import type { ProfilesStore } from '$lib/state/profiles.svelte';
   import type { ToastStore } from '$lib/state/toasts.svelte';
   import { errorMessage } from '$lib/utils/async';
 
   interface Props {
     controller: KeyboardController;
-    native: Native;
+    store: ProfilesStore;
     toasts: ToastStore;
     confirm: ConfirmStore;
   }
 
-  let { controller, native, toasts, confirm }: Props = $props();
-
-  const store = $derived(new ProfilesStore(native));
+  let { controller, store, toasts, confirm }: Props = $props();
   const lighting = $derived(
     findLightingControls(collectControls(controller.definition?.menus ?? [])),
   );
@@ -39,23 +36,12 @@
   );
 
   const forApp = $derived(store.status?.app ? ` for ${store.status.app}` : '');
+  /** The profile used for every app without one of its own. */
+  const defaultIndex = $derived(store.profiles.findIndex((p) => p.apps.length === 0));
 
   let newApp = $state('');
   /** The binding whose trigger is being recorded. */
   let recording = $state<number | null>(null);
-
-  $effect(() => {
-    let stop: (() => void) | undefined;
-    let gone = false;
-    store
-      .load()
-      .then((unsubscribe) => (gone ? unsubscribe() : (stop = unsubscribe)))
-      .catch((error) => toasts.push('error', `Could not load profiles: ${errorMessage(error)}`));
-    return () => {
-      gone = true;
-      stop?.();
-    };
-  });
 
   function startRecording(index: number) {
     recording = index;
@@ -64,6 +50,11 @@
 
   function record(event: KeyboardEvent, binding: Binding, index: number) {
     if (recording !== index) return;
+    // Esc cancels and Tab moves on, as everywhere else; type "ESC" or "TAB" to use them.
+    if (event.key === 'Escape' || event.key === 'Tab') {
+      recording = null;
+      return;
+    }
     event.preventDefault();
     const trigger = triggerFromEvent(event);
     if (!trigger) return;
@@ -80,10 +71,11 @@
     }
   }
 
-  async function setPaused(paused: boolean) {
+  async function setPaused(box: HTMLInputElement) {
     try {
-      await store.setPaused(paused);
+      await store.setPaused(box.checked);
     } catch (error) {
+      box.checked = store.status?.paused ?? false;
       toasts.push('error', errorMessage(error));
     }
   }
@@ -113,7 +105,7 @@
         <input
           type="checkbox"
           checked={store.status?.paused ?? false}
-          onchange={(event) => setPaused(event.currentTarget.checked)}
+          onchange={(event) => setPaused(event.currentTarget)}
         />
         Pause
       </label>
@@ -125,11 +117,15 @@
     <p class="now" role="status">
       {#if store.status?.paused}
         Paused: keys and lighting are left as they are.
+      {:else if store.status?.resting}
+        Resting while this window is in front, so keys can be recorded and lighting edited.
       {:else}
         Using <strong>{store.status?.profile ?? 'no profile'}</strong>{forApp}.
       {/if}
     </p>
-    {#if store.status?.problem}<p class="error-text">{store.status.problem}</p>{/if}
+    {#each store.status?.problems ?? [] as problem (problem)}
+      <p class="error-text">{problem}</p>
+    {/each}
   </section>
 
   <div class="layout">
@@ -189,8 +185,12 @@
               </span>
             {/each}
           </div>
+        {:else if store.selected === defaultIndex}
+          <p class="muted">No apps: the default profile, used for every other app.</p>
         {:else}
-          <p class="muted">No apps: a default profile, used everywhere.</p>
+          <p class="error-text">
+            Add the apps this profile is for: only one profile can have none.
+          </p>
         {/if}
         <form class="row" onsubmit={addApp}>
           <input
@@ -220,7 +220,13 @@
               onkeydown={(event) => record(event, binding, index)}
               onblur={() => (recording = null)}
             />
-            <button class="btn btn-sm" onclick={() => startRecording(index)}>Record</button>
+            <button
+              class="btn btn-sm"
+              aria-label="Record key {index + 1}"
+              onclick={() => startRecording(index)}
+            >
+              Record
+            </button>
             <select aria-label="Action" bind:value={binding.action}>
               {#each ACTIONS as action (action.value)}
                 <option value={action.value}>{action.label}</option>

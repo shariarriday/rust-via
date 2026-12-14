@@ -49,6 +49,35 @@ describe('App', () => {
     expect(await screen.findByRole('navigation', { name: 'Profiles' })).toBeInTheDocument();
   });
 
+  it('keeps unsaved profile edits while switching tabs', async () => {
+    const native = new FakeNative();
+    native.plug(nut65Keyboard());
+    render(App, { props: { native } });
+    await fireEvent.click(await screen.findByRole('tab', { name: 'Profiles' }));
+    await fireEvent.click(await screen.findByRole('button', { name: '+ firefox' }));
+    await fireEvent.click(screen.getByRole('tab', { name: 'Lighting' }));
+    await fireEvent.click(screen.getByRole('tab', { name: 'Profiles' }));
+    expect(screen.getByText('Unsaved changes')).toBeInTheDocument();
+    expect(screen.getByLabelText('Name')).toHaveValue('firefox');
+  });
+
+  it("reads the keyboard's own lighting again when profiles rest", async () => {
+    const native = new FakeNative();
+    const keyboard = nut65Keyboard();
+    native.plug(keyboard);
+    render(App, { props: { native } });
+    await fireEvent.click(await screen.findByRole('tab', { name: 'Lighting' }));
+    const brightness = await screen.findByRole('slider', { name: /brightness/i });
+    expect(brightness).toHaveValue('128');
+
+    // A profile's lighting was showing when the app read the keyboard; now it is put back.
+    const report = new Uint8Array(32);
+    report.set([0x07, 3, 1, 40]);
+    await native.viaRequest(report);
+    native.setStatus({ resting: true });
+    await waitFor(() => expect(brightness).toHaveValue('40'));
+  });
+
   it('follows the keyboard being unplugged and plugged back in', async () => {
     const native = new FakeNative();
     render(App, { props: { native } });

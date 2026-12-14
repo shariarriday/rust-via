@@ -7,9 +7,9 @@
   import KeyTesterTab from './tester/KeyTesterTab.svelte';
   import SettingsTab from './settings/SettingsTab.svelte';
   import type { DefinitionRegistry } from '$lib/definition/registry';
-  import type { Native } from '$lib/native';
   import type { ConfirmStore } from '$lib/state/confirm.svelte';
   import type { KeyboardController } from '$lib/state/keyboard-controller.svelte';
+  import type { ProfilesStore } from '$lib/state/profiles.svelte';
   import type { ToastStore } from '$lib/state/toasts.svelte';
 
   interface Props {
@@ -17,11 +17,11 @@
     toasts: ToastStore;
     confirm: ConfirmStore;
     registry: DefinitionRegistry;
-    /** The desktop app's Rust core; per-app profiles need it. */
-    native: Native | null;
+    /** Per-app profiles; only the desktop app has them. */
+    profiles: ProfilesStore | null;
   }
 
-  let { controller, toasts, confirm, registry, native }: Props = $props();
+  let { controller, toasts, confirm, registry, profiles }: Props = $props();
 
   type TabId = 'keymap' | 'lighting' | 'macros' | 'profiles' | 'tester' | 'settings';
 
@@ -43,7 +43,7 @@
         visible: (controller.definition?.menus.length ?? 0) > 0,
       },
       { id: 'macros', label: 'Macros', visible: (controller.info?.macroCount ?? 0) > 0 },
-      { id: 'profiles', label: 'Profiles', visible: native !== null },
+      { id: 'profiles', label: 'Profiles', visible: profiles !== null },
       { id: 'tester', label: 'Key tester', visible: true },
       { id: 'settings', label: 'Settings', visible: true },
     ].filter((tab) => tab.visible) as { id: TabId; label: string }[],
@@ -89,8 +89,8 @@
     <LightingTab {controller} />
   {:else if current === 'macros'}
     <MacrosTab {controller} {toasts} {confirm} />
-  {:else if current === 'profiles' && native}
-    <ProfilesTab {controller} {native} {toasts} {confirm} />
+  {:else if current === 'profiles' && profiles}
+    <ProfilesTab {controller} store={profiles} {toasts} {confirm} />
   {:else if current === 'tester'}
     <KeyTesterTab {controller} />
   {:else}

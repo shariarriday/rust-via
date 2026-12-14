@@ -13,12 +13,13 @@ export class FakeNative implements Native {
   };
   status: ProfilesStatus = {
     paused: false,
+    resting: false,
     app: 'Code.exe',
     profile: 'Default',
     recentApps: ['Code.exe', 'firefox'],
-    problem: null,
+    problems: [],
   };
-  /** Makes the next save fail with this message, as the Rust core does for invalid profiles. */
+  /** Makes the next save or pause fail with this message, as the Rust core does for invalid profiles. */
   rejectSave: string | null = null;
 
   plug(keyboard: SimulatedKeyboard, name = keyboard.productName): NativeKeyboardInfo {
@@ -53,13 +54,12 @@ export class FakeNative implements Native {
   }
 
   async saveProfiles(config: ProfilesConfig): Promise<void> {
-    const problem = this.rejectSave;
-    this.rejectSave = null;
-    if (problem) throw problem;
+    this.failIfAsked();
     this.profiles = { ...structuredClone(config), paused: this.profiles.paused };
   }
 
   async pauseProfiles(paused: boolean): Promise<void> {
+    this.failIfAsked();
     this.profiles.paused = paused;
     this.setStatus({ paused });
   }
@@ -71,6 +71,12 @@ export class FakeNative implements Native {
   async onProfilesStatus(listener: (status: ProfilesStatus) => void) {
     this.statusListeners.add(listener);
     return () => this.statusListeners.delete(listener);
+  }
+
+  private failIfAsked(): void {
+    const problem = this.rejectSave;
+    this.rejectSave = null;
+    if (problem) throw problem;
   }
 
   /** Changes the status, as the Rust core does when another app comes to the front. */

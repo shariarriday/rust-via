@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
+  import { onMount, untrack } from 'svelte';
   import AppHeader from './components/AppHeader.svelte';
   import ConnectScreen from './components/ConnectScreen.svelte';
   import Workspace from './components/Workspace.svelte';
@@ -11,7 +11,9 @@
   import { NativeKeyboard } from '$lib/native/keyboard';
   import { ConfirmStore } from '$lib/state/confirm.svelte';
   import { KeyboardController } from '$lib/state/keyboard-controller.svelte';
+  import { ProfilesStore } from '$lib/state/profiles.svelte';
   import { ToastStore } from '$lib/state/toasts.svelte';
+  import { errorMessage } from '$lib/utils/async';
   import { browserStorage } from '$lib/utils/storage';
 
   interface Props {
@@ -25,6 +27,16 @@
   const confirm = new ConfirmStore();
   const registry = new DefinitionRegistry(browserStorage(), BUILTIN_DEFINITIONS);
   const controller = new KeyboardController({ registry, notify: toasts.push });
+  // Lives as long as the app, so unsaved profile edits survive switching tabs.
+  const profiles = untrack(() => native && new ProfilesStore(native));
+
+  // Profiles rest while this window is in front, putting the keyboard's own
+  // lighting back: show that, not a profile's lighting read earlier.
+  $effect(() => {
+    if (profiles?.status?.resting && controller.connection.status === 'ready') {
+      untrack(() => void controller.refreshMenuValues());
+    }
+  });
   /** The keyboard plugged in right now, as reported by the Rust core. */
   let plugged = $state<NativeKeyboardInfo | null>(null);
 
@@ -45,9 +57,15 @@
     };
     void api.onKeyboardChanged(onChange).then((stop) => (unsubscribe = stop));
     void api.keyboard().then((info) => info && !plugged && onChange(info));
+    let stopProfiles = () => {};
+    profiles
+      ?.load()
+      .then((stop) => (stopProfiles = stop))
+      .catch((error) => toasts.push('error', `Could not load profiles: ${errorMessage(error)}`));
 
     return () => {
       unsubscribe();
+      stopProfiles();
       void controller.disconnect();
     };
   });
@@ -57,7 +75,7 @@
   <AppHeader {controller} {toasts} />
   <main>
     {#if controller.connection.status === 'ready'}
-      <Workspace {controller} {toasts} {confirm} {registry} {native} />
+      <Workspace {controller} {toasts} {confirm} {registry} {profiles} />
     {:else}
       <ConnectScreen {controller} desktop={native !== null} {plugged} onconnect={connect} />
     {/if}

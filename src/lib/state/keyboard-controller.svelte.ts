@@ -213,6 +213,15 @@ export class KeyboardController {
     save();
   }
 
+  /** Reads the menu values again, after anything but this window changed them. */
+  async refreshMenuValues(): Promise<void> {
+    const service = this.requireService();
+    await this.flushPendingWrites();
+    const menu = await service.readMenuValues();
+    // Unless the keyboard changed meanwhile.
+    if (this.service === service) this.menuValues = menu.values;
+  }
+
   /** Waits for queued lighting writes and saves. */
   async flushPendingWrites(): Promise<void> {
     await Promise.all([...this.senders.values()].map((queue) => queue.idle()));

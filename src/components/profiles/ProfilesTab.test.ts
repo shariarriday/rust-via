@@ -6,6 +6,7 @@ import { BUILTIN_DEFINITIONS } from '$lib/definition/builtin';
 import { DefinitionRegistry } from '$lib/definition/registry';
 import { ConfirmStore } from '$lib/state/confirm.svelte';
 import { KeyboardController } from '$lib/state/keyboard-controller.svelte';
+import { ProfilesStore } from '$lib/state/profiles.svelte';
 import { ToastStore } from '$lib/state/toasts.svelte';
 import { FakeNative } from '../../test/fake-native';
 
@@ -18,7 +19,9 @@ async function setup() {
     notify: toasts.push,
   });
   await controller.connect(createDemoKeyboard(), { demo: true });
-  render(ProfilesTab, { props: { controller, native, toasts, confirm } });
+  const store = new ProfilesStore(native);
+  await store.load();
+  render(ProfilesTab, { props: { controller, store, toasts, confirm } });
   const toast = () => toasts.items.at(-1)?.message;
   await screen.findByRole('navigation', { name: 'Profiles' });
   return { native, toast, confirm };
@@ -30,18 +33,33 @@ describe('ProfilesTab', () => {
   it('shows the profile in use and follows changes', async () => {
     const { native } = await setup();
     expect(screen.getByRole('status')).toHaveTextContent('Using Default for Code.exe.');
-    native.setStatus({ app: 'firefox', profile: 'Browsing', problem: 'Profile lighting: nope' });
+    native.setStatus({
+      app: 'firefox',
+      profile: 'Browsing',
+      problems: ['Profile lighting: nope', 'Key bindings are off: no access'],
+    });
     await waitFor(() =>
       expect(screen.getByRole('status')).toHaveTextContent('Using Browsing for firefox.'),
     );
     expect(screen.getByText('Profile lighting: nope')).toBeInTheDocument();
+    expect(screen.getByText('Key bindings are off: no access')).toBeInTheDocument();
+
+    native.setStatus({ resting: true });
+    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('Resting'));
   });
 
   it('pauses and resumes profiles', async () => {
-    const { native } = await setup();
-    await fireEvent.click(screen.getByLabelText('Pause'));
+    const { native, toast } = await setup();
+    const pause = screen.getByLabelText<HTMLInputElement>('Pause');
+    await fireEvent.click(pause);
     await waitFor(() => expect(native.profiles.paused).toBe(true));
     expect(screen.getByRole('status')).toHaveTextContent('Paused');
+
+    native.rejectSave = 'cannot write the settings file';
+    await fireEvent.click(pause);
+    await waitFor(() => expect(toast()).toBe('cannot write the settings file'));
+    expect(pause.checked).toBe(true);
+    expect(native.profiles.paused).toBe(true);
   });
 
   it('creates an app profile with a recorded shortcut and saves it', async () => {
@@ -57,9 +75,13 @@ describe('ProfilesTab', () => {
     await fireEvent.click(screen.getByRole('button', { name: 'Remove firefox' }));
 
     await fireEvent.click(screen.getByRole('button', { name: 'Add key' }));
-    await fireEvent.click(screen.getByRole('button', { name: 'Record' }));
+    await fireEvent.click(screen.getByRole('button', { name: 'Record key 1' }));
     const trigger = screen.getByLabelText('Key or shortcut');
     expect(trigger).toHaveAttribute('placeholder', 'Press keys…');
+    await fireEvent.keyDown(trigger, { key: 'Escape', code: 'Escape' });
+    expect(trigger).toHaveValue('');
+    expect(trigger).not.toHaveAttribute('placeholder', 'Press keys…');
+    await fireEvent.click(screen.getByRole('button', { name: 'Record key 1' }));
     await fireEvent.keyDown(trigger, { code: 'ShiftLeft', shiftKey: true });
     await fireEvent.keyDown(trigger, { code: 'KeyM', ctrlKey: true, shiftKey: true });
     expect(trigger).toHaveValue('Ctrl+Shift+M');
@@ -82,6 +104,7 @@ describe('ProfilesTab', () => {
   it('explains why profiles could not be saved and can revert', async () => {
     const { native, toast } = await setup();
     await fireEvent.click(screen.getByRole('button', { name: 'New profile' }));
+    expect(screen.getByText(/only one profile can have none/)).toBeInTheDocument();
     await fireEvent.click(screen.getByRole('button', { name: 'Add key' }));
     await fireEvent.change(screen.getByLabelText('Action'), { target: { value: 'run' } });
     native.rejectSave = 'profile "New profile": the command is empty';

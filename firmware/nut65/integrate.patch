@@ -1,0 +1,38 @@
+diff --git a/keyboards/leku/nut65/nut65.c b/keyboards/leku/nut65/nut65.c
+--- a/keyboards/leku/nut65/nut65.c
++++ b/keyboards/leku/nut65/nut65.c
+@@ -316,4 +316,6 @@
+     eeconfig_update_kb(confinfo.raw);
+ }
+
++#include "light_bar.h"
++
+ uint32_t eeconfig_confinfo_read(void) {
+@@ -1506,3 +1508,4 @@
+ void housekeeping_task_user(void) { // loop
++    nut65_bar_tick();
+     uint8_t hs_now_mode;
+     static uint32_t hs_current_time;
+@@ -1692,3 +1695,4 @@
+         hs_color_test();
+         query();
++        nut65_bar_overlay();
+     }
+diff --git a/keyboards/leku/nut65/wls/wls.c b/keyboards/leku/nut65/wls/wls.c
+--- a/keyboards/leku/nut65/wls/wls.c
++++ b/keyboards/leku/nut65/wls/wls.c
+@@ -300,3 +300,5 @@
+ }
+
++void nut65_bar_command(uint8_t *data, uint8_t length);
++
+ void via_custom_value_command_kb(uint8_t *data, uint8_t length) {
+@@ -309,4 +311,8 @@
+     hs_rgb_blink_set_timer(timer_read32());
++    if (data[1] == 0x4c) {
++        nut65_bar_command(data, length);
++        return;
++    }
+
+     switch (*command_id) {
+         case id_custom_get_value: {

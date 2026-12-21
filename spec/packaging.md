@@ -1,0 +1,105 @@
+# Development, CI and releases
+
+## Development environment
+
+Everything builds and runs in Docker; the host needs only Docker and git. The image (`Dockerfile`)
+is based on `rust:1-bookworm` and adds:
+
+- Node 24;
+- the libraries Tauri needs on Linux: WebKitGTK 4.1, AppIndicator, librsvg, libxdo and libudev;
+- `mingw-w64` and the `x86_64-pc-windows-gnu` target, so the Windows code is linted locally;
+- `clippy` and `rustfmt`.
+
+`docker-compose.yml` defines four services that share the source folder:
+
+| Service | Runs                                                                         |
+| ------- | ---------------------------------------------------------------------------- |
+| `check` | `npm run verify`: everything CI checks                                       |
+| `dev`   | A shell with Node and Rust                                                   |
+| `ui`    | Vite on <http://localhost:5173> (browser build, demo keyboard), with polling |
+| `e2e`   | Playwright in Microsoft's Playwright image                                   |
+
+Build data stays in named Docker volumes, never on the host drive:
+
+- `node_modules`;
+- the cargo registry and git checkouts;
+- `CARGO_TARGET_DIR=/cargo/target`.
+
+Keeping it off the host keeps builds fast on Windows hosts. The entrypoint reinstalls
+`node_modules` only when `package-lock.json` changes.
+
+### Quality gates
+
+`npm run verify`, which `check` runs, stops at the first failure:
+
+1. ESLint and Prettier;
+2. `svelte-check` with warnings as errors, and `tsc` for the Node config;
+3. Vitest with coverage: unit and component tests, in jsdom;
+4. the Vite production build;
+5. `verify:rust`:
+   - `cargo fmt --check`;
+   - clippy for Linux and for Windows, with warnings as errors;
+   - `cargo test`.
+
+The e2e suite (`docker compose run --rm e2e`) drives the browser build in Chromium: the connect
+screen, the demo keyboard and the main flows.
+
+## CI (`.github/workflows/ci.yml`)
+
+It runs on pushes to `main` and on pull requests, in two jobs:
+
+- **verify:** builds the image and runs `check`;
+- **e2e:** runs Playwright, and uploads the report when it fails.
+
+Both use the same Docker setup as local development.
+
+## Releases (`.github/workflows/release.yml`)
+
+- **Trigger:** pushing a `v*` tag, or starting the workflow by hand.
+- **Builds:** on `windows-latest` and `ubuntu-22.04`. The older Ubuntu keeps the Linux builds
+  compatible with older distributions.
+- **Tools:** `tauri-apps/tauri-action`, with Node 24, stable Rust and a Rust cache.
+- **Output:** a **draft** release named `rust-via v<version>`, to review before publishing.
+
+| Artifact    | Notes                                                                                                 |
+| ----------- | ----------------------------------------------------------------------------------------------------- |
+| NSIS `.exe` | Installs for the current user, no administrator needed. Not code-signed yet, so SmartScreen may warn. |
+| `.deb`      | Installs the udev rule and reloads udev (`postinst.sh`)                                               |
+| `.rpm`      | Same as the deb                                                                                       |
+| `.AppImage` | Portable; the udev rule is installed by hand                                                          |
+
+The version comes from `package.json` (`tauri.conf.json` points at it). Release builds use LTO,
+`opt-level = "s"` and stripped symbols. The Linux binary is about 6 MB, and the deb about 2.6 MB.
+
+**App identity:**
+
+- product name `rust-via`, identifier `io.github.rustvia`, which also names the config folder;
+- the main window is 1280×860, at least 720×560, and starts hidden when launched with `--hidden`;
+- the icon is one SVG in `scripts/generate-icons.mjs`. The script renders the favicon and
+  `src-tauri/icons/app-icon.png`, which `tauri icon` turns into the platform icons.
+
+## Linux access
+
+`udev/70-rust-via.rules` gives the logged-in user (`uaccess`) access to three things:
+
+| Rule                                | Needed for                                       |
+| ----------------------------------- | ------------------------------------------------ |
+| `hidraw` nodes of 342d:e51a         | VIA: the whole configurator and profile lighting |
+| `input` `event*` nodes of 342d:e51a | Reading the keyboard's keys for key bindings     |
+| `/dev/uinput`                       | The virtual keyboard that types for bindings     |
+
+Access to `/dev/uinput` lets any program of that user type, as Steam's controller support also
+does; the README says so.
+
+The deb and rpm install the rule to `/usr/lib/udev/rules.d/`. After installing, `postinst.sh`
+reloads the rules and re-triggers only the `hidraw`, `input` and `misc` subsystems. To support
+another keyboard, add its two id lines.
+
+## Files on the user's machine
+
+| What               | Windows                                     | Linux                                       |
+| ------------------ | ------------------------------------------- | ------------------------------------------- |
+| Profiles           | `%APPDATA%\io.github.rustvia\profiles.json` | `~/.config/io.github.rustvia/profiles.json` |
+| Set-aside profiles | `profiles.json.broken`, same folder         | same                                        |
+| Added definitions  | The web view's local storage                | same                                        |
+| Start at login     | Registry run key, from the autostart plugin | `~/.config/autostart/` entry                |

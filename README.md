@@ -10,6 +10,11 @@ definition. It is not affiliated with the VIA project.
   and switch the lighting, depending on the app in front. One key can do three things: tapped, held
   and double-tapped. Hold a key to see all your hotkeys on a picture of the keyboard.
 - **Text shortcuts:** type `;mail` in any app and your address takes its place.
+- **Routines:** a macro can do things as well as type: `{do open zoom}{800}{do window left}`. _Add action_
+  writes it for you.
+- **Automations:** things that happen without a key: at a time on the days you choose, when an app comes
+  to the front, when the computer is locked or unlocked, or when the keyboard is plugged in. Pausing
+  stops them.
 - **Any key can do something on the computer:** click a key on any layer in the Keymap tab and pick an
   app, a macro, the volume or a lighting scene.
 - **See your Fn layer:** hold Fn, and the screen shows what every key does there. Off until you turn it

@@ -1,0 +1,107 @@
+<script lang="ts">
+  import VolumeField from './VolumeField.svelte';
+  import {
+    ACTIONS,
+    choicesOf,
+    firstValue,
+    splitTurn,
+    TURNS,
+    turns,
+    type References,
+  } from '$lib/profiles/actions';
+  import type { Action } from '$lib/profiles/model';
+
+  // What to do, and with what: for hotkeys, automations and macros.
+  interface Props {
+    action: Action;
+    value: string;
+    /** What the value can refer to. */
+    references: References;
+    actions?: typeof ACTIONS;
+    /**
+     * Nobody will see how things are when it happens, so it has to say which way to turn
+     * them: "Switch" could do the opposite.
+     */
+    explicit?: boolean;
+  }
+
+  let {
+    action = $bindable(),
+    value = $bindable(),
+    references,
+    actions = ACTIONS,
+    explicit = false,
+  }: Props = $props();
+
+  const choices = $derived(
+    choicesOf(action, references)?.filter((choice) => !explicit || choice.value !== 'maximize'),
+  );
+  const turned = $derived(turns(action, value));
+  const [name, turn] = $derived(
+    turned ? splitTurn(value, choices?.map((choice) => choice.value) ?? []) : [value, '' as const],
+  );
+
+  /** Values of one action mean nothing to another. */
+  function setAction(next: Action) {
+    action = next;
+    value = firstValue(next, references, explicit);
+  }
+
+  /** Keeps the way to turn it, where the new one can be turned at all. */
+  function setName(next: string) {
+    value = turns(action, next) ? next + (turn || (explicit ? ' on' : '')) : next;
+  }
+</script>
+
+<select
+  aria-label="Action"
+  value={action}
+  onchange={(event) => setAction(event.currentTarget.value as Action)}
+>
+  {#each actions as { value, label } (value)}<option {value}>{label}</option>{/each}
+</select>
+{#if choices}
+  <select
+    class="grow"
+    aria-label="Action value"
+    value={name}
+    onchange={(event) => setName(event.currentTarget.value)}
+  >
+    {#each choices as choice, index (index)}
+      <option value={choice.value}>{choice.label}</option>
+    {/each}
+    {#if !choices.some(({ value }) => value === name)}
+      <option value={name}>{name ? `${name} (missing)` : 'Nothing to choose yet'}</option>
+    {/if}
+  </select>
+  {#if turned}
+    <select
+      aria-label="Which way"
+      value={turn}
+      onchange={(event) => (value = name + event.currentTarget.value)}
+    >
+      {#each TURNS as { value, label } (value)}
+        {#if value || !explicit || !turn}<option {value}>{label}</option>{/if}
+      {/each}
+    </select>
+  {/if}
+{:else if action === 'volume'}
+  <VolumeField bind:value {explicit} />
+{:else if action === 'overlay'}
+  <span class="grow muted">On screen, for as long as the key is held.</span>
+{:else}
+  <input
+    type="text"
+    class="grow"
+    aria-label="Action value"
+    placeholder={ACTIONS.find((known) => known.value === action)?.placeholder}
+    bind:value
+  />
+{/if}
+
+<style>
+  .grow {
+    flex: 1 1 7rem;
+    min-width: 0;
+  }
+</style>

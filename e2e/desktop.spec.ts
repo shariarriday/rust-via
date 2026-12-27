@@ -103,7 +103,7 @@ test('goes back to a restore point without a keyboard', async ({ page }) => {
   await points.getByRole('button', { name: 'Restore the copy' }).click();
   const question = page.getByRole('dialog');
   await expect(question).toContainText('no keyboard is connected: they are for NUT65');
-  await expect(question).toContainText('Its hotkeys can start: firefox.');
+  await expect(question).toContainText('It can start these programs: firefox.');
   await question.getByRole('button', { name: 'Restore' }).click();
   await expect(page.getByText('Backup restored.')).toBeVisible();
   const saved = await page.evaluate(
@@ -128,4 +128,39 @@ test('says how to let the app open a keyboard on Linux', async ({ page }) => {
   // The long lines scroll by themselves, and not the page.
   const wide = await page.evaluate(() => document.body.scrollWidth > window.innerWidth);
   expect(wide).toBe(false);
+});
+
+test('makes an automation that plays a macro with actions', async ({ page }) => {
+  await withCore(page);
+  await page.goto('/');
+  await page.getByRole('tab', { name: 'Hotkeys' }).click();
+  const library = page.getByRole('region', { name: 'Macro library' });
+  await library.getByRole('button', { name: 'New macro' }).click();
+  await library.getByLabel('What Macro 1 types').fill('Hi{KC_ENT}');
+  await library.getByRole('button', { name: 'Add action to Macro 1' }).click();
+  await library.getByLabel('Action', { exact: true }).selectOption('window');
+  await library.getByLabel('Action value').selectOption('Left half');
+  await library.getByRole('button', { name: 'Insert' }).click();
+  await expect(library.getByLabel('What Macro 1 types')).toHaveValue('Hi{KC_ENT}{do window left}');
+
+  const automations = page.getByRole('region', { name: 'Automations' });
+  await automations.getByRole('button', { name: 'New automation' }).click();
+  await automations.getByLabel('Time').fill('17:45');
+  await automations.getByRole('button', { name: 'Sun' }).click();
+  await automations.getByLabel('Action', { exact: true }).selectOption('play');
+  await expect(automations.getByLabel('Action value')).toHaveValue('Macro 1');
+  await expect(library).toContainText('Played by 1 automation');
+  await page.getByRole('button', { name: 'Save hotkeys' }).click();
+  await expect(page.getByText('Hotkeys saved.')).toBeVisible();
+  const saved = await page.evaluate(
+    () => (window as unknown as { saved: { rules: unknown[] }[] }).saved,
+  );
+  expect(saved[0]?.rules).toEqual([
+    {
+      trigger: { on: 'time', at: '17:45', days: ['mon', 'tue', 'wed', 'thu', 'fri', 'sat'] },
+      action: 'play',
+      value: 'Macro 1',
+      enabled: true,
+    },
+  ]);
 });

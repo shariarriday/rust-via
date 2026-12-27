@@ -7,8 +7,9 @@ use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent}
 use tauri::{AppHandle, Manager, Wry};
 use tauri_plugin_autostart::ManagerExt;
 
+use crate::actions::Turn;
 use crate::background::Background;
-use crate::commands::{set_lights_off, set_paused, toggle_awake};
+use crate::commands::{set_lights_off, set_paused, turn_awake};
 use crate::lighting::Lights;
 
 /// Menu items kept to show changes made elsewhere.
@@ -49,9 +50,8 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
             "open" => crate::show_main_window(app),
             "pause" => {
                 let paused = !app.state::<Arc<Background>>().config().paused;
-                if set_paused(app, paused).is_err() {
-                    show_paused(app, !paused);
-                }
+                // The Profiles tab says what is wrong, if anything is.
+                let _ = set_paused(app, paused);
             }
             "lights-off" => {
                 let off = !app.state::<Arc<Lights>>().is_off();
@@ -60,7 +60,7 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
                 }
             }
             // The item has changed by itself: put it back when that was wrong.
-            "awake" if toggle_awake(app).is_err() => show_awake(app, false),
+            "awake" if turn_awake(app, Turn::Flip).is_err() => show_awake(app, false),
             "autostart" => {
                 let login = app.autolaunch();
                 let enabled = login.is_enabled().unwrap_or(false);

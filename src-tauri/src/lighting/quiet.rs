@@ -8,7 +8,7 @@ use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 
 use super::Lights;
-use crate::platform::{self, Away, Presence};
+use crate::platform::{self, Away, Presence, minutes};
 
 const LOOK: Duration = Duration::from_secs(1);
 
@@ -64,13 +64,6 @@ impl Quiet {
         };
         (self.night && night).then_some(self.brightness)
     }
-}
-
-/// Minutes since midnight.
-fn minutes(text: &str) -> Option<u16> {
-    let (hours, minutes) = text.split_once(':')?;
-    let (hours, minutes): (u16, u16) = (hours.parse().ok()?, minutes.parse().ok()?);
-    (hours < 24 && minutes < 60).then_some(hours * 60 + minutes)
 }
 
 /// Keeps `lights` in step with the user and the clock.

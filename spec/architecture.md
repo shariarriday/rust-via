@@ -33,29 +33,32 @@ flowchart LR
 
 ## Rust core (`src-tauri/src`)
 
-| Module          | Responsibility                                                                                                                                                                               |
-| --------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `main.rs`       | `start` builds the parts and connects them; each part knows only the ones it is given. Also the window, and putting lights back on exit                                                      |
-| `commands.rs`   | What the UI, the tray and hotkeys can ask for, in one place, so all of them stay in step                                                                                                     |
-| `device/`       | Finding, opening and talking to keyboards (`Connection`, the `Via` trait); `keymap.rs` reads keycodes and switches; `driver.rs` and one file per model that needs its own `Driver`           |
-| `lighting/`     | `Lights`: who gets the lights. `painter.rs` shows it on one keyboard; `overrides.rs` remembers and restores the keyboard's own values; `quiet.rs` turns the lights off or down by themselves |
-| `plugins/`      | The `Plugin` and `Effect` interfaces, the host, the built-in plugins and external ones. See [plugins.md](plugins.md)                                                                         |
-| `background.rs` | Follows the app in front, rests in its own window, asks for profile lighting and screen colour, reports status                                                                               |
-| `actions.rs`    | What hotkeys can do besides pressing keys: `Act`, carried out by `platform` and `commands`                                                                                                   |
-| `overlay.rs`    | The window that shows the hotkeys, or a layer, while a key is held                                                                                                                           |
-| `layers.rs`     | Works out which layer's key is held, and has the overlay show that layer                                                                                                                     |
-| `typing.rs`     | Typing statistics: counts per key, and keys that fire twice, whose second press it can hold back                                                                                             |
-| `snippets.rs`   | Text shortcuts: the last characters typed, and what takes their place                                                                                                                        |
-| `profiles.rs`   | The profiles file (`Config`), checked (`compile`) into lookup-ready `Compiled` profiles                                                                                                      |
-| `engine.rs`     | Pure logic: given the app in front and a key event, pass the key or return the steps to perform                                                                                              |
-| `keys.rs`       | Keys as QMK basic keycodes, with evdev and Windows scan codes; modifiers                                                                                                                     |
-| `macros.rs`     | Parses macro text into steps                                                                                                                                                                 |
-| `screen.rs`     | Screen colour: its settings, and turning screen samples into an eased keyboard colour                                                                                                        |
-| `color.rs`      | Colour conversions, and the difference between screens and LEDs                                                                                                                              |
-| `history.rs`    | Restore points: the last 20 copies of the setup, which the UI collects and puts back                                                                                                         |
-| `store.rs`      | Reads and atomically writes the settings files                                                                                                                                               |
-| `platform/`     | The same small API for Windows and Linux: key watching and typing, the app in front, screen sampling, sound, sensors, what is under way                                                      |
-| `tray.rs`       | Tray icon and menu                                                                                                                                                                           |
+| Module             | Responsibility                                                                                                                                                                               |
+| ------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `main.rs`          | `start` builds the parts and connects them; each part knows only the ones it is given. Also the window, and putting lights back on exit                                                      |
+| `commands.rs`      | What the UI, the tray and hotkeys can ask for, in one place, so all of them stay in step                                                                                                     |
+| `device/`          | Finding, opening and talking to keyboards (`Connection`, the `Via` trait); `keymap.rs` reads keycodes and switches; `driver.rs` and one file per model that needs its own `Driver`           |
+| `lighting/`        | `Lights`: who gets the lights. `painter.rs` shows it on one keyboard; `overrides.rs` remembers and restores the keyboard's own values; `quiet.rs` turns the lights off or down by themselves |
+| `plugins/`         | The `Plugin` and `Effect` interfaces, the host, the built-in plugins and external ones. See [plugins.md](plugins.md)                                                                         |
+| `background.rs`    | Follows the app in front, rests in its own window, sets automations off, asks for profile lighting and screen colour, reports status                                                         |
+| `actions.rs`       | What hotkeys can do besides pressing keys: `Act`, carried out by `platform` and `commands`                                                                                                   |
+| `overlay.rs`       | The window that shows the hotkeys, or a layer, while a key is held                                                                                                                           |
+| `layers.rs`        | Works out which layer's key is held, and has the overlay show that layer                                                                                                                     |
+| `typing.rs`        | Typing statistics: counts per key, and keys that fire twice, whose second press it can hold back                                                                                             |
+| `snippets.rs`      | Text shortcuts: the last characters typed, and what takes their place                                                                                                                        |
+| `rules.rs`         | Automations: pure logic that is told how things are, and says what to do about changes                                                                                                       |
+| `profiles.rs`      | The profiles file (`Config`), checked (`compile`) into lookup-ready `Compiled` profiles                                                                                                      |
+| `profiles_file.rs` | The profiles on disk: sets a damaged file aside, and lets the app run when nothing can be written                                                                                            |
+| `engine.rs`        | Pure logic: given the app in front and a key event, pass the key or return the steps to perform                                                                                              |
+| `worker.rs`        | Carries out what takes time, for keys and scripts on one thread and for automations on another, and remembers what failed                                                                    |
+| `keys.rs`          | Keys as QMK basic keycodes, with evdev and Windows scan codes; modifiers                                                                                                                     |
+| `macros.rs`        | Parses macro text into steps, and the actions in it                                                                                                                                          |
+| `screen.rs`        | Screen colour: its settings, and turning screen samples into an eased keyboard colour                                                                                                        |
+| `color.rs`         | Colour conversions, and the difference between screens and LEDs                                                                                                                              |
+| `history.rs`       | Restore points: the last 20 copies of the setup, which the UI collects and puts back                                                                                                         |
+| `store.rs`         | Reads and atomically writes the settings files                                                                                                                                               |
+| `platform/`        | The same small API for Windows and Linux: key watching and typing, the app in front, screen sampling, sound, sensors, what is under way                                                      |
+| `tray.rs`          | Tray icon and menu                                                                                                                                                                           |
 
 ### Interfaces
 
@@ -117,22 +120,23 @@ With several keyboards plugged in, the header lets the user choose one; the choi
 
 ### Threads
 
-| Thread                              | Period or trigger                                                     | Work                                                                                                                       |
-| ----------------------------------- | --------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
-| Tauri main                          | events                                                                | Window, tray, commands from the UI                                                                                         |
-| `device::watch`                     | every 1 s                                                             | Connects to the chosen keyboard, or the first that opens; drops it when unplugged; emits `keyboard-changed`                |
-| `Background::watch`                 | every 250 ms, or at the screen colour rate while following the screen | Reads the app in front, sets the engine's app and resting state, samples the screen when asked, emits status               |
-| `Lights` painter                    | a change, or every 500 ms                                             | The only one that sends lighting to the keyboard on the core's behalf                                                      |
-| One per plugin                      | when the plugin asks to be called again; every 500 ms while off       | Calls `tick` and hands the result to `Lights`                                                                              |
-| `quiet`                             | every 1 s                                                             | Turns the lights off or down while nobody is there, and at night                                                           |
-| Plugin folder                       | every 2 s                                                             | Takes in plugins the user added, changed or removed                                                                        |
-| `layers`                            | every 40 ms while on, every 500 ms otherwise                          | Asks which switches are down, unless this app is in front, and shows the layer whose key is held                           |
-| Typing statistics                   | every 60 s                                                            | Saves the counts, if there are new ones                                                                                    |
-| Step worker                         | queued steps                                                          | Performs steps that wait, fill something in, start programs or turn things on and off, in order; also what scripts ask for |
-| Notifications plugin                | news from the system                                                  | Hears which programs want attention: a hidden window on Windows, the session bus on Linux                                  |
-| Windows hook thread                 | key events, and a timer while a key may be a tap or a hold            | Runs the low-level hook's message loop; asks the engine and performs quick steps inside the hook                           |
-| Linux key supervisor                | every 1 s                                                             | Grabs the keyboard's input devices while any profile binds keys; only reads along when just counting them                  |
-| Linux reader (one per input device) | key events                                                            | Reads events, asks the engine, and passes keys through the virtual keyboard or performs the steps                          |
+| Thread                              | Period or trigger                                                     | Work                                                                                                                                                        |
+| ----------------------------------- | --------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Tauri main                          | events                                                                | Window, tray, commands from the UI                                                                                                                          |
+| `device::watch`                     | every 1 s                                                             | Connects to the chosen keyboard, or the first that opens; drops it when unplugged; emits `keyboard-changed`                                                 |
+| `Background::watch`                 | every 250 ms, or at the screen colour rate while following the screen | Reads the app in front, sets the engine's app and resting state, reads what automations need and sets them off, samples the screen when asked, emits status |
+| `Lights` painter                    | a change, or every 500 ms                                             | The only one that sends lighting to the keyboard on the core's behalf                                                                                       |
+| One per plugin                      | when the plugin asks to be called again; every 500 ms while off       | Calls `tick` and hands the result to `Lights`                                                                                                               |
+| `quiet`                             | every 1 s                                                             | Turns the lights off or down while nobody is there, and at night                                                                                            |
+| Plugin folder                       | every 2 s                                                             | Takes in plugins the user added, changed or removed                                                                                                         |
+| `layers`                            | every 40 ms while on, every 500 ms otherwise                          | Asks which switches are down, unless this app is in front, and shows the layer whose key is held                                                            |
+| Typing statistics                   | every 60 s                                                            | Saves the counts, if there are new ones                                                                                                                     |
+| Step worker                         | queued steps                                                          | Performs steps that wait, fill something in, start programs or turn things on and off, in order; also what scripts ask for                                  |
+| Automations                         | those that are set off, and the end of their waits                    | Performs their steps, one automation after the other, until they are paused                                                                                 |
+| Notifications plugin                | news from the system                                                  | Hears which programs want attention: a hidden window on Windows, the session bus on Linux                                                                   |
+| Windows hook thread                 | key events, and a timer while a key may be a tap or a hold            | Runs the low-level hook's message loop; asks the engine and performs quick steps inside the hook                                                            |
+| Linux key supervisor                | every 1 s                                                             | Grabs the keyboard's input devices while any profile binds keys; only reads along when just counting them                                                   |
+| Linux reader (one per input device) | key events                                                            | Reads events, asks the engine, and passes keys through the virtual keyboard or performs the steps                                                           |
 
 `engine` is the only lock taken on every key press. It is held only for the engine call, never
 across I/O. `Connection` holds its lock for a whole request and reply, so the UI's requests and the
@@ -158,6 +162,7 @@ The UI reaches the core through Tauri commands (`src/lib/native/index.ts`):
 | `via_request`                                               | Sends one 32-byte VIA report and returns the 32-byte reply                                |
 | `get_profiles`, `save_profiles`                             | The profiles settings (`Config`); saving fails with a readable reason when one is invalid |
 | `profiles_status`, `pause_profiles`                         | The current `Status`; pauses or resumes profiles and plugins, also in the tray            |
+| `dismiss_profiles_notice`                                   | The user has read that their profiles were set aside                                      |
 | `screen_displays`                                           | The displays that can be followed (`name`, `width`, `height`, `primary`), primary first   |
 | `lights_status`, `turn_lights_off`                          | What the lights show and which plugin draws it; RGB off, also in the tray                 |
 | `plugins`, `configure_plugin`, `enable_plugin`              | Every plugin with its settings, readings and problem; changes one                         |
@@ -192,6 +197,8 @@ The core emits events:
   - `scene`, the lighting scene shown, or `null`;
   - `screen`, whether the keyboard's colour follows the screen now;
   - `recentApps`, up to 12;
+  - `notice`, that damaged profiles were set aside, until the user has read it, also after a restart, or
+    `null`;
   - `problems`, the messages shown in the Profiles and Hotkeys tabs.
 
 The capability file allows only `core:default`, and the content security policy allows only the

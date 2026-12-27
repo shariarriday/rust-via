@@ -1,28 +1,33 @@
 //! Per-app profiles at work: follows the app in front, asks for its lighting,
 //! and carries out what bound keys do.
 
-use std::path::{Path, PathBuf};
-use std::sync::mpsc::{self, Receiver, Sender};
+use std::path::PathBuf;
+use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use anyhow::{Context as _, Result};
 use serde::Serialize;
 use tauri::{AppHandle, Emitter};
 use tauri_plugin_autostart::ManagerExt;
 
-use crate::actions::{Act, Action, pick};
+use crate::actions::{Act, Action, Wish};
 use crate::color::Rgb;
 use crate::device::Connection;
 use crate::engine::{Engine, Step};
 use crate::lighting::{Lights, Look, Marks};
-use crate::platform::{self, Capture, Foreground, Output, Problem};
-use crate::profiles::{Compiled, Config, Setting, app_id, overlay};
+use crate::lock;
+use crate::platform::{self, Capture, Foreground, Presence, Problem};
+use crate::profiles::{Config, Setting, app_id, overlay};
+use crate::profiles_file::ProfilesFile;
+use crate::rules::{Needs, Seen, Watcher};
 use crate::screen::{GRID, Matcher, ScreenSettings};
-use crate::{lock, store};
+use crate::worker::{Asker, Task, Worker};
 
 const POLL: Duration = Duration::from_millis(250);
+/// How often to ask whether the computer is locked.
+const LOCK_POLL: Duration = Duration::from_secs(1);
 /// How long to wait before trying to read the screen again after it failed.
 const SCREEN_RETRY: Duration = Duration::from_secs(5);
 const RECENT_APPS: usize = 12;
@@ -46,24 +51,23 @@ pub struct Status {
     pub screen: bool,
     /// Apps seen in front lately, newest first: candidates for a new profile.
     pub recent_apps: Vec<String>,
+    /// What happened to the profiles, until the user has read it.
+    pub notice: Option<String>,
     /// What keeps profiles from working fully.
     pub problems: Vec<String>,
 }
 
 pub struct Background {
-    app: AppHandle,
-    path: PathBuf,
+    /// Hears about each change of the status.
+    tell: Box<dyn Fn(&Status) + Send + Sync>,
     config: Mutex<Config>,
+    file: Mutex<ProfilesFile>,
     engine: Arc<Mutex<Engine>>,
     lights: Arc<Lights>,
     status: Mutex<Status>,
-    /// The settings file could not be used when the app started.
-    file_problem: Mutex<Option<String>>,
     keys_problem: Problem,
-    /// Why the last hotkey that did more than press keys failed.
-    act_problem: Problem,
-    /// Carries out steps in order, one after the other.
-    worker: Mutex<Sender<Vec<Step>>>,
+    /// Carries out what takes time.
+    worker: Worker,
 }
 
 impl Background {
@@ -73,38 +77,52 @@ impl Background {
         path: PathBuf,
         keyboard: Arc<Connection>,
         lights: Arc<Lights>,
-        act: impl Fn(Act) -> Result<()> + Send + 'static,
-    ) -> Result<Arc<Self>> {
-        let (config, compiled, file_problem) = load(app, &path)?;
+        act: impl Fn(Act) -> Result<()> + Clone + Send + 'static,
+    ) -> Arc<Self> {
+        let (file, loaded) = ProfilesFile::open(path);
+        // First launch: the app is meant to keep running, so start it at login.
+        if loaded.first && !cfg!(debug_assertions) {
+            let _ = app.autolaunch().enable();
+        }
+        let engine = Arc::<Mutex<Engine>>::default();
+        lock(&engine).set_profiles(loaded.compiled);
+        let keys_problem = Problem::default();
         let (later, todo) = mpsc::channel();
+        let mut output = platform::watch_keys(
+            engine.clone(),
+            keyboard.clone(),
+            later.clone(),
+            keys_problem.clone(),
+        );
+        let worker = Worker::start(later, todo, move |step, report| {
+            match step {
+                Step::Act(wanted) => {
+                    let rest = platform::act(wanted, move |error| report.failed(error))?;
+                    rest.map_or(Ok(()), &act)?;
+                }
+                Step::Fill(fill) => output.text(&platform::filled(fill)?),
+                step => platform::perform(&mut output, step),
+            }
+            Ok(())
+        });
+
+        let window = app.clone();
         let this = Arc::new(Self {
-            app: app.clone(),
-            path,
+            tell: Box::new(move |status| _ = window.emit("profiles-status", status)),
             status: Mutex::new(Status {
-                paused: config.paused,
+                paused: loaded.config.paused,
                 ..Status::default()
             }),
-            config: Mutex::new(config),
-            engine: Arc::default(),
+            config: Mutex::new(loaded.config),
+            file: Mutex::new(file),
+            engine,
             lights,
-            file_problem: Mutex::new(file_problem),
-            keys_problem: Problem::default(),
-            act_problem: Problem::default(),
-            worker: Mutex::new(later.clone()),
+            keys_problem,
+            worker,
         });
-        lock(&this.engine).set_profiles(compiled);
-
-        let output = platform::watch_keys(
-            this.engine.clone(),
-            keyboard.clone(),
-            later,
-            this.keys_problem.clone(),
-        );
-        let problem = this.act_problem.clone();
-        thread::spawn(move || carry_out(todo, output, act, &problem));
         let watcher = this.clone();
         thread::spawn(move || watcher.watch(&keyboard));
-        Ok(this)
+        this
     }
 
     /// Decides about every key, and so sees them all.
@@ -122,16 +140,33 @@ impl Background {
 
     /// Checks and saves edited profiles. Pausing is left as it is: see `set_paused`.
     pub fn save(&self, edited: Config) -> Result<()> {
-        self.update(|config| {
-            *config = Config {
-                paused: config.paused,
-                ..edited
-            };
-        })
+        let mut config = lock(&self.config);
+        let next = Config {
+            paused: config.paused,
+            ..edited
+        };
+        let compiled = next.compile()?;
+        lock(&self.file).save(&next)?;
+        lock(&self.engine).set_profiles(compiled);
+        *config = next;
+        Ok(())
     }
 
+    /// Pauses or resumes, and saves that. Only then: it has to work on a full disk, too.
     pub fn set_paused(&self, paused: bool) -> Result<()> {
-        self.update(|config| config.paused = paused)
+        let mut config = lock(&self.config);
+        let next = Config {
+            paused,
+            ..config.clone()
+        };
+        let compiled = next.compile()?;
+        lock(&self.engine).set_profiles(compiled);
+        if paused {
+            self.worker.stop_automations();
+        }
+        self.update_status(|status| status.paused = paused);
+        *config = next;
+        lock(&self.file).save(&config)
     }
 
     /// Stays with a profile, whatever app is in front; `None` follows apps again.
@@ -139,20 +174,24 @@ impl Background {
         lock(&self.engine).pin(profile);
     }
 
-    /// Stays with a profile, or follows apps again when it already does.
-    pub fn switch_to(&self, profile: String) {
+    /// Stays with a profile, or follows apps again.
+    pub fn switch_to(&self, wish: &Wish) {
         let mut engine = lock(&self.engine);
-        let next = (engine.pinned() != Some(&profile)).then_some(profile);
+        let next = wish.after(engine.pinned(), &[]);
         engine.pin(next);
     }
 
-    /// Shows a lighting scene by its name or the `next` one, or ends it when it is
-    /// shown already.
-    pub fn show_scene(&self, wanted: &str) {
+    /// Shows a lighting scene, or ends it.
+    pub fn show_scene(&self, wish: &Wish) {
         let mut engine = lock(&self.engine);
-        let current = engine.scene().map(str::to_owned);
-        let next = pick(&engine.scene_names(), wanted, current.as_deref()).map(str::to_owned);
-        engine.show_scene(next.filter(|next| Some(next) != current.as_ref()));
+        let next = wish.after(engine.scene(), &engine.scene_names());
+        engine.show_scene(next);
+    }
+
+    /// The user knows by now what happened to the profiles.
+    pub fn dismiss_notice(&self) {
+        lock(&self.file).dismiss_notice();
+        self.update_status(|status| status.notice = None);
     }
 
     /// Does what a script asks for, as a hotkey would: an action and its value.
@@ -160,25 +199,12 @@ impl Background {
         let steps = parse_action(words)
             .and_then(|(action, value)| lock(&self.config).steps(action, &value));
         match steps {
-            Ok(steps) => _ = lock(&self.worker).send(steps),
-            Err(error) => {
-                *lock(&self.act_problem) = Some(format!("A script asked in vain: {error:#}"))
-            }
+            Ok(steps) => self.worker.send(Task {
+                steps,
+                asker: Asker::Script,
+            }),
+            Err(error) => self.worker.failed(&Asker::Script, &error),
         }
-    }
-
-    /// Changes, checks and saves the profiles, one change at a time.
-    fn update(&self, change: impl FnOnce(&mut Config)) -> Result<()> {
-        let mut config = lock(&self.config);
-        let mut next = config.clone();
-        change(&mut next);
-        let compiled = next.compile()?;
-        store::save(&self.path, &next)?;
-        lock(&self.engine).set_profiles(compiled);
-        *lock(&self.file_problem) = None;
-        self.update_status(|status| status.paused = next.paused);
-        *config = next;
-        Ok(())
     }
 
     /// Changes the status, telling the UI when it really changed.
@@ -187,7 +213,7 @@ impl Background {
         let before = status.clone();
         change(&mut status);
         if *status != before {
-            let _ = self.app.emit("profiles-status", &*status);
+            (self.tell)(&status);
         }
     }
 
@@ -198,6 +224,8 @@ impl Background {
             .ok()
             .and_then(|exe| Some(app_id(&exe.file_name()?.to_string_lossy())));
         let mut front = None;
+        let mut senses = Senses::default();
+        let mut watcher = Watcher::default();
         let mut screen = Screen::default();
         loop {
             let now = foreground.app();
@@ -205,6 +233,16 @@ impl Background {
             if !resting && now != front {
                 front = now;
                 self.follow(front.clone());
+            }
+
+            let needs = lock(&self.engine).rules().needs();
+            let mut seen = senses.look(needs, front.as_deref(), keyboard);
+            seen.switched = self.worker.switched();
+            {
+                // Held until all is sent: a pause that comes now stops these, too.
+                let engine = lock(&self.engine);
+                let due = watcher.due(engine.rules(), seen, Instant::now(), SystemTime::now());
+                due.into_iter().for_each(|task| self.worker.send(task));
             }
 
             let (profile, pinned, scene, mut wanted, marks, following) = {
@@ -241,11 +279,13 @@ impl Background {
             self.lights.set_profile(look, resting);
 
             let needed = lock(&self.engine).follows_apps();
+            let [asked, by_itself] = self.worker.problems();
             let problems = [
                 foreground.problem().filter(|_| needed),
-                lock(&self.file_problem).clone(),
+                lock(&self.file).problem.clone(),
                 lock(&self.keys_problem).clone(),
-                lock(&self.act_problem).clone(),
+                asked,
+                by_itself,
                 self.lights.status().problem,
                 screen.problem.clone(),
             ];
@@ -254,6 +294,8 @@ impl Background {
                 (status.profile, status.pinned) = (profile, pinned);
                 status.scene = scene;
                 status.screen = following.is_some() && screen.problem.is_none();
+                // Read here, so a notice dismissed meanwhile does not come back.
+                status.notice = lock(&self.file).notice.clone();
                 status.problems = problems.into_iter().flatten().collect();
             });
             // Faster while following the screen, so its colour keeps up.
@@ -284,9 +326,42 @@ impl Background {
 /// An action and its value, as words on a command line.
 pub fn parse_action(words: &[String]) -> Result<(Action, String)> {
     let name = words.first().map_or("", String::as_str);
-    let action = serde_json::from_value(name.into())
+    let action = Action::named(name)
         .with_context(|| "use: rust-via --do <action> [value], such as --do volume +5")?;
     Ok((action, words[1..].join(" ")))
+}
+
+/// Looks at what automations need to know, and at nothing else.
+#[derive(Default)]
+struct Senses {
+    presence: Option<Presence>,
+    /// Whether the computer is locked, and when that was read. What was so before the
+    /// computer slept is out of date, and not every clock tells.
+    locked: Option<(bool, SystemTime)>,
+}
+
+impl Senses {
+    fn look(&mut self, needs: Needs, front: Option<&str>, keyboard: &Connection) -> Seen {
+        Seen {
+            app: needs.app.then(|| front.map(app_id)),
+            locked: needs.locked.then(|| self.is_locked()),
+            keyboard: needs.keyboard.then(|| keyboard.info().is_some()),
+            clock: needs.clock.then(platform::clock),
+            switched: None,
+        }
+    }
+
+    fn is_locked(&mut self) -> bool {
+        if let Some((locked, at)) = self.locked
+            && at.elapsed().is_ok_and(|age| age < LOCK_POLL)
+        {
+            return locked;
+        }
+        let presence = self.presence.get_or_insert_with(Presence::new);
+        let locked = presence.read().locked;
+        self.locked = Some((locked, SystemTime::now()));
+        locked
+    }
 }
 
 /// Follows the screen's colour while a profile asks for it.
@@ -333,57 +408,57 @@ impl Screen {
     }
 }
 
-/// Reads the profiles. A file that cannot be used is set aside rather than lost,
-/// and the app starts with fresh profiles and says why.
-fn load(app: &AppHandle, path: &Path) -> Result<(Config, Compiled, Option<String>)> {
-    let problem = match store::load::<Config>(path)
-        .and_then(|config| Ok((config.clone(), config.map(|c| c.compile()).transpose()?)))
-    {
-        Ok((Some(config), Some(compiled))) => return Ok((config, compiled, None)),
-        Ok(_) => {
-            // First launch: the app is meant to keep running, so start it at login.
-            if !cfg!(debug_assertions) {
-                let _ = app.autolaunch().enable();
-            }
-            None
-        }
-        Err(error) => {
-            std::fs::rename(path, path.with_extension("json.broken"))?;
-            Some(format!(
-                "{error:#}. It was kept as profiles.json.broken; new profiles were started."
-            ))
-        }
-    };
-    let config = Config::default();
-    store::save(path, &config)?;
-    Ok((config.clone(), config.compile()?, problem))
-}
-
-/// Carries out, in order, the steps of bound keys that take time.
-fn carry_out(
-    todo: Receiver<Vec<Step>>,
-    mut output: Output,
-    for_app: impl Fn(Act) -> Result<()>,
-    problem: &Problem,
-) {
-    for step in todo.into_iter().flatten() {
-        let done = match step {
-            Step::Act(act) => platform::act(act).and_then(|rest| rest.map_or(Ok(()), &for_app)),
-            Step::Fill(fill) => platform::filled(fill).map(|text| output.text(&text)),
-            step => {
-                platform::perform(&mut output, step);
-                continue;
-            }
-        };
-        *lock(problem) = done
-            .err()
-            .map(|error| format!("The last hotkey failed: {error:#}"));
-    }
-}
-
 #[cfg(test)]
 mod tests {
+    use std::fs;
+
     use super::*;
+
+    #[test]
+    fn pauses_even_when_nothing_can_be_saved() {
+        let dir = std::env::temp_dir().join(format!("rust-via-pause-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let (file, loaded) = ProfilesFile::open(dir.join("profiles.json"));
+        let (later, todo) = mpsc::channel();
+        let (tell, typed) = mpsc::channel();
+        let background = Background {
+            tell: Box::new(|_| {}),
+            config: Mutex::new(loaded.config),
+            file: Mutex::new(file),
+            engine: Arc::default(),
+            lights: Lights::start(dir.join("lights.json"), Arc::default()),
+            status: Mutex::default(),
+            keys_problem: Problem::default(),
+            worker: Worker::start(later, todo, move |step, _| {
+                if let Step::Text(text) = step {
+                    tell.send(text)?;
+                }
+                Ok(())
+            }),
+        };
+        let mut config = background.config();
+        config.rules = serde_json::from_str(
+            r#"[{ "trigger": { "on": "locked" }, "action": "macro", "value": "a{5000}b" }]"#,
+        )
+        .unwrap();
+        background.save(config.clone()).unwrap();
+        let steps = config.steps(Action::Macro, "a{5000}b").unwrap();
+        let asker = Asker::Rule("when the computer is locked".into());
+        background.worker.send(Task { steps, asker });
+        assert_eq!(typed.recv().unwrap(), "a");
+
+        // As on a full disk.
+        fs::create_dir(dir.join("profiles.json.tmp")).unwrap();
+        assert!(background.set_paused(true).is_err());
+        assert!(background.status().paused && background.config().paused);
+        assert!(!lock(&background.engine).rules().needs().locked);
+        assert!(lock(&background.file).problem.is_some());
+        // Its worker goes too, and with it what types, once nothing is left to do.
+        drop(background);
+        assert!(typed.recv().is_err(), "stopped before the rest");
+
+        fs::remove_dir_all(dir).unwrap();
+    }
 
     #[test]
     fn understands_what_a_script_asks_for() {

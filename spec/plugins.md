@@ -35,8 +35,8 @@ others.
 
 Settings live in `plugins.json` beside `profiles.json`, by plugin id. Refused settings change
 nothing, and the reason shows in the plugin's card, also when it is off. A file that cannot be read is
-set aside as `plugins.json.broken`, and the tab says so. A plugin that fails shows why there too, and is
-tried again after five seconds.
+set aside as `plugins.json.broken`, as [profiles](profiles.md#loading-and-saving) are, and the tab says
+so. A plugin that fails shows why there too, and is tried again after five seconds.
 
 ## Built-in plugins
 

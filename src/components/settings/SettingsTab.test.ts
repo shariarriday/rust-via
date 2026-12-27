@@ -99,7 +99,7 @@ describe('SettingsTab', () => {
       target: { files: [file] },
     });
     const dialog = await screen.findByRole('dialog');
-    expect(dialog).toHaveTextContent('Its hotkeys can start: calc.');
+    expect(dialog).toHaveTextContent('It can start these programs: calc.');
     await fireEvent.click(within(dialog).getByRole('button', { name: 'Restore' }));
     await waitFor(() => expect(profiles!.bindings).toHaveLength(1));
   });

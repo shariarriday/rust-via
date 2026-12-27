@@ -12,6 +12,7 @@ export const ANSWERS = {
     macros: [],
     snippets: [],
     scenes: [],
+    rules: [],
     screen: {
       display: 0,
       mode: 'vivid',
@@ -49,6 +50,7 @@ export const ANSWERS = {
     scene: null,
     screen: false,
     recentApps: ['Code.exe'],
+    notice: null,
     problems: [],
   },
   plugins: [],

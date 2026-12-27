@@ -10,11 +10,12 @@ use std::time::Duration;
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use serde::{Deserialize, Serialize};
 
-use crate::actions::{Act, Action};
+use crate::actions::{Act, Action, Names};
 use crate::color::{self, Rgb};
 use crate::engine::Step;
 use crate::keys::{Key, Mods};
 use crate::macros;
+use crate::rules::{Rule, Rules};
 use crate::screen::ScreenSettings;
 use crate::snippets::{Snippet, Snippets};
 
@@ -30,6 +31,8 @@ pub struct Config {
     pub snippets: Vec<Snippet>,
     /// Lighting that hotkeys can show by name.
     pub scenes: Vec<Scene>,
+    /// What happens by itself, without a key.
+    pub rules: Vec<Rule>,
     /// How profiles that match the screen follow it.
     pub screen: ScreenSettings,
     /// Milliseconds that tell a tap from a hold, and two taps from a double one.
@@ -50,6 +53,7 @@ impl Default for Config {
             macros: Vec::new(),
             snippets: Vec::new(),
             scenes: Vec::new(),
+            rules: Vec::new(),
             screen: ScreenSettings::default(),
             tap_time: TAP_TIME,
         }
@@ -187,8 +191,11 @@ pub struct Front {
     pub scene: Option<String>,
 }
 
-/// The macro library, ready to play.
-type Library<'a> = HashMap<&'a str, Vec<Step>>;
+/// What actions can refer to, checked: the macros ready to play, and names.
+struct Known<'a> {
+    macros: HashMap<&'a str, Vec<Step>>,
+    names: Names<'a>,
+}
 
 /// The profiles, checked and ready to use.
 #[derive(Debug, Default)]
@@ -199,6 +206,8 @@ pub struct Compiled {
     pub tap_time: Duration,
     pub snippets: Snippets,
     scenes: Vec<Scene>,
+    /// None while paused.
+    pub rules: Rules,
 }
 
 #[derive(Debug)]
@@ -215,12 +224,12 @@ impl Config {
     /// Checks every profile; the error names the profile and binding at fault.
     pub fn compile(&self) -> Result<Compiled> {
         self.check_scenes()?;
-        let library = self.library()?;
+        let known = self.known()?;
         let profiles: Vec<Ready> = self
             .profiles
             .iter()
             .map(|p| {
-                p.compile(&library, self)
+                p.compile(&known)
                     .with_context(|| format!("profile \"{}\"", p.name))
             })
             .collect::<Result<_>>()?;
@@ -240,6 +249,7 @@ impl Config {
                 }
             }
         }
+        let rules = Rules::compile(&self.rules, |action, value| known.steps(action, value))?;
         self.screen.check().context("screen colour")?;
         ensure!(
             (50..=1000).contains(&self.tap_time),
@@ -250,25 +260,15 @@ impl Config {
             profiles,
             screen: self.screen.clone(),
             tap_time: Duration::from_millis(self.tap_time.into()),
-            snippets: Snippets::compile(&self.snippets)?,
+            snippets: Snippets::compile(&self.snippets, &known.names)?,
             scenes: self.scenes.clone(),
+            rules: if self.paused { Rules::default() } else { rules },
         })
     }
 
     /// What an action does when a script asks for it instead of a key.
     pub fn steps(&self, action: Action, value: &str) -> Result<Vec<Step>> {
-        let asked = Binding {
-            trigger: String::new(),
-            action,
-            value: value.into(),
-            when: When::Press,
-            enabled: true,
-        };
-        match asked.compile(&self.library()?, self)? {
-            Bound::Macro(steps) => Ok(steps),
-            Bound::Act(act) => Ok(vec![Step::Act(act)]),
-            Bound::Remap(_) | Bound::Overlay => bail!("only a key can do that"),
-        }
+        self.known()?.steps(action, value)
     }
 
     fn check_scenes(&self) -> Result<()> {
@@ -285,30 +285,34 @@ impl Config {
         Ok(())
     }
 
-    fn library(&self) -> Result<Library<'_>> {
-        let mut library = Library::new();
+    fn known(&self) -> Result<Known<'_>> {
+        let names = Names {
+            profiles: self.profiles.iter().map(|p| p.name.as_str()).collect(),
+            scenes: self.scenes.iter().map(|s| s.name.as_str()).collect(),
+        };
+        let mut macros = HashMap::new();
         for Named { name, text } in &self.macros {
             ensure!(
                 !name.trim().is_empty(),
                 "a macro in the library has no name"
             );
-            let steps = macros::parse(text).with_context(|| format!("macro \"{name}\""))?;
-            if library.insert(name, steps).is_some() {
+            let steps = macros::parse(text, &names).with_context(|| format!("macro \"{name}\""))?;
+            if macros.insert(name.as_str(), steps).is_some() {
                 bail!("two macros are called \"{name}\"");
             }
         }
-        Ok(library)
+        Ok(Known { macros, names })
     }
 }
 
 impl Profile {
-    fn compile(&self, library: &Library, all: &Config) -> Result<Ready> {
+    fn compile(&self, known: &Known) -> Result<Ready> {
         let mut bindings: HashMap<(Mods, Key), Gestures> = HashMap::new();
         for binding in &self.bindings {
             let trigger = parse_trigger(&binding.trigger)?;
             // Checked even when off, so turning it on cannot fail.
-            let bound = binding
-                .compile(library, all)
+            let bound = known
+                .bind(binding.action, &binding.value)
                 .with_context(|| format!("binding \"{}\"", binding.trigger))?;
             if !binding.enabled {
                 continue;
@@ -350,35 +354,34 @@ fn check_lighting(lighting: &[Setting]) -> Result<()> {
     Ok(())
 }
 
-impl Binding {
-    fn compile(&self, library: &Library, all: &Config) -> Result<Bound> {
-        if let Some(act) = Act::parse(self.action, &self.value)? {
-            match &act {
-                Act::Profile(name) => ensure!(
-                    all.profiles.iter().any(|p| p.name == *name),
-                    "there is no profile called \"{name}\""
-                ),
-                Act::Scene(name) => ensure!(
-                    name == "next" || all.scenes.iter().any(|s| s.name == *name),
-                    "there is no lighting scene called \"{name}\""
-                ),
-                _ => {}
-            }
+impl Known<'_> {
+    /// What a key does with this action and value.
+    fn bind(&self, action: Action, value: &str) -> Result<Bound> {
+        if let Some(act) = Act::parse(action, value, &self.names)? {
             return Ok(Bound::Act(act));
         }
-        Ok(match self.action {
-            Action::Remap => Bound::Remap(
-                Key::parse(&self.value).ok_or_else(|| anyhow!("unknown key \"{}\"", self.value))?,
-            ),
-            Action::Macro => Bound::Macro(macros::parse(&self.value)?),
+        Ok(match action {
+            Action::Remap => {
+                Bound::Remap(Key::parse(value).ok_or_else(|| anyhow!("unknown key \"{value}\""))?)
+            }
+            Action::Macro => Bound::Macro(macros::parse(value, &self.names)?),
             Action::Play => Bound::Macro(
-                library
-                    .get(self.value.as_str())
+                self.macros
+                    .get(value)
                     .cloned()
-                    .ok_or_else(|| anyhow!("there is no macro called \"{}\"", self.value))?,
+                    .ok_or_else(|| anyhow!("there is no macro called \"{value}\""))?,
             ),
             _ => Bound::Overlay,
         })
+    }
+
+    /// The same when no key is pressed for it.
+    fn steps(&self, action: Action, value: &str) -> Result<Vec<Step>> {
+        match self.bind(action, value)? {
+            Bound::Macro(steps) => Ok(steps),
+            Bound::Act(act) => Ok(vec![Step::Act(act)]),
+            Bound::Remap(_) | Bound::Overlay => bail!("only a key can do that"),
+        }
     }
 }
 
@@ -463,12 +466,13 @@ impl Compiled {
     #[cfg(any(target_os = "linux", test))]
     pub fn changes_keys(&self) -> bool {
         let bound = self.profiles.iter().any(|p| !p.bindings.is_empty());
-        !self.paused && (bound || !self.snippets.is_empty())
+        !self.paused && (bound || !self.snippets.is_empty() || self.rules.press_keys())
     }
 
-    /// Whether any profile is for some apps only.
+    /// Whether any profile, or an automation, is for some apps only.
     pub fn follow_apps(&self) -> bool {
-        !self.paused && self.profiles.iter().any(|p| !p.apps.is_empty())
+        let profiles = self.profiles.iter().any(|p| !p.apps.is_empty());
+        !self.paused && (profiles || self.rules.needs().app)
     }
 
     pub fn has_profile(&self, name: &str) -> bool {
@@ -522,6 +526,7 @@ pub fn app_id(name: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::rules::Trigger;
 
     fn binding(trigger: &str, action: Action, value: &str) -> Binding {
         Binding {
@@ -773,8 +778,93 @@ mod tests {
             config.steps(Action::Run, "calc").unwrap(),
             vec![Step::Act(Act::Run("calc".into()))]
         );
+        assert_eq!(
+            config.steps(Action::Macro, "{do run calc}").unwrap(),
+            vec![Step::Act(Act::Run("calc".into()))]
+        );
         assert!(config.steps(Action::Remap, "ESC").is_err());
         assert!(config.steps(Action::Profile, "Gone").is_err());
+    }
+
+    #[test]
+    fn checks_names_wherever_macros_are_written() {
+        let error = |change: &dyn Fn(&mut Config, String)| {
+            let mut config = config();
+            change(&mut config, "{do profile Code on}{do scene Gone}".into());
+            format!("{:#}", config.compile().unwrap_err())
+        };
+        let gone = "there is no lighting scene called \"Gone\"";
+        assert_eq!(
+            error(&|config, text| {
+                config.profiles[1].bindings = vec![binding("F1", Action::Macro, &text)];
+            }),
+            format!("profile \"Code\": binding \"F1\": {gone}")
+        );
+        assert_eq!(
+            error(&|config, text| {
+                let name = "Hi".into();
+                config.macros = vec![Named { name, text }];
+            }),
+            format!("macro \"Hi\": {gone}")
+        );
+        assert_eq!(
+            error(&|config, text| {
+                config.snippets = vec![Snippet {
+                    typed: ";hi".into(),
+                    text,
+                    enabled: false,
+                }];
+            }),
+            format!("text shortcut \";hi\": {gone}")
+        );
+        assert_eq!(
+            error(&|config, text| config.rules = vec![locked(Action::Macro, &text)]),
+            format!("automation \"when the computer is locked\": {gone}")
+        );
+    }
+
+    fn locked(action: Action, value: &str) -> Rule {
+        Rule {
+            trigger: Trigger::Locked,
+            action,
+            value: value.into(),
+            enabled: true,
+        }
+    }
+
+    #[test]
+    fn automations_do_what_hotkeys_can() {
+        let mut config = config();
+        config.macros = vec![Named {
+            name: "Bye".into(),
+            text: "{do volume mute on}".into(),
+        }];
+        let compile = |config: &Config, rule| {
+            let config = Config {
+                rules: vec![rule],
+                ..config.clone()
+            };
+            config.compile().map_err(|error| format!("{error:#}"))
+        };
+        let play = locked(Action::Play, "Bye");
+        assert!(compile(&config, play.clone()).unwrap().rules.needs().locked);
+        for action in [Action::Remap, Action::Overlay] {
+            let error = compile(&config, locked(action, "ESC")).unwrap_err();
+            assert!(error.ends_with("only a key can do that"));
+        }
+
+        // In the library it may be for a hotkey, but not for an automation.
+        config.macros[0].text = "{do volume mute}".into();
+        let error = compile(&config, play.clone()).unwrap_err();
+        assert!(error.contains("say which way"), "{error}");
+        config.macros[0].text = "hi".into();
+        config.profiles.truncate(1);
+        config.profiles[0].bindings.clear();
+        assert!(!config.compile().unwrap().changes_keys());
+        assert!(compile(&config, play.clone()).unwrap().changes_keys());
+        config.paused = true;
+        let paused = compile(&config, play).unwrap();
+        assert!(!paused.changes_keys() && !paused.rules.needs().locked);
     }
 
     #[test]
@@ -954,7 +1044,7 @@ mod tests {
         let config: Config = serde_json::from_str(old).unwrap();
         let hi = binding("F1", Action::Macro, "hi");
         assert_eq!(config.profiles[0].bindings, [hi]);
-        assert!(config.macros.is_empty());
+        assert!(config.macros.is_empty() && config.rules.is_empty());
         assert_eq!(config.tap_time, TAP_TIME);
     }
 

@@ -1,36 +1,51 @@
 <script lang="ts">
+  import AddAction from './AddAction.svelte';
   import { macroText } from '$lib/macros/recorder';
+  import type { References } from '$lib/profiles/actions';
   import type { ConfirmStore } from '$lib/state/confirm.svelte';
   import type { ProfilesStore } from '$lib/state/profiles.svelte';
   import type { Macro } from '$lib/profiles/model';
 
   interface Props {
     store: ProfilesStore;
+    /** What actions in a macro can refer to. */
+    references: References;
     confirm: ConfirmStore;
   }
 
-  let { store, confirm }: Props = $props();
+  let { store, references, confirm }: Props = $props();
   let recording = $state(-1);
+  const boxes = $state<(HTMLTextAreaElement | undefined)[]>([]);
 
   function record(event: KeyboardEvent, macro: Macro) {
     event.preventDefault();
     if (!event.repeat) macro.text += macroText(event);
   }
 
+  /** Puts an action where the cursor is, or was last. */
+  function insert(text: string, macro: Macro, index: number) {
+    const box = boxes[index];
+    if (!box) return;
+    box.setRangeText(text, box.selectionStart, box.selectionEnd, 'end');
+    macro.text = box.value;
+  }
+
+  const count = (all: readonly unknown[], what: string) =>
+    all.length ? [`${all.length} ${what}${all.length === 1 ? '' : 's'}`] : [];
+
   function uses(macro: Macro): string {
-    const count = store.playing(macro).length;
-    return count === 0
-      ? 'No hotkey plays it'
-      : `Played by ${count} hotkey${count === 1 ? '' : 's'}`;
+    const { hotkeys, rules } = store.playing(macro);
+    const by = [...count(hotkeys, 'hotkey'), ...count(rules, 'automation')];
+    return by.length ? `Played by ${by.join(' and ')}` : 'No hotkey plays it';
   }
 
   async function remove(macro: Macro, index: number) {
-    const count = store.playing(macro).length;
+    const { hotkeys, rules } = store.playing(macro);
     const ok =
-      count === 0 ||
+      hotkeys.length + rules.length === 0 ||
       (await confirm.ask({
         title: `Delete "${macro.name}"?`,
-        message: `${uses(macro)}. Give it something else to do before you save.`,
+        message: `${uses(macro)}. Give what plays it something else to do before you save.`,
         confirmLabel: 'Delete macro',
         danger: true,
       }));
@@ -81,7 +96,9 @@
         spellcheck="false"
         aria-label="What {macro.name} types"
         placeholder={'Text and keys, e.g. Kind regards{KC_ENT}'}
+        bind:this={boxes[index]}
         bind:value={macro.text}></textarea>
+      <AddAction name={macro.name} {references} onadd={(text) => insert(text, macro, index)} />
     {/if}
   </div>
 {:else}

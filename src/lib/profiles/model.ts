@@ -56,6 +56,22 @@ export interface Scene {
   lighting: Setting[];
 }
 
+export type Day = 'mon' | 'tue' | 'wed' | 'thu' | 'fri' | 'sat' | 'sun';
+
+/** What sets an automation off. */
+export type RuleTrigger =
+  | { on: 'time'; /** Such as `09:00`. */ at: string; days: Day[] }
+  | { on: 'appFront' | 'appLeft'; app: string }
+  | { on: 'locked' | 'unlocked' | 'plugged' | 'unplugged' };
+
+/** Something that happens by itself, without a key: see rules.ts. */
+export interface Rule {
+  trigger: RuleTrigger;
+  action: Action;
+  value: string;
+  enabled: boolean;
+}
+
 /** A VIA custom value: `command` is `[channel, id]`. */
 export interface Setting {
   command: number[];
@@ -136,6 +152,8 @@ export interface ProfilesConfig {
   /** Text shortcuts for every app. */
   snippets: Snippet[];
   scenes: Scene[];
+  /** Automations. */
+  rules: Rule[];
   screen: ScreenSettings;
   /** Milliseconds that tell a tap from a hold. */
   tapTime: number;
@@ -156,6 +174,8 @@ export interface ProfilesStatus {
   screen: boolean;
   /** Apps seen in front lately, newest first. */
   recentApps: string[];
+  /** What happened to the profiles, until the user has read it. */
+  notice: string | null;
   /** What keeps profiles from working fully. */
   problems: string[];
 }

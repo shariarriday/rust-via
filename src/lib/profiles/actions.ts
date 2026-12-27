@@ -37,6 +37,35 @@ export const ACTIONS: readonly {
   { value: 'overlay', label: 'Show my hotkeys' },
 ];
 
+/** What can happen by itself: some actions follow a key. */
+export const RULE_ACTIONS = ACTIONS.filter(({ value }) => value !== 'remap' && value !== 'overlay');
+
+/** What a macro can do besides typing. It cannot play another one. */
+export const MACRO_ACTIONS = RULE_ACTIONS.filter(
+  ({ value }) => value !== 'macro' && value !== 'play',
+);
+
+/** The end of a value that says which way to turn something, as in `rgb on`. */
+export type Turn = '' | ' on' | ' off';
+
+export const TURNS: readonly { readonly value: Turn; readonly label: string }[] = [
+  { value: '', label: 'Switch' },
+  { value: ' on', label: 'On' },
+  { value: ' off', label: 'Off' },
+];
+
+/** Tells what to turn from the way to turn it. Something may be called `Lights off`. */
+export function splitTurn(value: string, names: readonly string[]): [name: string, turn: Turn] {
+  const turn = names.includes(value) ? '' : (/ (on|off)$/.exec(value)?.[0] ?? '');
+  return [value.slice(0, value.length - turn.length), turn as Turn];
+}
+
+/** Whether a value of this action can say which way to turn it. */
+export const turns = (action: Action, value: string): boolean =>
+  action === 'toggle' ||
+  (action === 'scene' && value !== 'next' && value !== 'none') ||
+  (action === 'profile' && value !== 'none');
+
 /** How a hotkey is pressed. */
 export const WHENS: readonly { readonly value: When; readonly label: string }[] = [
   { value: 'press', label: 'Pressed' },
@@ -56,6 +85,8 @@ const PLACES: readonly Choice[] = [
   { value: 'bottom-left', label: 'Bottom left quarter' },
   { value: 'bottom-right', label: 'Bottom right quarter' },
   { value: 'maximize', label: 'Maximise, or back' },
+  { value: 'maximize on', label: 'Maximise' },
+  { value: 'maximize off', label: 'Back from maximised' },
   { value: 'minimize', label: 'Minimise' },
   { value: 'next-display', label: 'Next display' },
 ];
@@ -70,15 +101,22 @@ const NEXT: Choice = { value: 'next', label: 'The next one' };
 
 const byName = ({ name }: { readonly name: string }): Choice => ({ value: name, label: name });
 
-/** The values to choose from for an action, or null when any text will do. */
+/** Names to choose from, and a way to end what was chosen, unless something is called so. */
+const withNone = (names: readonly Choice[], label: string): readonly Choice[] =>
+  names.some(({ value }) => value === 'none') ? names : [...names, { value: 'none', label }];
+
+/**
+ * The values to choose from for an action, or null when any text will do. What can be
+ * turned on and off is listed once: see `turns`.
+ */
 export function choicesOf(action: Action, to: References): readonly Choice[] | null {
   switch (action) {
     case 'play':
       return to.macros.map(byName);
     case 'profile':
-      return to.profiles.map(byName);
+      return withNone(to.profiles.map(byName), 'None, follow the app in front');
     case 'scene':
-      return [NEXT, ...to.scenes.map(byName)];
+      return withNone([NEXT, ...to.scenes.map(byName)], 'None, end the scene');
     case 'output':
       return [NEXT, ...to.outputs.map((name) => byName({ name }))];
     case 'window':
@@ -97,13 +135,22 @@ export function choicesOf(action: Action, to: References): readonly Choice[] | n
   }
 }
 
-/** The value a new action begins with. */
-export const firstValue = (action: Action, to: References): string =>
-  action === 'volume' ? '+5' : (choicesOf(action, to)?.[0]?.value ?? '');
+/**
+ * The value a new action begins with. Without a key, nobody sees how things are, so it
+ * says which way to turn them.
+ */
+export function firstValue(action: Action, to: References, explicit = false): string {
+  if (action === 'volume') return '+5';
+  const first = choicesOf(action, to)?.[0]?.value ?? '';
+  return first && explicit && turns(action, first) ? `${first} on` : first;
+}
 
 /** What a hotkey does, in a few words. */
 export function describeBinding({ action, value }: Binding, to: References): string {
-  const chosen = choicesOf(action, to)?.find((choice) => choice.value === value)?.label ?? value;
+  const choices = choicesOf(action, to) ?? [];
+  const names = choices.map((choice) => choice.value);
+  const [name, turn] = turns(action, value) ? splitTurn(value, names) : [value, ''];
+  const chosen = choices.find((choice) => choice.value === name)?.label ?? name;
   switch (action) {
     case 'remap':
       return value.replace(/^KC_/i, '');
@@ -117,15 +164,19 @@ export function describeBinding({ action, value }: Binding, to: References): str
     case 'run':
       return `Run ${value}`;
     case 'volume':
-      return value === 'mute' ? 'Mute' : `Volume ${value}%`;
+      if (value === 'mute off') return 'Unmute';
+      return value.startsWith('mute') ? 'Mute' : `Volume ${value}%`;
     case 'output':
       return value === 'next' ? 'Next sound output' : `Sound to ${value}`;
     case 'toggle':
-      return `${chosen} on or off`;
+      return chosen + (turn || ' on or off');
     case 'profile':
-      return `Stay with ${value}`;
+      if (value === 'none') return 'Follow apps again';
+      return `${turn === ' off' ? 'Leave' : 'Stay with'} ${name}`;
     case 'scene':
-      return value === 'next' ? 'Next lighting scene' : `Scene ${value}`;
+      if (value === 'next') return 'Next lighting scene';
+      if (value === 'none') return 'End the scene';
+      return `${turn === ' off' ? 'End scene' : 'Scene'} ${name}`;
     case 'overlay':
       return 'Show my hotkeys';
     case 'play':

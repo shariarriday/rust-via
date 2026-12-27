@@ -15,6 +15,7 @@ use serde_json::Value;
 
 use super::external::{self, Stamp};
 use super::{Context, EXTERNAL_PLACE, Manifest, Plugin};
+use crate::actions::Turn;
 use crate::lighting::{Lights, Paint};
 use crate::{lock, store};
 
@@ -253,8 +254,10 @@ impl Host {
         self.save(&*self.slot(id)?, |saved| saved.enabled = enabled)
     }
 
-    pub fn toggle(&self, id: &str) -> Result<()> {
-        self.save(&*self.slot(id)?, |saved| saved.enabled = !saved.enabled)
+    pub fn turn(&self, id: &str, turn: Turn) -> Result<()> {
+        self.save(&*self.slot(id)?, |saved| {
+            saved.enabled = turn.after(saved.enabled);
+        })
     }
 
     /// Changes which plugins go first when several want the same lights. Those
@@ -481,7 +484,7 @@ mod tests {
         eventually("frees the lights", || keys().is_none());
 
         let before = rests.load(Ordering::Relaxed);
-        host.toggle("probe").unwrap();
+        host.turn("probe", Turn::Flip).unwrap();
         eventually("rests", || rests.load(Ordering::Relaxed) > before);
         assert!(host.enable("nope", true).is_err());
 

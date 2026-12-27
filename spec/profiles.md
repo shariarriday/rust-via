@@ -3,18 +3,20 @@
 Profiles change what keys do and how the keyboard lights up, depending on the app in front. They
 run in the Rust core, in the background, while the window is closed.
 
-| Part                            | Code                                                                                                           |
-| ------------------------------- | -------------------------------------------------------------------------------------------------------------- |
-| Settings file and checking      | `src-tauri/src/profiles.rs`                                                                                    |
-| Key logic                       | `src-tauri/src/engine.rs`                                                                                      |
-| What hotkeys can do             | `src-tauri/src/actions.rs`                                                                                     |
-| Overlay                         | `src-tauri/src/overlay.rs`, `src-tauri/src/layers.rs`, `src/components/overlay/`                               |
-| Key names                       | `src-tauri/src/keys.rs`                                                                                        |
-| Macro text                      | `src-tauri/src/macros.rs`                                                                                      |
-| Lighting                        | `src-tauri/src/lighting/`                                                                                      |
-| Background service              | `src-tauri/src/background.rs`                                                                                  |
-| Platform input and app tracking | `src-tauri/src/platform/`                                                                                      |
-| UI                              | `src/components/profiles/`, `src/components/hotkeys/`, `src/lib/profiles/`, `src/lib/state/profiles.svelte.ts` |
+| Part                             | Code                                                                                                           |
+| -------------------------------- | -------------------------------------------------------------------------------------------------------------- |
+| Settings file and checking       | `src-tauri/src/profiles.rs`, `src-tauri/src/profiles_file.rs`                                                  |
+| Key logic                        | `src-tauri/src/engine.rs`                                                                                      |
+| What hotkeys can do              | `src-tauri/src/actions.rs`                                                                                     |
+| Overlay                          | `src-tauri/src/overlay.rs`, `src-tauri/src/layers.rs`, `src/components/overlay/`                               |
+| Key names                        | `src-tauri/src/keys.rs`                                                                                        |
+| Macro text                       | `src-tauri/src/macros.rs`                                                                                      |
+| Automations                      | `src-tauri/src/rules.rs`                                                                                       |
+| What takes time, and what failed | `src-tauri/src/worker.rs`                                                                                      |
+| Lighting                         | `src-tauri/src/lighting/`                                                                                      |
+| Background service               | `src-tauri/src/background.rs`                                                                                  |
+| Platform input and app tracking  | `src-tauri/src/platform/`                                                                                      |
+| UI                               | `src/components/profiles/`, `src/components/hotkeys/`, `src/lib/profiles/`, `src/lib/state/profiles.svelte.ts` |
 
 ## Settings file
 
@@ -52,9 +54,25 @@ run in the Rust core, in the background, while the window is closed.
       "matchScreen": false
     }
   ],
-  "macros": [{ "name": "Greeting", "text": "Kind regards{KC_ENT}" }],
+  "macros": [
+    { "name": "Greeting", "text": "Kind regards{KC_ENT}" },
+    { "name": "Meeting", "text": "{do open zoom}{800}{do window left}{do scene Film night on}" }
+  ],
   "snippets": [{ "typed": ";now", "text": "{date} {time}" }],
   "scenes": [{ "name": "Film night", "lighting": [{ "command": [3, 1], "value": [40] }] }],
+  "rules": [
+    {
+      "trigger": { "on": "time", "at": "09:00", "days": ["mon", "tue", "wed", "thu", "fri"] },
+      "action": "open",
+      "value": "outlook"
+    },
+    {
+      "trigger": { "on": "appFront", "app": "zoom.exe" },
+      "action": "volume",
+      "value": "40",
+      "enabled": false
+    }
+  ],
   "screen": { "display": 0, "mode": "vivid", "rate": 10 },
   "tapTime": 200
 }
@@ -73,6 +91,7 @@ run in the Rust core, in the background, while the window is closed.
 | `macros`                 | The macro library: macros that any profile can play by name                                                                                                                 |
 | `snippets`               | [Text shortcuts](#text-shortcuts): `typed` becomes `text`. `enabled` may be left out for one that is on                                                                     |
 | `scenes`                 | [Lighting scenes](#lighting-scenes): lighting with a name, in the form of `profiles[].lighting`                                                                             |
+| `rules`                  | [Automations](#automations): `trigger` says when, `action` and `value` what. `enabled` may be left out for one that is on                                                   |
 | `screen`                 | How profiles that match the screen follow it; see [screen-colour.md](screen-colour.md)                                                                                      |
 
 Missing fields take their defaults, so a hand-written file can be short.
@@ -83,13 +102,21 @@ Missing fields take their defaults, so a hand-written file can be short.
   turns on start-at-login then.
 - **Unusable file:** a file that is not valid JSON, or whose profiles are invalid, is renamed to
   `profiles.json.broken`. The app starts with fresh profiles and shows the reason in the Profiles
-  tab; it never fails to start because of the file.
+  and Hotkeys tabs until the user presses _Got it_ or saves from one of them. Pausing from the tray
+  or saving a lighting scene leaves the notice there, and so does a restart: it is kept in
+  `profiles.notice.json`.
+- **Earlier copies stay,** since one may hold the only profiles the user made: the next ones are called
+  `profiles.json.broken-2` up to `-10`. After that the latest replaces the tenth. This goes for every
+  settings file.
+- **A folder that cannot be written:** the app starts all the same, and the Profiles tab says why
+  profiles cannot be saved until a save works. A damaged file that cannot be renamed is never
+  written over: saving fails until it can be set aside.
 - **Atomic saves:** a save writes `profiles.json.tmp`, flushes it to disk, then renames it over the
   old file. A crash or power cut leaves either the old or the new file, never an empty one.
 - **One change at a time:** a UI save and a tray pause happen one after the other, so neither
   loses the other's change.
 - **Checked before saving:** an invalid set of profiles is refused with a reason, and the profiles
-  in use stay as they were.
+  in use stay as they were. So they do when a save fails, except that [pausing](#pausing) always works.
 
 ## Choosing the profile
 
@@ -132,6 +159,11 @@ again.
 Pausing turns every binding and all profile lighting off until resumed. It is available from the
 tray menu and the Profiles tab, it is remembered across restarts, and the tray and the tab stay in
 step.
+
+- **Automations stop,** also in the middle: steps that are still to come are left out, and keys that an
+  automation holds down are let go. What a hotkey or a script has begun is finished.
+- **It comes before saving,** so it works on a full disk, too. The Profiles tab then says that it could
+  not be saved.
 
 ## Bindings
 
@@ -180,24 +212,32 @@ A trigger is a key, optionally with modifiers: `CAPS`, `F13`, `Ctrl+Shift+F1`, `
 
 ### Actions
 
-| Action    | Value                                                                                                                            | Effect                                                                                                                         |
-| --------- | -------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
-| `remap`   | A key name                                                                                                                       | The key acts as that key: down, repeat and up follow the physical key                                                          |
-| `macro`   | Macro text                                                                                                                       | Plays the macro once per press; the key itself is swallowed                                                                    |
-| `run`     | A command line                                                                                                                   | Starts it without waiting: `cmd /C` with no console window on Windows, `sh -c` on Linux                                        |
-| `play`    | The name of a macro in the library                                                                                               | Plays that macro, as `macro` does                                                                                              |
-| `open`    | A program's name or path, or a link                                                                                              | Brings the last used window of that program to the front, or else starts it                                                    |
-| `volume`  | `30`, `+5`, `-5` or `mute`                                                                                                       | Sets, raises or lowers the computer's volume in percent, or mutes it and back                                                  |
-| `output`  | A device's name, or `next`                                                                                                       | Plays sound through that device, or the next one. Calls keep the device chosen for them                                        |
-| `system`  | `lock`, `sleep` or `screen-off`                                                                                                  | Locks the computer, sends it to sleep, or turns the screen off until a key or the mouse is used                                |
-| `window`  | `left`, `right`, `top`, `bottom`, `top-left`, `top-right`, `bottom-left`, `bottom-right`, `maximize`, `minimize`, `next-display` | Moves the window in front. A half or quarter leaves room for the taskbar; `maximize` again puts it back                        |
-| `toggle`  | `rgb`, `microphone`, `awake` or `plugin:<id>`                                                                                    | Turns [every light](architecture.md#lights), the computer's microphone, staying awake or a [plugin](plugins.md) off or back on |
-| `scene`   | The name of a scene, or `next`                                                                                                   | Shows a [lighting scene](#lighting-scenes) until pressed again                                                                 |
-| `profile` | The name of a profile                                                                                                            | Stays with that profile until pressed again                                                                                    |
-| `overlay` | None                                                                                                                             | Shows the [overlay](#overlay) while the key is held                                                                            |
+| Action    | Value                                                                                                                                                           | Effect                                                                                                                         |
+| --------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| `remap`   | A key name                                                                                                                                                      | The key acts as that key: down, repeat and up follow the physical key                                                          |
+| `macro`   | Macro text                                                                                                                                                      | Plays the macro once per press; the key itself is swallowed                                                                    |
+| `run`     | A command line                                                                                                                                                  | Starts it without waiting: `cmd /C` with no console window on Windows, `sh -c` on Linux                                        |
+| `play`    | The name of a macro in the library                                                                                                                              | Plays that macro, as `macro` does                                                                                              |
+| `open`    | A program's name or path, or a link                                                                                                                             | Brings the last used window of that program to the front, or else starts it                                                    |
+| `volume`  | `30`, `+5`, `-5`, `mute`, `mute on` or `mute off`                                                                                                               | Sets, raises or lowers the computer's volume in percent, or mutes it and back                                                  |
+| `output`  | A device's name, or `next`                                                                                                                                      | Plays sound through that device, or the next one. Calls keep the device chosen for them                                        |
+| `system`  | `lock`, `sleep` or `screen-off`                                                                                                                                 | Locks the computer, sends it to sleep, or turns the screen off until a key or the mouse is used                                |
+| `window`  | `left`, `right`, `top`, `bottom`, `top-left`, `top-right`, `bottom-left`, `bottom-right`, `maximize`, `maximize on`, `maximize off`, `minimize`, `next-display` | Moves the window in front. A half or quarter leaves room for the taskbar; `maximize` again puts it back                        |
+| `toggle`  | `rgb`, `microphone`, `awake` or `plugin:<id>`, and [which way](#on-off-or-the-other-way)                                                                        | Turns [every light](architecture.md#lights), the computer's microphone, staying awake or a [plugin](plugins.md) off or back on |
+| `scene`   | The name of a scene and [which way](#on-off-or-the-other-way), `next` or `none`                                                                                 | Shows a [lighting scene](#lighting-scenes) until pressed again                                                                 |
+| `profile` | The name of a profile and [which way](#on-off-or-the-other-way), or `none`                                                                                      | Stays with that profile until pressed again                                                                                    |
+| `overlay` | None                                                                                                                                                            | Shows the [overlay](#overlay) while the key is held                                                                            |
 
 An action that fails, such as a program that does not exist, is reported in the Profiles tab until the
 next one works.
+
+- **Several at once:** when a macro does several things, the first failure is the one shown, and later
+  steps do not hide it. The other steps are still carried out.
+- **Automations** have a place of their own there, since nobody was looking: the next hotkey does not
+  hide what went wrong at night.
+- **`run` does not wait,** so a command counts as failed when it ends with an error within five seconds.
+  One that ran for longer did start, and how it ends is not reported. Explorer always ends with an
+  error on Windows, so that one is ignored.
 
 - **Staying awake** keeps the computer from sleeping and its screen from turning off by themselves,
   until it is turned off or the app quits. The tray menu shows it too. Windows is asked with a power
@@ -206,6 +246,21 @@ next one works.
   tool that switches devices uses it, and it has kept its form since Windows 7.
 - **Screen off on Linux** needs X11. On Wayland only the desktop itself can do that, and the action
   says so.
+
+### On, off, or the other way
+
+`toggle`, `scene` and `profile` do the opposite when done again, and so do `mute` and `maximize`. That
+suits a key, whose user sees how things are. Where nobody looks, the value says which way:
+
+| Value                | Effect                                                                              |
+| -------------------- | ----------------------------------------------------------------------------------- |
+| `rgb`, `Red`         | The other way: off when it is on, and on when it is off                             |
+| `rgb on`, `Red on`   | On, shown or stayed with, also when it was before                                   |
+| `rgb off`, `Red off` | Off, or ended if it is this one. Another scene or profile stays                     |
+| `none`               | For `scene` and `profile`: no scene, or following the app in front, whatever it was |
+
+A scene or profile may itself be called _Lights off_ or _none_. Its name goes first, so settings from
+before there were these forms mean what they did; `Lights off on` then shows it.
 
 ### Actions from a script
 
@@ -216,6 +271,7 @@ rust-via --do volume +5
 rust-via --do play Greeting
 rust-via --do profile My games
 rust-via --do toggle plugin:timer
+rust-via --do scene none
 ```
 
 - The words after the action are its value, so names with spaces need no quotes.
@@ -239,7 +295,20 @@ This is the same syntax as the keyboard's own macros:
 | `{date}`, `{time}`           | Types `2026-12-27` or `22:30`, as it is when the macro plays |
 | `{year}`, `{month}`, `{day}` | Types that part of the date, for another order               |
 | `{clipboard}`                | Types the text in the clipboard, up to 10,000 characters     |
+| `{do volume 40}`             | Does what a hotkey can: an [action](#actions) and its value  |
 | `\{`, `\\`                   | A literal `{` or `\`                                         |
+
+**Routines:** with `{do …}` a macro does several things in a row, such as
+`{do open zoom}{800}{do window left}{do scene Red on}{do volume 40}`. It works wherever macro text
+does: in hotkeys, the library, text shortcuts, automations and `rust-via --do`.
+
+- Every action works except `remap` and `overlay`, which follow a key, and `macro` and `play`, so that
+  no macro can play itself.
+- `\}` puts a brace into a value. Any other `\` is itself, so paths are written as usual; after a last
+  one, a space keeps it from the brace: `{do open C:\Games\ }`.
+- Names of scenes and profiles are checked when saving, and follow when one is renamed. Spaces around
+  them do not matter.
+- `open` and `run` do not wait until a window is there. A wait after them gives it time.
 
 How text is typed depends on the platform:
 
@@ -262,6 +331,54 @@ address, `;now` the date and time. `text` is [macro text](#macro-text).
 - **Refused:** two that are the same, and one that contains another, because the shorter one would
   always come first.
 - They rest and pause together with the hotkeys.
+
+## Automations
+
+"When this happens, do that", without a key. An automation has a trigger, and an action with a value
+like a hotkey; for several things at once it plays a macro.
+
+| `trigger.on`           | Also                                              | When                                                   |
+| ---------------------- | ------------------------------------------------- | ------------------------------------------------------ |
+| `time`                 | `at`, such as `09:00`, and `days`, `mon` to `sun` | That minute begins. Without `days`, every day          |
+| `appFront`, `appLeft`  | `app`, a program name like those of profiles      | The app comes to the front, or another takes its place |
+| `locked`, `unlocked`   |                                                   | The computer is locked or unlocked                     |
+| `plugged`, `unplugged` |                                                   | There is a keyboard to use, or none any more           |
+
+- **Only changes count.** Whatever is so when the app starts, when profiles are resumed or when an
+  automation is saved sets nothing off. Nothing happens while profiles are paused.
+- **Missed times are left out:** when the computer slept through 9:00 and wakes up at 9:30, nothing
+  happens. When the clock is set back by up to two hours, for winter time or by a time server, no time
+  comes twice.
+- **Sleep changes nothing:** when nobody looked for more than five seconds by the clock on the wall, the
+  computer was asleep, and what is different now sets nothing off. Otherwise "when it is locked, send it
+  to sleep" would do so again on waking up. For ten seconds after it, neither does becoming locked nor
+  the keyboard coming and going, since waking up does that, too. Unlocking counts.
+- **A moment counts as nothing:** an app has to stay in front for 0.4 s, since switching shows others
+  on the way, and the keyboard has to be there or gone for 3 s, since it may vanish for a moment when
+  the computer wakes up. Whether the computer is locked is read once a second.
+- **rust-via's own window** does not count as an app in front, as for profiles. Automations go on while
+  it is.
+- **No endless rounds:** two rules keep automations about apps from setting each other, or themselves,
+  off for ever. They hold back only those that can bring another app to the front themselves: that open,
+  run or type something, move windows or use the computer's power. The lights and the sound follow
+  whatever is in front.
+  - For ten seconds after such a step of any automation, an app that comes to the front does so because
+    of it, not because of the user.
+  - After "when Zoom comes to the front, open OneNote", going back to Zoom does not open OneNote again,
+    until the user has been in a third app. The first app that comes after Zoom, and those in the ten
+    seconds, belong to the automation and are no third one.
+- **One after the other:** automations are carried out in the order they are set off, so that what two of
+  them type does not get mixed up. When one waits for more than five seconds, and holds no key down, the
+  others go on meanwhile. They never hold up hotkeys, scripts and text shortcuts.
+- **Which way:** an automation has to say [on or off](#on-off-or-the-other-way), also in a macro it
+  plays. Doing the opposite would be wrong half of the time.
+- **Not locked out:** locking the computer and sending it to sleep are refused when the trigger is
+  `unlocked`, `plugged` or `appFront`, because it would happen again each time the user comes back.
+- **Only what is needed is read:** without an automation about it, nobody asks whether the computer is
+  locked, for example.
+
+`Background` tells `rules.rs` how things are, at each look at the app in front; the rules are pure
+logic, tested with a clock that only moves when told.
 
 ## How keys are handled
 
@@ -294,8 +411,8 @@ comes up. The key is then:
 
 - Remaps, keys and text are sent immediately from the key handler, so they keep their order with
   other typing.
-- Macros that wait or fill something in, and everything that is not about keys, go to a worker thread,
-  which runs them in order.
+- Macros that wait, fill something in or do more than type, and everything that is not about keys, go to
+  a worker thread, which runs them in order. [Automations](#automations) have another one.
 
 ## Overlay
 
@@ -376,7 +493,7 @@ lighting of whatever profile is in use, until it is pressed again; `next` goes t
 - Like profile lighting, it is never saved on the keyboard, and it ends when the app quits.
 - _Use_ in the Lighting tab is different: it makes the scene the keyboard's own lighting, as if set
   there by hand.
-- Renaming a scene renames it in every hotkey that shows it.
+- Renaming a scene renames it wherever it is called: in hotkeys, automations and macros.
 
 ## Platforms
 
@@ -393,7 +510,7 @@ lighting of whatever profile is in use, until it is pressed again; `next` goes t
 **Linux**
 
 - **When the keyboard is taken over:** only while some profile binds a key, there are text shortcuts,
-  or double presses are ignored; and only once every key is up, so no key is left repeating.
+  an automation types something, or double presses are ignored; and only once every key is up, so no key is left repeating.
 - **What is grabbed:** the VIA keyboard's input devices, matched by vendor and product id, with
   keys and no pointer axes. This includes its media-key device but not its mouse.
 - **The virtual keyboard:** unbound keys pass through `rust-via virtual keyboard`, a uinput device.
@@ -429,10 +546,14 @@ Also only in the desktop app. It shows the same settings from the side of the ke
 - **Held after:** the `tapTime` of every hotkey.
 - **Keys of the keyboard itself:** the [Keymap tab](configurator.md#keymap) makes hotkeys too, on F13 to
   F24, for keys that should do something on the computer. They show up here like any other.
+- **Automations:** what happens by itself, each with an on/off box. Actions that could go either way
+  only offer _On_ and _Off_ here.
 - **Macro library:** macros kept on the computer, as many and as long as needed. _Record_ adds keys
-  as they are typed. Renaming a macro renames it in every hotkey that plays it.
+  as they are typed, and _Add action_ puts an action where the cursor is. Renaming a macro renames it
+  in every hotkey and automation that plays it.
 - **Text shortcuts:** what is typed and what takes its place, each with an on/off box.
-- **Saving:** hotkeys, macros, text shortcuts and profiles are saved together, from either tab.
+- **Saving:** hotkeys, automations, macros, text shortcuts and profiles are saved together, from either
+  tab.
 
 ## Profiles tab
 
@@ -468,18 +589,21 @@ unsaved edits.
 
 Errors name the place at fault, so they can be shown as they are:
 
-| Example                                                                       | Cause                                    |
-| ----------------------------------------------------------------------------- | ---------------------------------------- |
-| `profile "Code": unknown key "nope" in "Ctrl+nope"`                           | Trigger key not recognised               |
-| `profile "Code": unknown modifier "Hyper" in "Hyper+A"`                       | Modifier not recognised                  |
-| `profile "Code": "F1" is bound twice`                                         | Duplicate trigger                        |
-| `profile "Code": binding "F1": unknown key "nope"`                            | Remap target or macro key not recognised |
-| `profile "Code": binding "F1": the command is empty`                          | `run` without a command                  |
-| `profile "Code": binding "F1": waits must be 1 to 60000 ms`                   | Macro wait out of range                  |
-| `profile "Code": binding "F1": there is no macro called "Hi"`                 | `play` with an unknown name              |
-| `profile "Code": binding "F1": the volume can be 0 to 100, +5, -5 or mute`    | A `volume` that means nothing            |
-| `profile "Code": binding "F1": there is no lighting scene called "Calm"`      | `scene` with an unknown name             |
-| `text shortcut ";mails" cannot be typed, because ";mail" comes first`         | One text shortcut inside another         |
-| `profile "Code": lighting needs a [channel, id] command and 1-29 value bytes` | Malformed lighting entry                 |
-| `"A" and "B" both have no apps; add the apps each one is for`                 | Two default profiles                     |
-| `"code" is in both "A" and "B"`                                               | An app in two profiles                   |
+| Example                                                                       | Cause                                        |
+| ----------------------------------------------------------------------------- | -------------------------------------------- |
+| `profile "Code": unknown key "nope" in "Ctrl+nope"`                           | Trigger key not recognised                   |
+| `profile "Code": unknown modifier "Hyper" in "Hyper+A"`                       | Modifier not recognised                      |
+| `profile "Code": "F1" is bound twice`                                         | Duplicate trigger                            |
+| `profile "Code": binding "F1": unknown key "nope"`                            | Remap target or macro key not recognised     |
+| `profile "Code": binding "F1": the command is empty`                          | `run` without a command                      |
+| `profile "Code": binding "F1": waits must be 1 to 60000 ms`                   | Macro wait out of range                      |
+| `profile "Code": binding "F1": there is no macro called "Hi"`                 | `play` with an unknown name                  |
+| `profile "Code": binding "F1": the volume can be 0 to 100, +5, -5 or mute`    | A `volume` that means nothing                |
+| `profile "Code": binding "F1": there is no lighting scene called "Calm"`      | `scene` with an unknown name                 |
+| `profile "Code": binding "F1": a macro cannot play another one`               | `{do play …}` in a macro                     |
+| `automation "at 09:00": choose at least one day`                              | A time without days                          |
+| `automation "when the computer is locked": say which way to turn it, …`       | A value that does the opposite when repeated |
+| `text shortcut ";mails" cannot be typed, because ";mail" comes first`         | One text shortcut inside another             |
+| `profile "Code": lighting needs a [channel, id] command and 1-29 value bytes` | Malformed lighting entry                     |
+| `"A" and "B" both have no apps; add the apps each one is for`                 | Two default profiles                         |
+| `"code" is in both "A" and "B"`                                               | An app in two profiles                       |

@@ -135,8 +135,8 @@ pub fn place_window(to: Move) -> Result<()> {
         let maximized = IsZoomed(window) != 0;
         match to {
             Move::Minimize => _ = ShowWindow(window, SW_MINIMIZE),
-            Move::Maximize if maximized => _ = ShowWindow(window, SW_RESTORE),
-            Move::Maximize => _ = ShowWindow(window, SW_MAXIMIZE),
+            Move::Maximize(turn) if turn.after(maximized) => _ = ShowWindow(window, SW_MAXIMIZE),
+            Move::Maximize(_) => _ = ShowWindow(window, SW_RESTORE),
             _ => {
                 if maximized {
                     ShowWindow(window, SW_RESTORE);

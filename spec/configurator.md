@@ -181,12 +181,14 @@ Only in the desktop app. See [profiles.md](profiles.md#hotkeys-tab).
   - macros as text;
   - layout options;
   - custom menu values;
-  - in the desktop app, also `desktop`: the profiles with their hotkeys, macros, text shortcuts and scenes, the plugins with
+  - in the desktop app, also `desktop`: the profiles with their hotkeys, automations, macros, text shortcuts and scenes, the plugins with
     their settings and order, and the lights-out settings.
 
   The core fields match VIA's own saved layouts. A restore reports, rather than skips silently,
   keys or macros it could not apply, and plugins that are not installed here. Because hotkeys can start
-  programs, the question before a restore names every program the file's hotkeys can start.
+  programs, the question before a restore names every program the file could start, also from
+  automations and from actions in macros. It also says how many automations are on, since they act by
+  themselves, and what they type cannot be told from starting a program.
 
   Without a keyboard, a backup holds the `desktop` part alone. A file with both parts restores only that
   part when no keyboard, or another model, is connected, and the question says so. Files that do not fit

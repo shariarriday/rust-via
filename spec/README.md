@@ -69,15 +69,17 @@ The status table below is the source of truth for what is done.
 | 39  | Working without a keyboard                                       | Done. See [configurator.md](configurator.md).                                                                                                                                                                                |
 | 40  | Restore points                                                   | Done. See [configurator.md](configurator.md#settings). Tried with a simulated keyboard only.                                                                                                                                 |
 | 41  | Saying why a keyboard cannot be opened                           | Done. See [configurator.md](configurator.md). Not tried: a keyboard that another program holds on Windows.                                                                                                                   |
+| 42  | Routines: actions inside macros                                  | Done. See [profiles.md](profiles.md). Tried in unit tests and in the browser only.                                                                                                                                           |
+| 43  | Automations                                                      | Done. See [profiles.md](profiles.md#automations). Tried in unit tests and in the browser only: real locking, sleep and app switches were not.                                                                                |
 
 ### Verified so far
 
 All of this runs in Docker and on CI:
 
-- 494 UI unit and component tests, at about 95% statement coverage;
-- 19 Playwright end-to-end tests;
+- 535 UI unit and component tests, at about 95% statement coverage;
+- 20 Playwright end-to-end tests;
 - a standalone C test for the optional firmware extension;
-- 194 Rust unit tests;
+- 228 Rust unit tests;
 - clippy with warnings as errors for Linux and Windows;
 - Linux deb and rpm packages build.
 

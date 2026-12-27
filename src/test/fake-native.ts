@@ -58,6 +58,7 @@ export class FakeNative extends DemoPlugins implements Native {
     macros: [],
     snippets: [],
     scenes: [],
+    rules: [],
     screen: structuredClone(DEFAULT_SCREEN),
     tapTime: 200,
   };
@@ -76,6 +77,7 @@ export class FakeNative extends DemoPlugins implements Native {
     pinned: false,
     scene: null,
     recentApps: ['Code.exe', 'firefox'],
+    notice: null,
     problems: [],
   };
   /** Makes the next change fail with this message, as the Rust core does for invalid settings. */
@@ -160,9 +162,14 @@ export class FakeNative extends DemoPlugins implements Native {
   }
 
   async pauseProfiles(paused: boolean): Promise<void> {
-    this.failIfAsked();
     this.profiles.paused = paused;
     this.setStatus({ paused });
+    // It counts even when it cannot be saved.
+    this.failIfAsked();
+  }
+
+  async dismissProfilesNotice(): Promise<void> {
+    this.setStatus({ notice: null });
   }
 
   async profilesStatus(): Promise<ProfilesStatus> {

@@ -1,6 +1,6 @@
 <script lang="ts">
   import { tick } from 'svelte';
-  import ActionField from '../profiles/ActionField.svelte';
+  import ActionFields from '../profiles/ActionFields.svelte';
   import type { LayoutKey } from '$lib/definition/types';
   import type { KeycodeCodec } from '$lib/keycodes/codec';
   import { computerKey, freeKey, hotkeysOn } from '$lib/profiles/computer-keys';
@@ -98,7 +98,7 @@
 <section class="computer" aria-label="On the computer" bind:this={section}>
   {#if draft}
     <form onsubmit={save}>
-      <ActionField bind:binding={draft} {references} />
+      <ActionFields bind:action={draft.action} bind:value={draft.value} {references} />
       <button class="btn btn-primary btn-sm" type="submit" disabled={busy}>
         {own ? 'Save' : 'Put it on this key'}
       </button>

@@ -18,7 +18,7 @@ pub enum Action {
     Run,
     /// Brings a program's window to the front, or starts it.
     Open,
-    /// Changes how loud the computer is: `30`, `+5`, `-5` or `mute`.
+    /// Changes how loud the computer is: `30`, `+5`, `-5`, or `mute` and which way.
     Volume,
     /// Plays sound through another device: its name, or `next`.
     Output,
@@ -26,14 +26,29 @@ pub enum Action {
     Window,
     /// `lock`, `sleep` or `screen-off`.
     System,
-    /// Turns a feature of this app on or off (`value` is a `Switch`).
+    /// Turns a feature of this app on or off (`value` is a `Switch`, and which way: see `Turn`).
     Toggle,
-    /// Stays with a profile until pressed again (`value` is its name).
+    /// Stays with a profile until pressed again (`value` is a `Wish`).
     Profile,
-    /// Shows a lighting scene until pressed again: its name, or `next`.
+    /// Shows a lighting scene until pressed again: a `Wish`, or `next`.
     Scene,
     /// Shows the hotkeys on the screen while the key is held.
     Overlay,
+}
+
+impl Action {
+    /// The action the settings file calls so.
+    pub fn named(name: &str) -> Result<Self> {
+        Ok(serde_json::from_value(name.into())?)
+    }
+}
+
+/// What actions can refer to by name. Whoever parses one has to know them, so none
+/// can be left unchecked.
+#[derive(Debug, Default)]
+pub struct Names<'a> {
+    pub profiles: Vec<&'a str>,
+    pub scenes: Vec<&'a str>,
 }
 
 /// Something to do that is not about keys.
@@ -45,16 +60,16 @@ pub enum Act {
     Output(String),
     Window(Move),
     System(Power),
-    Toggle(Switch),
-    Profile(String),
-    Scene(String),
+    Toggle(Switch, Turn),
+    Profile(Wish),
+    Scene(Wish),
     /// Shows the hotkeys, or hides them again.
     Overlay(bool),
 }
 
 impl Act {
     /// The act an action and its value stand for; `None` for those about keys.
-    pub fn parse(action: Action, value: &str) -> Result<Option<Self>> {
+    pub fn parse(action: Action, value: &str, names: &Names) -> Result<Option<Self>> {
         let value = value.trim();
         Ok(Some(match action {
             Action::Remap | Action::Macro | Action::Play | Action::Overlay => return Ok(None),
@@ -81,12 +96,117 @@ impl Act {
             Action::Window => Self::Window(
                 Move::parse(value).ok_or_else(|| anyhow!("cannot move a window to \"{value}\""))?,
             ),
-            Action::Toggle => Self::Toggle(
-                Switch::parse(value).ok_or_else(|| anyhow!("cannot turn \"{value}\" on or off"))?,
+            Action::Toggle => {
+                let (what, turn) = Turn::split(value);
+                let what = Switch::parse(what)
+                    .ok_or_else(|| anyhow!("cannot turn \"{value}\" on or off"))?;
+                Self::Toggle(what, turn)
+            }
+            Action::Profile => Self::Profile(
+                Wish::parse(value, &names.profiles)
+                    .ok_or_else(|| anyhow!("there is no profile called \"{value}\""))?,
             ),
-            Action::Profile => Self::Profile(value.into()),
-            Action::Scene => Self::Scene(value.into()),
+            // No scene can be called that.
+            Action::Scene if value == "next" => Self::Scene(Wish::Next),
+            Action::Scene => Self::Scene(
+                Wish::parse(value, &names.scenes)
+                    .ok_or_else(|| anyhow!("there is no lighting scene called \"{value}\""))?,
+            ),
         }))
+    }
+
+    /// Whether doing it again undoes it, so it needs somebody who sees how it is now.
+    pub fn flips(&self) -> bool {
+        matches!(
+            self,
+            Self::Toggle(_, Turn::Flip)
+                | Self::Volume(Volume::Mute(Turn::Flip))
+                | Self::Window(Move::Maximize(Turn::Flip))
+                | Self::Profile(Wish::One(_, Turn::Flip))
+                | Self::Scene(Wish::One(_, Turn::Flip))
+        )
+    }
+
+    /// Whether another app may come to the front because of it.
+    pub fn switches_apps(&self) -> bool {
+        matches!(
+            self,
+            Self::Run(_) | Self::Open(_) | Self::Window(_) | Self::System(_)
+        )
+    }
+}
+
+/// Which way to turn something: `rgb on`, `rgb off`, or `rgb` alone for the other way.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Turn {
+    Flip,
+    On,
+    Off,
+}
+
+impl Turn {
+    /// Tells what to turn from the way to turn it.
+    fn split(text: &str) -> (&str, Self) {
+        match text.rsplit_once(' ') {
+            Some((what, "on")) => (what, Self::On),
+            Some((what, "off")) => (what, Self::Off),
+            _ => (text, Self::Flip),
+        }
+    }
+
+    /// The same for its opposite: muting is turning sound off.
+    pub fn other_way(self) -> Self {
+        match self {
+            Self::Flip => Self::Flip,
+            Self::On => Self::Off,
+            Self::Off => Self::On,
+        }
+    }
+
+    /// Whether it is on afterwards.
+    pub fn after(self, on: bool) -> bool {
+        match self {
+            Self::Flip => !on,
+            Self::On => true,
+            Self::Off => false,
+        }
+    }
+}
+
+/// Which scene to show, or which profile to stay with.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Wish {
+    /// The one after the current one.
+    Next,
+    /// `none`.
+    Nothing,
+    One(String, Turn),
+}
+
+impl Wish {
+    fn parse(text: &str, names: &[&str]) -> Option<Self> {
+        let one = |name: &str, turn| {
+            let known = names.contains(&name);
+            known.then(|| Self::One(name.to_owned(), turn))
+        };
+        let (name, turn) = Turn::split(text);
+        // Something may be called "none" or "Lights off": its name goes first.
+        one(text, Turn::Flip)
+            .or_else(|| (text == "none").then_some(Self::Nothing))
+            .or_else(|| one(name, turn))
+    }
+
+    /// The one in use afterwards.
+    pub fn after(&self, current: Option<&str>, names: &[&str]) -> Option<String> {
+        let current_is = |name: &str| current == Some(name);
+        let next = match self {
+            Self::Nothing => None,
+            // With only one there is, the next one is none.
+            Self::Next => pick(names, "next", current).filter(|name| !current_is(name)),
+            Self::One(name, Turn::Off) => current.filter(|now| now != name),
+            Self::One(name, turn) => turn.after(current_is(name)).then_some(name.as_str()),
+        };
+        next.map(str::to_owned)
     }
 }
 
@@ -121,14 +241,14 @@ pub enum Volume {
     To(u8),
     By(i8),
     /// Silent, or as before.
-    Mute,
+    Mute(Turn),
 }
 
 impl Volume {
     fn parse(text: &str) -> Option<Self> {
         let text = text.trim_end_matches('%').trim_end();
-        if text == "mute" {
-            return Some(Self::Mute);
+        if let ("mute", turn) = Turn::split(text) {
+            return Some(Self::Mute(turn));
         }
         let number: i8 = text.parse().ok().filter(|n| (-100..=100).contains(n))?;
         Some(match text.starts_with(['+', '-']) {
@@ -175,13 +295,13 @@ pub type Part = [i32; 4];
 pub enum Move {
     To(Part),
     /// Fills the display, or goes back to how it was.
-    Maximize,
+    Maximize(Turn),
     Minimize,
     NextDisplay,
 }
 
 /// Where a window can go, as the settings file names it.
-const PLACES: [(&str, Move); 11] = [
+const PLACES: [(&str, Move); 13] = [
     ("left", Move::To([0, 0, 1, 2])),
     ("right", Move::To([1, 0, 1, 2])),
     ("top", Move::To([0, 0, 2, 1])),
@@ -190,7 +310,9 @@ const PLACES: [(&str, Move); 11] = [
     ("top-right", Move::To([1, 0, 1, 1])),
     ("bottom-left", Move::To([0, 1, 1, 1])),
     ("bottom-right", Move::To([1, 1, 1, 1])),
-    ("maximize", Move::Maximize),
+    ("maximize", Move::Maximize(Turn::Flip)),
+    ("maximize on", Move::Maximize(Turn::On)),
+    ("maximize off", Move::Maximize(Turn::Off)),
     ("minimize", Move::Minimize),
     ("next-display", Move::NextDisplay),
 ];
@@ -234,15 +356,18 @@ mod tests {
         assert_eq!(Volume::parse("30 %"), Some(Volume::To(30)));
         assert_eq!(Volume::parse("+5"), Some(Volume::By(5)));
         assert_eq!(Volume::parse("-5%"), Some(Volume::By(-5)));
-        assert_eq!(Volume::parse("mute"), Some(Volume::Mute));
-        for wrong in ["", "loud", "101", "-101", "+", "1.5"] {
+        assert_eq!(Volume::parse("mute"), Some(Volume::Mute(Turn::Flip)));
+        assert_eq!(Volume::parse("mute on"), Some(Volume::Mute(Turn::On)));
+        for wrong in ["", "loud", "101", "-101", "+", "1.5", "loud on"] {
             assert_eq!(Volume::parse(wrong), None, "{wrong}");
         }
     }
 
     #[test]
     fn explains_values_it_cannot_use() {
-        let error = |action, value| Act::parse(action, value).unwrap_err().to_string();
+        let names = Names::default();
+        let parse = |action, value| Act::parse(action, value, &names);
+        let error = |action, value| parse(action, value).unwrap_err().to_string();
         assert_eq!(error(Action::Run, " "), "the command is empty");
         assert_eq!(error(Action::Open, ""), "choose the program to open");
         assert_eq!(
@@ -256,6 +381,77 @@ mod tests {
         assert!(error(Action::Volume, "loud").contains("+5"));
         assert!(error(Action::System, "explode").contains("lock, sleep"));
         assert_eq!(error(Action::Output, ""), "choose where sound should play");
-        assert_eq!(Act::parse(Action::Remap, "ESC").unwrap(), None);
+        assert_eq!(
+            error(Action::Scene, "Calm on"),
+            "there is no lighting scene called \"Calm on\""
+        );
+        assert_eq!(parse(Action::Remap, "ESC").unwrap(), None);
+    }
+
+    #[test]
+    fn says_which_way_to_turn_something() {
+        let names = Names {
+            profiles: vec!["Games", "none"],
+            scenes: vec!["Lights", "Lights off", "Red"],
+        };
+        let parse = |action, value| Act::parse(action, value, &names).unwrap().unwrap();
+        let toggle = |value| parse(Action::Toggle, value);
+        assert_eq!(toggle("rgb"), Act::Toggle(Switch::Rgb, Turn::Flip));
+        assert_eq!(toggle("rgb on"), Act::Toggle(Switch::Rgb, Turn::On));
+        let timer = Switch::Plugin("timer".into());
+        assert_eq!(toggle("plugin:timer off"), Act::Toggle(timer, Turn::Off));
+
+        let one = |name: &str, turn| Wish::One(name.into(), turn);
+        for (value, wish) in [
+            ("Red", one("Red", Turn::Flip)),
+            ("Red on", one("Red", Turn::On)),
+            // A scene with such a name is meant by it, as before there were ways to turn.
+            ("Lights off", one("Lights off", Turn::Flip)),
+            ("Lights off off", one("Lights off", Turn::Off)),
+            ("Lights on", one("Lights", Turn::On)),
+            ("none", Wish::Nothing),
+            ("next", Wish::Next),
+        ] {
+            assert_eq!(parse(Action::Scene, value), Act::Scene(wish), "{value}");
+        }
+        let none = parse(Action::Profile, "none");
+        assert_eq!(none, Act::Profile(one("none", Turn::Flip)));
+
+        for (action, value, flips) in [
+            (Action::Toggle, "rgb", true),
+            (Action::Toggle, "rgb off", false),
+            (Action::Scene, "Red", true),
+            (Action::Scene, "Red on", false),
+            (Action::Scene, "none", false),
+            (Action::Scene, "next", false),
+            (Action::Profile, "Games", true),
+            (Action::Volume, "mute", true),
+            (Action::Volume, "mute off", false),
+            (Action::Window, "maximize", true),
+            (Action::Window, "maximize on", false),
+            (Action::Window, "left", false),
+        ] {
+            assert_eq!(parse(action, value).flips(), flips, "{value}");
+        }
+    }
+
+    #[test]
+    fn shows_ends_or_moves_on() {
+        let names = ["a", "b"];
+        let after = |wish: &Wish, current| wish.after(current, &names);
+        let one = |turn| Wish::One("a".into(), turn);
+        let some = |name: &str| Some(name.to_owned());
+        for (turn, from_nothing, from_itself, from_another) in [
+            (Turn::Flip, some("a"), None, some("a")),
+            (Turn::On, some("a"), some("a"), some("a")),
+            (Turn::Off, None, None, some("b")),
+        ] {
+            assert_eq!(after(&one(turn), None), from_nothing, "{turn:?}");
+            assert_eq!(after(&one(turn), Some("a")), from_itself, "{turn:?}");
+            assert_eq!(after(&one(turn), Some("b")), from_another, "{turn:?}");
+        }
+        assert_eq!(after(&Wish::Nothing, Some("a")), None);
+        assert_eq!(after(&Wish::Next, Some("a")), some("b"));
+        assert_eq!(Wish::Next.after(Some("a"), &["a"]), None, "the only one");
     }
 }

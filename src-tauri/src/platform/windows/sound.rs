@@ -15,7 +15,7 @@ use windows::Win32::System::Com::{
 };
 use windows::core::{BOOL, GUID, HRESULT, HSTRING, IUnknown, Interface, PCWSTR};
 
-use crate::actions::Volume;
+use crate::actions::{Turn, Volume};
 use crate::platform::{Loudness, Microphone, SoundOutput};
 
 fn devices() -> Result<IMMDeviceEnumerator> {
@@ -40,7 +40,7 @@ pub fn set_volume(volume: Volume) -> Result<()> {
     // SAFETY: plain COM calls; the context may be null.
     unsafe {
         let level = match volume {
-            Volume::Mute => return toggle_mute(&output),
+            Volume::Mute(turn) => return mute(&output, turn),
             Volume::To(percent) => f32::from(percent) / 100.0,
             Volume::By(percent) => {
                 output.GetMasterVolumeLevelScalar()? + f32::from(percent) / 100.0
@@ -141,15 +141,17 @@ pub fn use_sound_output(output: &SoundOutput) -> Result<()> {
     Ok(())
 }
 
-pub fn toggle_microphone() -> Result<()> {
-    toggle_mute(&volume_of(eCapture).context("there is no microphone")?)
+/// Switched off, the microphone is muted.
+pub fn turn_microphone(turn: Turn) -> Result<()> {
+    let microphone = volume_of(eCapture).context("there is no microphone")?;
+    mute(&microphone, turn.other_way())
 }
 
-fn toggle_mute(endpoint: &IAudioEndpointVolume) -> Result<()> {
+fn mute(endpoint: &IAudioEndpointVolume, turn: Turn) -> Result<()> {
     // SAFETY: plain COM calls; the context may be null.
     unsafe {
         let muted: BOOL = endpoint.GetMute()?;
-        endpoint.SetMute(!muted.as_bool(), ptr::null())?;
+        endpoint.SetMute(turn.after(muted.as_bool()), ptr::null())?;
     }
     Ok(())
 }

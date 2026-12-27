@@ -10,6 +10,7 @@ use crate::color::Rgb;
 use crate::keys::{Key, Mods};
 use crate::macros::Fill;
 use crate::profiles::{Bound, Compiled, Front, Gestures, Setting};
+use crate::rules::Rules;
 use crate::screen::ScreenSettings;
 use crate::snippets::Typed;
 use crate::typing::Typing;
@@ -159,6 +160,11 @@ impl Engine {
             return None;
         }
         self.profiles.screen(&self.front).cloned()
+    }
+
+    /// The automations in use.
+    pub fn rules(&self) -> &Rules {
+        &self.profiles.rules
     }
 
     /// Whether any key could be changed, or only seen, so keys need watching at all.
@@ -346,7 +352,8 @@ impl Engine {
                 // Let go of the shortcut's modifiers first, or "Ctrl+M" would type Ctrl+letters.
                 let release = self.held_modifiers().map(|m| Step::Key(m, Press::Up));
                 let steps: Vec<Step> = release.chain(steps.iter().cloned()).collect();
-                let takes_time = |step: &Step| matches!(step, Step::Wait(_) | Step::Fill(_));
+                let takes_time =
+                    |step: &Step| matches!(step, Step::Wait(_) | Step::Fill(_) | Step::Act(_));
                 let steps = if steps.iter().any(takes_time) {
                     vec![Step::Later(steps)]
                 } else {
@@ -403,7 +410,7 @@ impl Held {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::actions::{Action, Switch};
+    use crate::actions::{Action, Switch, Turn, Volume};
     use crate::profiles::{Binding, Config, Profile, When};
     use crate::snippets::Snippet;
 
@@ -747,7 +754,7 @@ mod tests {
     #[test]
     fn toggles_features_once_per_press() {
         let mut engine = engine(&[("F1", Action::Toggle, "rgb")], &[]);
-        let toggle = vec![later(Act::Toggle(Switch::Rgb))];
+        let toggle = vec![later(Act::Toggle(Switch::Rgb, Turn::Flip))];
         assert_eq!(engine.on_key(k("F1"), true, now()), Some(toggle));
         assert_eq!(engine.on_key(k("F1"), true, now()), Some(vec![]));
     }
@@ -798,6 +805,18 @@ mod tests {
         };
         assert_eq!(steps[0], up("LCTL"));
         assert_eq!(steps.len(), 4);
+    }
+
+    #[test]
+    fn leaves_what_macros_do_to_the_worker() {
+        let mut engine = engine(&[("F1", Action::Macro, "a{do volume mute on}b")], &[]);
+        let mute = Step::Act(Act::Volume(Volume::Mute(Turn::On)));
+        let steps = vec![Step::Text("a".into()), mute, Step::Text("b".into())];
+        assert_eq!(
+            engine.on_key(k("F1"), true, now()),
+            Some(vec![Step::Later(steps)]),
+            "in one piece, or the text would come first"
+        );
     }
 
     #[test]

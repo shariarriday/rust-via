@@ -1,5 +1,5 @@
 <script lang="ts">
-  import ActionField from './ActionField.svelte';
+  import ActionFields from './ActionFields.svelte';
   import { WHENS, type References } from '$lib/profiles/actions';
   import { triggerFromEvent, type Binding } from '$lib/profiles/model';
 
@@ -53,7 +53,7 @@
   <select aria-label="How it is pressed" bind:value={binding.when}>
     {#each WHENS as when (when.value)}<option value={when.value}>{when.label}</option>{/each}
   </select>
-  <ActionField bind:binding {references} />
+  <ActionFields bind:action={binding.action} bind:value={binding.value} {references} />
   <button class="btn btn-ghost btn-sm" aria-label="Remove key {binding.trigger}" onclick={onremove}>
     Remove
   </button>

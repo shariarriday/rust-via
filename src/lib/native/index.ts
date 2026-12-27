@@ -49,6 +49,8 @@ export interface ProfilesBackend {
   /** Checks and saves profiles; rejects with a message naming what is wrong. */
   saveProfiles(config: ProfilesConfig): Promise<void>;
   pauseProfiles(paused: boolean): Promise<void>;
+  /** The user has read what happened to the profiles. */
+  dismissProfilesNotice(): Promise<void>;
   profilesStatus(): Promise<ProfilesStatus>;
   onProfilesStatus(listener: (status: ProfilesStatus) => void): Promise<() => void>;
   /** Stays with a profile, whatever app is in front; null follows apps again. */
@@ -99,6 +101,7 @@ export function tauriNative(): Native | null {
     getProfiles: () => invoke('get_profiles'),
     saveProfiles: (config) => invoke('save_profiles', { config }),
     pauseProfiles: (paused) => invoke('pause_profiles', { paused }),
+    dismissProfilesNotice: () => invoke('dismiss_profiles_notice'),
     profilesStatus: () => invoke('profiles_status'),
     onProfilesStatus: on<ProfilesStatus>('profiles-status'),
     stayWithProfile: (name) => invoke('stay_with_profile', { name }),

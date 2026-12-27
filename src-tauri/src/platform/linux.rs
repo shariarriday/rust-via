@@ -14,9 +14,10 @@ use evdev::{AttributeSet, Device, EventType, InputEvent, KeyCode};
 
 use super::Problem;
 use crate::device::Connection;
-use crate::engine::{Engine, Press, Step, Watch};
+use crate::engine::{Engine, Press, Watch};
 use crate::keys::{self, Key};
 use crate::lock;
+use crate::worker::Task;
 
 mod activity;
 mod alerts;
@@ -39,7 +40,7 @@ pub use presence::{Presence, clock};
 pub use screen::{Capture, monitors};
 pub use sensors::{CPU_TEMPERATURE_HELP, Sensors};
 pub use sound::{
-    VolumeWatcher, microphone, set_volume, sound_outputs, toggle_microphone, use_sound_output,
+    VolumeWatcher, microphone, set_volume, sound_outputs, turn_microphone, use_sound_output,
 };
 
 fn on_wayland() -> bool {
@@ -128,7 +129,7 @@ impl Grab {
 pub fn watch_keys(
     engine: Arc<Mutex<Engine>>,
     keyboard: Arc<Connection>,
-    later: Sender<Vec<Step>>,
+    later: Sender<Task>,
     problem: Problem,
 ) -> Output {
     let output = Output(Arc::default());
@@ -171,7 +172,7 @@ fn take_over(
     model: (u16, u16),
     watch: Watch,
     engine: &Arc<Mutex<Engine>>,
-    later: &Sender<Vec<Step>>,
+    later: &Sender<Task>,
     out: &Output,
 ) -> Result<Option<Grab>> {
     let mut devices: Vec<Device> = evdev::enumerate()
@@ -245,7 +246,7 @@ fn read_keys(
     mut device: Device,
     stop: &AtomicBool,
     engine: &Mutex<Engine>,
-    later: &Sender<Vec<Step>>,
+    later: &Sender<Task>,
     mut out: Output,
 ) {
     let mut poll = libc::pollfd {

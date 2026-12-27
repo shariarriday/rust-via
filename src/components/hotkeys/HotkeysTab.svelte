@@ -3,8 +3,10 @@
   import Icon from '../common/Icon.svelte';
   import RangeField from '../common/RangeField.svelte';
   import BindingEditor from '../profiles/BindingEditor.svelte';
+  import Problems from '../profiles/Problems.svelte';
   import SaveBar from '../profiles/SaveBar.svelte';
   import MacroLibrary from './MacroLibrary.svelte';
+  import RulesCard from './RulesCard.svelte';
   import SnippetList from './SnippetList.svelte';
   import { listHotkeys, type Hotkey } from '$lib/profiles/hotkeys';
   import type { ConfirmStore } from '$lib/state/confirm.svelte';
@@ -45,9 +47,7 @@
         this window is in front.
       </p>
     </div>
-    {#each store.status?.problems ?? [] as problem (problem)}
-      <p class="error-text">{problem}</p>
-    {/each}
+    <Problems {store} />
 
     {#each visible as { profile, binding, index, note } (binding)}
       <div class="hotkey">
@@ -98,15 +98,18 @@
     </p>
   </section>
 
+  <RulesCard {store} {references} />
+
   <section class="card" aria-label="Macro library">
     <div class="card-head">
       <h2><Icon name="macros" /> Macro library</h2>
       <p>
-        Macros this computer plays, as long and as many as you like. The ones on the Macros tab live
-        on the keyboard and also work on other computers.
+        Macros this computer plays, as long and as many as you like. Besides typing they can do what
+        hotkeys do, step by step. The ones on the Macros tab live on the keyboard and also work on
+        other computers.
       </p>
     </div>
-    <MacroLibrary {store} {confirm} />
+    <MacroLibrary {store} {references} {confirm} />
   </section>
 
   <section class="card" aria-label="Text shortcuts">

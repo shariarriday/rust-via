@@ -11,7 +11,7 @@ use anyhow::{Context, Result, ensure};
 use zbus::blocking::{Connection, connection};
 
 use super::{Desktop, program, program_of};
-use crate::actions::Move;
+use crate::actions::{Move, Turn};
 use crate::lock;
 
 const KWIN: &str = "org.kde.KWin";
@@ -171,10 +171,17 @@ impl Desktop for KWin {
     fn place(&mut self, to: Move) -> Result<()> {
         let script = match to {
             Move::Minimize => "w.minimized = true;".into(),
-            Move::Maximize => "const a = usable(w), g = w.frameGeometry;
-                const full = g.width >= a.width && g.height >= a.height;
-                w.setMaximize(!full, !full);"
-                .into(),
+            Move::Maximize(turn) => {
+                let full = match turn {
+                    Turn::Flip => "!(g.width >= a.width && g.height >= a.height)",
+                    Turn::On => "true",
+                    Turn::Off => "false",
+                };
+                format!(
+                    "const a = usable(w), g = w.frameGeometry, full = {full};
+                    w.setMaximize(full, full);"
+                )
+            }
             Move::To([x, y, width, height]) => format!(
                 "const a = usable(w), [h, v] = [a.width / 2, a.height / 2];
                 w.setMaximize(false, false);

@@ -16,11 +16,14 @@ mod overlay;
 mod platform;
 mod plugins;
 mod profiles;
+mod profiles_file;
+mod rules;
 mod screen;
 mod snippets;
 mod store;
 mod tray;
 mod typing;
+mod worker;
 
 use std::sync::{Arc, Mutex, MutexGuard};
 
@@ -87,7 +90,7 @@ fn start(app: &AppHandle, connection: Arc<Connection>) -> anyhow::Result<()> {
         connection,
         lights.clone(),
         move |act| commands::act(&presser, act),
-    )?;
+    );
     let front = background.clone();
     let host = Host::start(
         plugins::all(),
@@ -176,6 +179,7 @@ fn main() {
             commands::save_profiles,
             commands::profiles_status,
             commands::pause_profiles,
+            commands::dismiss_profiles_notice,
             commands::stay_with_profile,
             commands::end_scene,
             commands::screen_displays,

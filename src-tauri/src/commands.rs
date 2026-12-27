@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex};
 use serde_json::Value;
 use tauri::{AppHandle, Emitter, Manager, State};
 
-use crate::actions::{Act, Switch};
+use crate::actions::{Act, Switch, Turn};
 use crate::background::{Background, Status};
 use crate::device::{Connection, DeviceInfo, Model, Refusal, Via, keymap};
 use crate::history::{Cause, History, Point};
@@ -97,6 +97,12 @@ pub fn profiles_status(background: State<Arc<Background>>) -> Status {
 #[tauri::command]
 pub fn pause_profiles(app: AppHandle, paused: bool) -> Answer<()> {
     answer(set_paused(&app, paused))
+}
+
+/// The user has read that their profiles were set aside.
+#[tauri::command]
+pub fn dismiss_profiles_notice(background: State<Arc<Background>>) {
+    background.dismiss_notice();
 }
 
 /// Stays with a profile, whatever app is in front; without one, follows apps again.
@@ -257,9 +263,11 @@ pub fn read_restore_point(history: State<History>, id: u64) -> Answer<Value> {
 
 /// Pauses or resumes everything done in the background, keeping the tray in step.
 pub fn set_paused(app: &AppHandle, paused: bool) -> anyhow::Result<()> {
-    app.state::<Arc<Background>>().set_paused(paused)?;
-    tray::show_paused(app, paused);
-    Ok(())
+    let background = app.state::<Arc<Background>>();
+    let saved = background.set_paused(paused);
+    // It counts even when it cannot be saved.
+    tray::show_paused(app, background.config().paused);
+    saved
 }
 
 /// Turns every light off or back on, keeping the tray and the window in step.
@@ -275,12 +283,13 @@ pub fn set_lights_off(app: &AppHandle, off: bool) -> anyhow::Result<()> {
 pub struct KeepAwake(Mutex<Option<Awake>>);
 
 /// Keeps the computer awake or lets it sleep again, keeping the tray in step.
-pub fn toggle_awake(app: &AppHandle) -> anyhow::Result<()> {
+pub fn turn_awake(app: &AppHandle, turn: Turn) -> anyhow::Result<()> {
     let state = app.state::<KeepAwake>();
     let mut awake = lock(&state.0);
-    *awake = match awake.take() {
-        Some(_) => None,
-        None => Some(Awake::start()?),
+    *awake = match (turn.after(awake.is_some()), awake.take()) {
+        (false, _) => None,
+        (true, None) => Some(Awake::start()?),
+        (true, held) => held,
     };
     tray::show_awake(app, awake.is_some());
     Ok(())
@@ -289,16 +298,19 @@ pub fn toggle_awake(app: &AppHandle) -> anyhow::Result<()> {
 /// Does what a hotkey asks of this app.
 pub fn act(app: &AppHandle, act: Act) -> anyhow::Result<()> {
     match act {
-        Act::Toggle(Switch::Rgb) => set_lights_off(app, !app.state::<Arc<Lights>>().is_off()),
-        Act::Toggle(Switch::Plugin(id)) => app.state::<Arc<Host>>().toggle(&id),
-        Act::Toggle(Switch::Microphone) => platform::toggle_microphone(),
-        Act::Toggle(Switch::Awake) => toggle_awake(app),
-        Act::Scene(name) => {
-            app.state::<Arc<Background>>().show_scene(&name);
+        Act::Toggle(Switch::Rgb, turn) => {
+            let on = !app.state::<Arc<Lights>>().is_off();
+            set_lights_off(app, !turn.after(on))
+        }
+        Act::Toggle(Switch::Plugin(id), turn) => app.state::<Arc<Host>>().turn(&id, turn),
+        Act::Toggle(Switch::Microphone, turn) => platform::turn_microphone(turn),
+        Act::Toggle(Switch::Awake, turn) => turn_awake(app, turn),
+        Act::Scene(wish) => {
+            app.state::<Arc<Background>>().show_scene(&wish);
             Ok(())
         }
-        Act::Profile(name) => {
-            app.state::<Arc<Background>>().switch_to(name);
+        Act::Profile(wish) => {
+            app.state::<Arc<Background>>().switch_to(&wish);
             Ok(())
         }
         Act::Overlay(shown) => overlay::show_hotkeys(app, shown),

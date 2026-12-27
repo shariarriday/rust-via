@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import BindingEditor from './BindingEditor.svelte';
+  import Problems from './Problems.svelte';
   import SaveBar from './SaveBar.svelte';
   import Icon from '../common/Icon.svelte';
   import { collectControls } from '$lib/definition/menus';
@@ -139,9 +140,7 @@
         </select>
       </label>
     {/if}
-    {#each store.status?.problems ?? [] as problem (problem)}
-      <p class="error-text">{problem}</p>
-    {/each}
+    <Problems {store} />
   </section>
 
   <div class="layout">

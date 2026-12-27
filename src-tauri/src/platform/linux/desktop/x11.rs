@@ -6,7 +6,7 @@ use x11rb::protocol::xproto::{AtomEnum, ClientMessageEvent, ConnectionExt, Event
 use x11rb::rust_connection::RustConnection;
 
 use super::{Desktop, program_of};
-use crate::actions::Move;
+use crate::actions::{Move, Turn};
 use crate::platform::linux::screen::x11::monitors;
 use crate::platform::{Area, destination};
 use crate::profiles::app_id;
@@ -169,7 +169,14 @@ impl Desktop for X11 {
             Move::Minimize => {
                 return self.ask(window, self.atoms.WM_CHANGE_STATE, [ICONIC, 0, 0, 0, 0]);
             }
-            Move::Maximize => return self.maximize(window, 2),
+            Move::Maximize(turn) => {
+                let how = match turn {
+                    Turn::Off => 0,
+                    Turn::On => 1,
+                    Turn::Flip => 2,
+                };
+                return self.maximize(window, how);
+            }
             _ => {}
         }
         let state = self.numbers(window, self.atoms._NET_WM_STATE);

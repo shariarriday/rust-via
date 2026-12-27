@@ -3,6 +3,7 @@ import type { Native } from '$lib/native';
 import type { KeyboardController } from '$lib/state/keyboard-controller.svelte';
 import { BackupError, type LayoutBackupFile } from './backup';
 import {
+  automationsIn,
   collectDesktop,
   programsIn,
   readDesktop,
@@ -108,10 +109,14 @@ export function planRestore(json: unknown, source: string, places: SetupPlaces):
   ].filter(Boolean);
   const what = parts.length > 1 ? `The ${parts.join(', and the ')},` : `The ${parts[0]}`;
   const programs = desktop ? programsIn(desktop) : [];
+  const automations = desktop ? automationsIn(desktop) : 0;
   const message = [
     `${what} will be replaced with ${source}.`,
     leftOut,
-    programs.length && `Its hotkeys can start: ${programs.join(', ')}.`,
+    programs.length && `It can start these programs: ${programs.join(', ')}.`,
+    // What they type can start more than the programs that can be found.
+    automations === 1 && 'It has 1 automation, which acts by itself.',
+    automations > 1 && `It has ${automations} automations, which act by themselves.`,
   ];
   return { keyboard, desktop, leftOut, message: message.filter(Boolean).join(' ') };
 }

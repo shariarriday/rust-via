@@ -31,9 +31,10 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 use super::{Area, Display, Problem};
 use crate::color::Rgb;
 use crate::device::Connection;
-use crate::engine::{Engine, Press, Step};
+use crate::engine::{Engine, Press};
 use crate::keys::Key;
 use crate::lock;
+use crate::worker::Task;
 
 mod activity;
 mod alerts;
@@ -53,10 +54,11 @@ pub use power::{Awake, power};
 pub use presence::{Presence, clock};
 pub use sensors::{CPU_TEMPERATURE_HELP, Sensors};
 pub use sound::{
-    VolumeWatcher, microphone, set_volume, sound_outputs, toggle_microphone, use_sound_output,
+    VolumeWatcher, microphone, set_volume, sound_outputs, turn_microphone, use_sound_output,
 };
 
 /// Presses keys for the user.
+#[derive(Clone)]
 pub struct Output;
 
 impl Output {
@@ -137,7 +139,7 @@ fn send(inputs: &[INPUT]) {
 
 struct Hook {
     engine: Arc<Mutex<Engine>>,
-    later: Sender<Vec<Step>>,
+    later: Sender<Task>,
 }
 
 static HOOK: OnceLock<Hook> = OnceLock::new();
@@ -146,7 +148,7 @@ static HOOK: OnceLock<Hook> = OnceLock::new();
 pub fn watch_keys(
     engine: Arc<Mutex<Engine>>,
     _keyboard: Arc<Connection>,
-    later: Sender<Vec<Step>>,
+    later: Sender<Task>,
     problem: Problem,
 ) -> Output {
     if HOOK.set(Hook { engine, later }).is_ok() {

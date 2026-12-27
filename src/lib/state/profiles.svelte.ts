@@ -1,6 +1,8 @@
 import type { ProfilesBackend } from '$lib/native';
 import type { References } from '$lib/profiles/actions';
 import { sameKeys } from '$lib/profiles/hotkeys';
+import { renameEverywhere } from '$lib/profiles/rename';
+import { newRule } from '$lib/profiles/rules';
 import {
   DEFAULT_SCREEN,
   type Binding,
@@ -8,6 +10,7 @@ import {
   type Macro,
   type Profile,
   type ProfilesStatus,
+  type Rule,
   type Scene,
   type ScreenSettings,
   type Setting,
@@ -23,6 +26,7 @@ interface Edited {
   profiles: Profile[];
   macros: Macro[];
   snippets: Snippet[];
+  rules: Rule[];
   screen: ScreenSettings;
   tapTime: number;
 }
@@ -51,6 +55,8 @@ export class ProfilesStore {
   macros = $state<Macro[]>([]);
   /** Text shortcuts. */
   snippets = $state<Snippet[]>([]);
+  /** Automations. */
+  rules = $state<Rule[]>([]);
   /** Lighting scenes. They are saved by themselves, at once. */
   scenes = $state.raw<readonly Scene[]>([]);
   /** The names of devices that play sound. */
@@ -81,8 +87,9 @@ export class ProfilesStore {
 
   /** Takes the saved profiles, and forgets edits. */
   async reload(): Promise<void> {
-    const { profiles, macros, snippets, scenes, screen, tapTime } = await this.native.getProfiles();
-    this.reset({ profiles, macros, snippets, screen, tapTime });
+    const config = await this.native.getProfiles();
+    const { profiles, macros, snippets, rules, scenes, screen, tapTime } = config;
+    this.reset({ profiles, macros, snippets, rules, screen, tapTime });
     this.scenes = scenes;
     this.loaded = true;
   }
@@ -115,6 +122,8 @@ export class ProfilesStore {
     const edited = $state.snapshot(this.edited()) as Edited;
     await this.send(edited, this.scenes);
     this.saved = JSON.stringify(edited);
+    // Whoever saves has seen what happened to the profiles before.
+    if (this.status?.notice) await this.dismissNotice();
   }
 
   /** Saves lighting under a name, in the place of a scene that has it already. */
@@ -127,14 +136,18 @@ export class ProfilesStore {
     await this.saveScenes(scenes);
   }
 
-  /** Renames a scene and what hotkeys call it. */
+  /** The user has read what happened to the profiles. */
+  dismissNotice(): Promise<void> {
+    return this.native.dismissProfilesNotice();
+  }
+
+  /** Renames a scene and what calls it. */
   async renameScene(scene: Scene, name: string): Promise<void> {
+    const names = this.scenes.map((other) => other.name);
     const scenes = this.scenes.map((other) => (other === scene ? { ...other, name } : other));
-    await this.saveScenes(scenes, (profiles) => {
-      for (const binding of profiles.flatMap(({ bindings }) => bindings)) {
-        if (binding.action === 'scene' && binding.value === scene.name) binding.value = name;
-      }
-    });
+    await this.saveScenes(scenes, (edited) =>
+      renameEverywhere(edited, 'scene', names, scene.name, name),
+    );
   }
 
   removeScene(scene: Scene): Promise<void> {
@@ -146,7 +159,7 @@ export class ProfilesStore {
    * leaves unsaved edits as they are. @throws the engine's explanation when it is invalid.
    */
   saveHotkey(hotkey: Binding): Promise<void> {
-    return this.saveScenes(this.scenes, (profiles) => {
+    return this.saveScenes(this.scenes, ({ profiles }) => {
       const { bindings } = general(profiles);
       const at = bindings.findIndex((other) => sameHotkey(other, hotkey));
       bindings.splice(at < 0 ? bindings.length : at, 1, { ...hotkey });
@@ -155,7 +168,7 @@ export class ProfilesStore {
 
   /** Takes a hotkey for every app away again, also at once. */
   removeHotkey(hotkey: Binding): Promise<void> {
-    return this.saveScenes(this.scenes, (profiles) => {
+    return this.saveScenes(this.scenes, ({ profiles }) => {
       const profile = general(profiles);
       profile.bindings = profile.bindings.filter((other) => !sameHotkey(other, hotkey));
     });
@@ -175,12 +188,12 @@ export class ProfilesStore {
   /** Saves scenes at once, and leaves unsaved edits of everything else as they are. */
   private async saveScenes(
     scenes: readonly Scene[],
-    adapt: (profiles: Profile[]) => void = () => undefined,
+    adapt: (edited: Edited) => void = () => undefined,
   ): Promise<void> {
     const saved = JSON.parse(this.saved) as Edited;
-    adapt(saved.profiles);
+    adapt(saved);
     await this.send(saved, scenes);
-    adapt(this.profiles);
+    adapt(this);
     this.scenes = scenes;
     this.saved = JSON.stringify(saved);
   }
@@ -224,12 +237,11 @@ export class ProfilesStore {
     this.selected = Math.min(this.selected, Math.max(this.profiles.length - 1, 0));
   }
 
-  /** Renames a profile and what hotkeys call it. */
+  /** Renames a profile and what calls it. */
   renameProfile(profile: Profile, name: string): void {
-    if (!this.profiles.some((other) => other !== profile && other.name === profile.name)) {
-      for (const binding of this.bindings) {
-        if (binding.action === 'profile' && binding.value === profile.name) binding.value = name;
-      }
+    const names = this.profiles.map((other) => other.name);
+    if (names.filter((other) => other === profile.name).length === 1) {
+      renameEverywhere(this, 'profile', names, profile.name, name);
     }
     profile.name = name;
   }
@@ -263,17 +275,23 @@ export class ProfilesStore {
     return this.macros.at(-1)!;
   }
 
-  /** Renames a macro and the hotkeys that play it. */
+  /** Renames a macro and what plays it. */
   renameMacro(macro: Macro, name: string): void {
     if (!this.macros.some((other) => other !== macro && other.name === macro.name)) {
-      for (const binding of this.playing(macro)) binding.value = name;
+      const { hotkeys, rules } = this.playing(macro);
+      for (const asked of [...hotkeys, ...rules]) asked.value = name;
     }
     macro.name = name;
   }
 
-  /** The hotkeys that play a macro. */
-  playing(macro: Macro): Binding[] {
-    return this.bindings.filter(({ action, value }) => action === 'play' && value === macro.name);
+  /** The hotkeys and automations that play a macro. */
+  playing(macro: Macro): { hotkeys: Binding[]; rules: Rule[] } {
+    const plays = ({ action, value }: Binding | Rule) => action === 'play' && value === macro.name;
+    return { hotkeys: this.bindings.filter(plays), rules: this.rules.filter(plays) };
+  }
+
+  addRule(): void {
+    this.rules.push(newRule());
   }
 
   addSnippet(): void {
@@ -298,14 +316,15 @@ export class ProfilesStore {
   }
 
   private edited(): Edited {
-    const { profiles, macros, snippets, screen, tapTime } = this;
-    return { profiles, macros, snippets, screen, tapTime };
+    const { profiles, macros, snippets, rules, screen, tapTime } = this;
+    return { profiles, macros, snippets, rules, screen, tapTime };
   }
 
   private reset(edited: Edited): void {
     this.profiles = edited.profiles;
     this.macros = edited.macros;
     this.snippets = edited.snippets;
+    this.rules = edited.rules;
     this.screen = edited.screen;
     this.tapTime = edited.tapTime;
     this.saved = JSON.stringify(edited);

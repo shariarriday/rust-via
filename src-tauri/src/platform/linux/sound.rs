@@ -9,7 +9,7 @@ use std::thread;
 
 use anyhow::{Context, Result, ensure};
 
-use crate::actions::Volume;
+use crate::actions::{Turn, Volume};
 use crate::platform::{Loudness, Microphone, SoundOutput, background_command};
 
 fn pactl(args: &[&str]) -> Result<String> {
@@ -29,8 +29,8 @@ const OUTPUT: &str = "@DEFAULT_SINK@";
 
 pub fn set_volume(volume: Volume) -> Result<()> {
     let level = match volume {
-        Volume::Mute => {
-            pactl(&["set-sink-mute", OUTPUT, "toggle"])?;
+        Volume::Mute(turn) => {
+            pactl(&["set-sink-mute", OUTPUT, muted(turn)])?;
             return Ok(());
         }
         Volume::To(percent) => format!("{percent}%"),
@@ -136,8 +136,19 @@ fn outputs(sinks: &str, current: &str) -> Vec<SoundOutput> {
     described.map(output).collect()
 }
 
-pub fn toggle_microphone() -> Result<()> {
-    pactl(&["set-source-mute", "@DEFAULT_SOURCE@", "toggle"]).map(drop)
+/// Switched off, the microphone is muted.
+pub fn turn_microphone(turn: Turn) -> Result<()> {
+    let how = muted(turn.other_way());
+    pactl(&["set-source-mute", "@DEFAULT_SOURCE@", how]).map(drop)
+}
+
+/// How pactl calls it.
+fn muted(turn: Turn) -> &'static str {
+    match turn {
+        Turn::Flip => "toggle",
+        Turn::On => "1",
+        Turn::Off => "0",
+    }
 }
 
 /// Whether a program records from any microphone, and whether the usual one is muted.

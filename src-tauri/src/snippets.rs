@@ -6,6 +6,7 @@ use std::time::{Duration, Instant};
 use anyhow::{Context as _, Result, ensure};
 use serde::{Deserialize, Serialize};
 
+use crate::actions::Names;
 use crate::engine::{Press, Step};
 use crate::keys::{self, Key, Mods};
 use crate::macros;
@@ -33,7 +34,8 @@ fn yes() -> bool {
 pub struct Snippets(Vec<(String, Vec<Step>)>);
 
 impl Snippets {
-    pub fn compile(all: &[Snippet]) -> Result<Self> {
+    /// `names` are what the actions in their text can refer to.
+    pub fn compile(all: &[Snippet], names: &Names) -> Result<Self> {
         let mut ready: Vec<(String, Vec<Step>)> = Vec::new();
         for Snippet {
             typed,
@@ -49,7 +51,7 @@ impl Snippets {
             );
             // Checked even when off, so turning it on cannot fail.
             let steps =
-                macros::parse(text).with_context(|| format!("text shortcut \"{typed}\""))?;
+                macros::parse(text, names).with_context(|| format!("text shortcut \"{typed}\""))?;
             if *enabled {
                 ready.push((typed.to_ascii_lowercase(), steps));
             }
@@ -141,7 +143,7 @@ mod tests {
 
     fn ready(all: &[(&str, &str)]) -> Snippets {
         let all: Vec<Snippet> = all.iter().map(|(a, b)| snippet(a, b)).collect();
-        Snippets::compile(&all).unwrap()
+        Snippets::compile(&all, &Names::default()).unwrap()
     }
 
     /// Types text as a US keyboard does. Returns what the last key did.
@@ -205,11 +207,16 @@ mod tests {
     fn explains_shortcuts_that_cannot_work() {
         let error = |all: &[(&str, &str)]| {
             let all: Vec<Snippet> = all.iter().map(|(a, b)| snippet(a, b)).collect();
-            Snippets::compile(&all).unwrap_err().to_string()
+            let error = Snippets::compile(&all, &Names::default()).unwrap_err();
+            format!("{error:#}")
         };
         assert!(error(&[("a", "b")]).contains("use 2 to 32"));
         assert!(error(&[("grüße", "b")]).contains("use 2 to 32"));
         assert!(error(&[(";a", "{NOPE}")]).starts_with("text shortcut \";a\""));
+        assert_eq!(
+            error(&[(";a", "{do scene Red}")]),
+            "text shortcut \";a\": there is no lighting scene called \"Red\""
+        );
         assert!(error(&[(";a", "1"), (";A", "2")]).contains("two text shortcuts"));
         assert_eq!(
             error(&[(";mails", "1"), (";mail", "2")]),
@@ -217,6 +224,7 @@ mod tests {
         );
         let mut off = snippet(";mail", "2");
         off.enabled = false;
-        assert!(Snippets::compile(&[snippet(";mails", "1"), off]).is_ok());
+        let both = [snippet(";mails", "1"), off];
+        assert!(Snippets::compile(&both, &Names::default()).is_ok());
     }
 }

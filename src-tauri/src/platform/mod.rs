@@ -4,7 +4,7 @@
 //! - windows: `Foreground`, `raise`, `start` and `place_window`;
 //! - the screen: `monitors` and `Capture`;
 //! - sound: `Recording`, `set_volume`, `VolumeWatcher`, `sound_outputs`, `use_sound_output`,
-//!   `microphone` and `toggle_microphone`;
+//!   `microphone` and `turn_microphone`;
 //! - the computer: `Sensors`, `Watcher` for what is under way, `Alerts` for programs
 //!   that want attention, `Presence`, `clock`, `caps_lock`, `Languages`, `power` and
 //!   `Awake`.
@@ -13,16 +13,17 @@ use std::ffi::OsStr;
 use std::process::Command;
 use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
-use std::{io, thread};
+use std::thread;
+use std::time::{Duration, Instant};
 
-use anyhow::{Context as _, Result, anyhow, ensure};
+use anyhow::{Context as _, Error, Result, anyhow, ensure};
 use serde::Serialize;
 
 use crate::actions::{self, Act, Move, Part};
 use crate::engine::Step;
 use crate::macros::Fill;
 use crate::profiles::app_id;
+use crate::worker::{Asker, Task};
 
 #[cfg(target_os = "linux")]
 mod linux;
@@ -128,10 +129,23 @@ pub struct Clock {
     pub minute: u8,
 }
 
-/// Minutes since midnight.
+impl Clock {
+    /// Minutes since midnight.
+    pub fn minute_of_day(self) -> u16 {
+        u16::from(self.hour) * 60 + u16::from(self.minute)
+    }
+}
+
+/// Minutes since midnight, now.
 pub fn minute_of_day() -> u16 {
-    let now = clock();
-    u16::from(now.hour) * 60 + u16::from(now.minute)
+    clock().minute_of_day()
+}
+
+/// Minutes since midnight at a time such as `22:30`.
+pub fn minutes(text: &str) -> Option<u16> {
+    let (hours, minutes) = text.split_once(':')?;
+    let (hours, minutes): (u16, u16) = (hours.parse().ok()?, minutes.parse().ok()?);
+    (hours < 24 && minutes < 60).then_some(hours * 60 + minutes)
 }
 
 /// Where a display or a window is on the desktop, in pixels.
@@ -203,7 +217,7 @@ fn destination(window: Area, displays: &[Area], to: Move) -> Option<Area> {
             let next = displays[(on + 1) % displays.len()];
             Some(window.carried(displays[on], next))
         }
-        Move::Maximize | Move::Minimize => None,
+        Move::Maximize(_) | Move::Minimize => None,
     }
 }
 
@@ -281,21 +295,23 @@ fn at(now: Clock, fill: Fill) -> String {
 
 /// Carries out steps at once, so remapped keys keep their place among other keys
 /// and Win or Alt is masked before it is let go. What takes time goes to the worker.
-fn dispatch(steps: Vec<Step>, output: &mut Output, later: &Sender<Vec<Step>>) {
+fn dispatch(steps: Vec<Step>, output: &mut Output, later: &Sender<Task>) {
     for step in steps {
         match step {
-            Step::Later(steps) => _ = later.send(steps),
+            Step::Later(steps) => {
+                let asker = Asker::Key;
+                let _ = later.send(Task { steps, asker });
+            }
             step => perform(output, step),
         }
     }
 }
 
-/// Does something to the computer. Returns acts that are about this app.
-pub fn act(act: Act) -> Result<Option<Act>> {
+/// Does something to the computer. Returns acts that are about this app. `report`
+/// hears about a command that turns out not to work.
+pub fn act(act: Act, report: impl FnOnce(&Error) + Send + 'static) -> Result<Option<Act>> {
     match act {
-        Act::Run(command) => {
-            spawn(shell(&command)).with_context(|| format!("could not run \"{command}\""))?
-        }
+        Act::Run(command) => run(command, report)?,
         Act::Open(program) => open(&program)?,
         Act::Volume(volume) => set_volume(volume)?,
         Act::Output(name) => switch_sound_output(&name)?,
@@ -325,8 +341,38 @@ fn open(program: &str) -> Result<()> {
     start(program).with_context(|| format!("could not open \"{program}\""))
 }
 
+/// Runs a command line without waiting for it. The shell starts even when there is
+/// no such command, so how it ends says whether it was written right.
+fn run(command: String, report: impl FnOnce(&Error) + Send + 'static) -> Result<()> {
+    let failed = || format!("could not run \"{command}\"");
+    let mut child = shell(&command).spawn().with_context(failed)?;
+    let begun = Instant::now();
+    thread::spawn(move || {
+        let ended = child.wait();
+        if let Some(code) = ended.ok().and_then(|status| status.code())
+            && let Some(problem) = complaint(&command, code, begun.elapsed())
+        {
+            report(&problem);
+        }
+    });
+    Ok(())
+}
+
+/// What to say about a command that ended with this code after some time.
+fn complaint(command: &str, code: i32, after: Duration) -> Option<Error> {
+    /// What ran for longer did run: how it ends is up to the user.
+    const AT_ONCE: Duration = Duration::from_secs(5);
+    // Explorer opens a folder and answers 1 all the same.
+    let program = command.split_whitespace().next().unwrap_or_default();
+    let program = program.trim_matches('"').rsplit(['/', '\\']).next();
+    let explorer = cfg!(windows) && program.is_some_and(|name| app_id(name) == "explorer");
+    let failed = code != 0 && after < AT_ONCE && !explorer;
+    failed.then(|| anyhow!("\"{command}\" ended with error {code}; is it written right?"))
+}
+
 /// Starts a program without waiting for it.
-fn spawn(mut command: Command) -> io::Result<()> {
+#[cfg(target_os = "linux")]
+fn spawn(mut command: Command) -> std::io::Result<()> {
     let mut child = command.spawn()?;
     // Reap it when it ends.
     thread::spawn(move || child.wait());
@@ -382,7 +428,38 @@ fn shell(command: &str) -> Command {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::mpsc;
+
     use super::*;
+    use crate::actions::Turn;
+
+    #[test]
+    fn hears_about_commands_that_do_not_work() {
+        let (tell, told) = mpsc::channel();
+        let run = |command: &str| {
+            let tell = tell.clone();
+            let report = move |error: &Error| tell.send(error.to_string()).unwrap();
+            run(command.into(), report).unwrap();
+        };
+        run("exit 0");
+        run("exit 3");
+        let first = told.recv().unwrap();
+        assert_eq!(first, "\"exit 3\" ended with error 3; is it written right?");
+        run("no-such-program-here");
+        assert!(told.recv().unwrap().contains("no-such-program-here"));
+
+        let complaint = |code, seconds| complaint("a", code, Duration::from_secs(seconds));
+        assert!(complaint(1, 4).is_some());
+        assert!(complaint(1, 60).is_none(), "it did run");
+        assert!(complaint(0, 0).is_none());
+    }
+
+    #[test]
+    fn does_not_wait_for_a_command() {
+        let begun = Instant::now();
+        run("sleep 3".into(), |_| ()).unwrap();
+        assert!(begun.elapsed() < Duration::from_secs(2));
+    }
 
     #[test]
     fn spreads_samples_over_the_display() {
@@ -441,7 +518,7 @@ mod tests {
         let there = area(2000, 0, 100, 100);
         let back = destination(there, &displays, Move::NextDisplay).unwrap();
         assert!(back.x < 1921);
-        assert_eq!(to(Move::Maximize), None);
+        assert_eq!(to(Move::Maximize(Turn::Flip)), None);
         assert_eq!(destination(window, &[], Move::NextDisplay), None);
     }
 }

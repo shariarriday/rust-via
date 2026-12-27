@@ -82,8 +82,8 @@ impl Desktop for Wlr {
         let window = self.active().context("no window is in front")?;
         match to {
             Move::Minimize => window.handle.set_minimized(),
-            Move::Maximize if window.maximized => window.handle.unset_maximized(),
-            Move::Maximize => window.handle.set_maximized(),
+            Move::Maximize(turn) if turn.after(window.maximized) => window.handle.set_maximized(),
+            Move::Maximize(_) => window.handle.unset_maximized(),
             _ => bail!("this desktop only lets programs maximise and minimise windows"),
         }
         self.sync()

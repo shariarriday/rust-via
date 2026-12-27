@@ -8,6 +8,9 @@ use anyhow::{Context, Result};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
+/// How many unusable copies of a settings file are kept.
+pub const COPIES: usize = 10;
+
 /// Reads a settings file; `None` when there is none yet.
 pub fn load<T: DeserializeOwned>(path: &Path) -> Result<Option<T>> {
     match fs::read_to_string(path) {
@@ -17,18 +20,39 @@ pub fn load<T: DeserializeOwned>(path: &Path) -> Result<Option<T>> {
             })?))
         }
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(error) => Err(error.into()),
+        Err(error) => Err(error).with_context(|| format!("{} cannot be read", path.display())),
+    }
+}
+
+/// Where the nth unusable copy of a settings file goes.
+pub fn copy(path: &Path, n: usize) -> PathBuf {
+    path.with_extension(match n {
+        1 => "json.broken".to_owned(),
+        n => format!("json.broken-{n}"),
+    })
+}
+
+/// Renames a file that cannot be used, so nothing takes its place, and returns its new
+/// name. Earlier copies stay, as one may be all that is left of the user's settings; when
+/// there are too many, the latest makes way. It is fine when there is no file.
+pub fn set_aside(path: &Path) -> std::io::Result<String> {
+    let free = (1..COPIES).find(|&n| !copy(path, n).exists());
+    let copy = copy(path, free.unwrap_or(COPIES));
+    match fs::rename(path, &copy) {
+        Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error),
+        _ => Ok(copy.file_name().unwrap_or_default().display().to_string()),
     }
 }
 
 /// Reads a settings file. One that cannot be used is set aside rather than lost,
-/// and the reason is returned with the defaults.
+/// and the reason and its new name are returned with the defaults.
 pub fn load_or_default<T: DeserializeOwned + Default>(path: &Path) -> (T, Option<String>) {
     match load(path) {
         Ok(found) => (found.unwrap_or_default(), None),
         Err(error) => {
-            let _ = fs::rename(path, path.with_extension("json.broken"));
-            (T::default(), Some(format!("{error:#}")))
+            let kept = set_aside(path).map(|name| format!(". It was kept as {name}"));
+            let problem = format!("{error:#}{}", kept.unwrap_or_default());
+            (T::default(), Some(problem))
         }
     }
 }
@@ -77,11 +101,21 @@ mod tests {
 
         fs::write(&path, "{").unwrap();
         let (settings, problem) = load_or_default::<Vec<u8>>(&path);
-        assert!(settings.is_empty() && problem.unwrap().contains("is not valid"));
-        assert_eq!(
-            fs::read_to_string(dir.join("list.json.broken")).unwrap(),
-            "{"
-        );
+        assert!(settings.is_empty());
+        let problem = problem.unwrap();
+        assert!(problem.contains("is not valid") && problem.ends_with("as list.json.broken"));
+        let kept = |name: &str| fs::read_to_string(dir.join(name)).unwrap();
+        assert_eq!(kept("list.json.broken"), "{");
+
+        // Later ones do not take the place of the first, and are not too many.
+        for n in 2..=COPIES + 2 {
+            fs::write(&path, format!("{{{n}")).unwrap();
+            load_or_default::<Vec<u8>>(&path);
+        }
+        assert_eq!(kept("list.json.broken"), "{");
+        assert_eq!(kept("list.json.broken-2"), "{2");
+        assert_eq!(kept("list.json.broken-10"), "{12", "the latest");
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), COPIES);
         fs::remove_dir_all(dir).unwrap();
     }
 }

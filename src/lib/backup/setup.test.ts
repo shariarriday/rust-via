@@ -135,6 +135,21 @@ describe('planRestore', () => {
     expect(places.device.keymap).toEqual(before);
   });
 
+  it('tells that automations act by themselves', async () => {
+    const places = await setup({ keyboard: false });
+    const { profiles, ...desktop } = await collectDesktop(places.native);
+    const rule = { trigger: { on: 'unlocked' }, action: 'macro', value: 'cmd{KC_ENT}' };
+    const question = (...rules: object[]) =>
+      planRestore({ desktop: { ...desktop, profiles: { ...profiles, rules } } }, 'it', places)
+        .message;
+    const off = { ...rule, enabled: false };
+    expect(question(off)).not.toContain('automation');
+    expect(question(off, { ...rule, enabled: true })).toMatch(
+      / It has 1 automation, which acts by itself\.$/,
+    );
+    expect(question(rule, off, rule)).toMatch(/ 2 automations, which act by themselves\.$/);
+  });
+
   it('finds what is wrong before anything is replaced', async () => {
     const places = await setup();
     const backup = await collectSetup(places);

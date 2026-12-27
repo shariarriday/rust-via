@@ -7,7 +7,7 @@ import { ToastStore } from '$lib/state/toasts.svelte';
 import { FakeNative, newProfile } from '../../test/fake-native';
 import HotkeysTab from './HotkeysTab.svelte';
 
-async function setup() {
+async function setup(prepare: (native: FakeNative) => void = () => {}) {
   const native = new FakeNative();
   native.profiles.profiles = [
     newProfile('Default', {
@@ -21,6 +21,7 @@ async function setup() {
     }),
   ];
   native.profiles.macros = [{ name: 'Greeting', text: 'Hello' }];
+  prepare(native);
   const toasts = new ToastStore();
   const confirm = new ConfirmStore();
   const store = new ProfilesStore(native);
@@ -33,6 +34,7 @@ async function setup() {
 
 const hotkeys = () => within(screen.getByRole('region', { name: 'Hotkeys' }));
 const macros = () => within(screen.getByRole('region', { name: 'Macro library' }));
+const automations = () => within(screen.getByRole('region', { name: 'Automations' }));
 
 describe('HotkeysTab', () => {
   it('lists the hotkeys of every profile and finds them', async () => {
@@ -175,5 +177,113 @@ describe('HotkeysTab', () => {
     confirm.answer(true);
     expect(await macros().findByText(/No macros yet/)).toBeInTheDocument();
     expect(hotkeys().getByText('Greeting (missing)')).toBeInTheDocument();
+  });
+
+  it('says which way a hotkey turns something', async () => {
+    const { native, save } = await setup();
+    await fireEvent.change(hotkeys().getAllByLabelText('Action')[0]!, {
+      target: { value: 'toggle' },
+    });
+    const way = hotkeys().getByLabelText('Which way');
+    expect(way).toHaveValue('');
+    await fireEvent.change(way, { target: { value: ' off' } });
+    const value = hotkeys().getAllByLabelText('Action value')[0]!;
+    await fireEvent.change(value, { target: { value: 'microphone' } });
+    await save();
+    await waitFor(() =>
+      expect(native.profiles.profiles[0]?.bindings[0]?.value).toBe('microphone off'),
+    );
+  });
+
+  it('makes an automation for a time and one for an app', async () => {
+    const warn = vi.spyOn(console, 'warn');
+    const { native, save, toasts } = await setup();
+    expect(automations().getByText('No automations yet.')).toBeInTheDocument();
+    const add = automations().getByRole('button', { name: 'New automation' });
+    await fireEvent.click(add);
+    await fireEvent.click(add);
+    const [first, second] = automations()
+      .getAllByRole('group', { name: /^Automation \d/ })
+      .map((group) => within(group));
+
+    await fireEvent.input(first!.getByLabelText('Time'), { target: { value: '08:30' } });
+    for (const day of ['Sat', 'Sun']) {
+      await fireEvent.click(first!.getByRole('button', { name: day }));
+    }
+    expect(first!.getByRole('button', { name: 'Mon' })).toHaveAttribute('aria-pressed', 'true');
+    await fireEvent.input(first!.getByLabelText('Action value'), { target: { value: 'outlook' } });
+
+    await fireEvent.change(second!.getByLabelText('When'), { target: { value: 'appFront' } });
+    expect(second!.queryByLabelText('Time')).not.toBeInTheDocument();
+    await fireEvent.input(second!.getByLabelText('App'), { target: { value: 'zoom' } });
+    // Nothing that follows a key, and no "Switch" that could go the wrong way.
+    const action = second!.getByLabelText('Action');
+    expect(within(action).queryByRole('option', { name: 'Act as key' })).not.toBeInTheDocument();
+    await fireEvent.change(action, { target: { value: 'volume' } });
+    const kinds = within(second!.getByLabelText('Action value')).getAllByRole('option');
+    expect(kinds.map(({ textContent }) => textContent)).not.toContain('Mute, or not');
+    await fireEvent.change(action, { target: { value: 'window' } });
+    const places = within(second!.getByLabelText('Action value')).getAllByRole('option');
+    expect(places.map(({ textContent }) => textContent)).not.toContain('Maximise, or back');
+    await fireEvent.change(action, { target: { value: 'toggle' } });
+    const ways = within(second!.getByLabelText('Which way')).getAllByRole('option');
+    expect(ways.map(({ textContent }) => textContent)).toEqual(['On', 'Off']);
+    await fireEvent.click(second!.getByLabelText('Use automation 2'));
+    await save();
+    await waitFor(() => expect(toasts.items.at(-1)?.message).toBe('Hotkeys saved.'));
+    expect(native.profiles.rules).toEqual([
+      {
+        trigger: { on: 'time', at: '08:30', days: ['mon', 'tue', 'wed', 'thu', 'fri'] },
+        action: 'open',
+        value: 'outlook',
+        enabled: true,
+      },
+      {
+        trigger: { on: 'appFront', app: 'zoom' },
+        action: 'toggle',
+        value: 'rgb on',
+        enabled: false,
+      },
+    ]);
+    await fireEvent.click(automations().getByRole('button', { name: 'Remove automation 1' }));
+    expect(automations().getByLabelText('App')).toHaveValue('zoom');
+    expect(warn).not.toHaveBeenCalled();
+  });
+
+  it('adds actions to a macro, where the cursor is', async () => {
+    const { native, save } = await setup();
+    const text = () => macros().getByLabelText<HTMLTextAreaElement>('What Greeting types');
+    const add = async (action: string, value: string) => {
+      await fireEvent.click(macros().getByRole('button', { name: 'Add action to Greeting' }));
+      await fireEvent.change(macros().getByLabelText('Action'), { target: { value: action } });
+      const field = macros().getByLabelText('Action value');
+      if (field instanceof HTMLSelectElement) await fireEvent.change(field, { target: { value } });
+      else await fireEvent.input(field, { target: { value } });
+      await fireEvent.click(macros().getByRole('button', { name: 'Insert' }));
+    };
+    await add('open', 'C:\\{my}\\');
+    expect(text()).toHaveValue('Hello{do open C:\\{my\\}\\ }');
+    expect(macros().queryByLabelText('Action')).not.toBeInTheDocument();
+    text().setSelectionRange(0, 5);
+    await add('window', 'maximize on');
+    await add('system', 'lock');
+    expect(text()).toHaveValue('{do window maximize on}{do system lock}{do open C:\\{my\\}\\ }');
+    await save();
+    await waitFor(() => expect(native.profiles.macros[0]?.text).toBe(text().value));
+
+    await fireEvent.click(macros().getByRole('button', { name: 'Add action to Greeting' }));
+    const offered = within(macros().getByLabelText('Action')).getAllByRole('option');
+    expect(offered.map(({ textContent }) => textContent)).not.toContain('Play saved macro');
+  });
+
+  it('counts and renames the automations that play a macro', async () => {
+    const { native, save } = await setup((native) => {
+      const trigger = { on: 'locked' } as const;
+      native.profiles.rules = [{ trigger, action: 'play', value: 'Greeting', enabled: true }];
+    });
+    expect(macros().getByText('Played by 1 hotkey and 1 automation')).toBeInTheDocument();
+    await fireEvent.input(macros().getByLabelText('Macro name'), { target: { value: 'Hi' } });
+    await save();
+    await waitFor(() => expect(native.profiles.rules[0]?.value).toBe('Hi'));
   });
 });

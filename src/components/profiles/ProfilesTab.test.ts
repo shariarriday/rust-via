@@ -52,6 +52,22 @@ describe('ProfilesTab', () => {
     await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('Resting'));
   });
 
+  it('keeps saying that profiles were set aside until the user has seen it', async () => {
+    const notice = 'profiles.json is not valid. It was kept as profiles.json.broken.';
+    const { native } = await setup((native) => (native.status.notice = notice));
+    await fireEvent.click(screen.getByLabelText('Pause'));
+    await waitFor(() => expect(native.profiles.paused).toBe(true));
+    expect(screen.getByText(notice)).toBeInTheDocument();
+    await fireEvent.click(screen.getByRole('button', { name: 'Got it' }));
+    await waitFor(() => expect(screen.queryByText(notice)).not.toBeInTheDocument());
+
+    native.setStatus({ notice });
+    await fireEvent.input(await screen.findByLabelText('Name'), { target: { value: 'Mine' } });
+    expect(screen.getByText(notice)).toBeInTheDocument();
+    await fireEvent.click(saveButton());
+    await waitFor(() => expect(native.status.notice).toBeNull());
+  });
+
   it('says which scene is shown, and takes the lighting of one', async () => {
     const lighting = [{ command: [3, 1], value: [40] }];
     const { native, toast } = await setup((native) => {
@@ -109,8 +125,9 @@ describe('ProfilesTab', () => {
     native.rejectSave = 'cannot write the settings file';
     await fireEvent.click(pause);
     await waitFor(() => expect(toast()).toBe('cannot write the settings file'));
-    expect(pause.checked).toBe(true);
-    expect(native.profiles.paused).toBe(true);
+    // It works all the same.
+    expect(pause.checked).toBe(false);
+    expect(native.profiles.paused).toBe(false);
   });
 
   it('creates an app profile with a recorded shortcut and saves it', async () => {
@@ -212,11 +229,13 @@ describe('ProfilesTab', () => {
       native.profiles.profiles[0]!.bindings = [
         { trigger: 'F9', action: 'profile', value: 'Default', when: 'press', enabled: true },
       ];
+      native.profiles.macros = [{ name: 'Back', text: '{do profile Default on}' }];
     });
     await fireEvent.input(screen.getByLabelText('Name'), { target: { value: 'Everywhere' } });
     expect(screen.getByLabelText('Action value')).toHaveValue('Everywhere');
     await fireEvent.click(saveButton());
     await waitFor(() => expect(native.profiles.profiles[0]?.bindings[0]?.value).toBe('Everywhere'));
+    expect(native.profiles.macros[0]?.text).toBe('{do profile Everywhere on}');
   });
 
   it('captures the current lighting for a profile', async () => {

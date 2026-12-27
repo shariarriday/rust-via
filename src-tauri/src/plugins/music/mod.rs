@@ -81,6 +81,7 @@ impl Effect for Music {
     const ID: &'static str = "music";
     const NAME: &'static str = "Music light";
     const DESCRIPTION: &'static str = "The light bar moves with the sound your computer plays.";
+    const RESTS_IN_THE_DARK: bool = true;
 
     fn tick(&mut self, settings: &MusicSettings, _: &Context) -> Result<Tick> {
         let audio = match &mut self.audio {

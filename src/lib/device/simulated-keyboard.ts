@@ -310,6 +310,13 @@ export class SimulatedKeyboard implements RawHidDevice {
     return res;
   }
 
+  /** QMK confirms brightness and colour while its lighting is off, but ignores them. */
+  private isIgnored(key: string): boolean {
+    const [channel, id] = key.split(',');
+    const needsLight = (channel === '2' || channel === '3') && (id === '1' || id === '4');
+    return needsLight && this.customValues.get(`${channel},2`)?.[0] === 0;
+  }
+
   private customValueCommand(res: Uint8Array): Uint8Array {
     const command = res[0];
     const legacy = this.protocolVersion < ProtocolVersion.CustomChannels;
@@ -332,7 +339,7 @@ export class SimulatedKeyboard implements RawHidDevice {
     if (!stored) return this.unhandled(res);
     if (command === Command.CustomGetValue) {
       res.set(stored.slice(0, 32 - dataStart), dataStart);
-    } else {
+    } else if (!this.isIgnored(key)) {
       this.customValues.set(key, Array.from(res.subarray(dataStart, dataStart + stored.length)));
     }
     return res;

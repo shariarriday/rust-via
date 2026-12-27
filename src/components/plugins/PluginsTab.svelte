@@ -24,7 +24,8 @@
     <p>
       Plugins light the bar and the keys, and keep going while this window is closed. When several
       are on, the first one in this list with something to show gets the lights: move your
-      favourites up.
+      favourites up. While this window is in front, the keys show your own lighting, so you can edit
+      it, unless you let a plugin show for 5 seconds.
     </p>
   </div>
   {#if demo}

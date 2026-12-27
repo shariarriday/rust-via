@@ -103,6 +103,10 @@ export class FakeNative extends DemoPlugins implements Native {
   refusal: KeyboardRefusal | null = null;
   /** Whether the keys show the keyboard's own lighting, and not a profile's. */
   ownLighting = true;
+  /** What this keyboard differs in, such as firmware without a light bar for the app. */
+  lights: Partial<LightsStatus> = {};
+  /** The plugins that were tried out. */
+  readonly tried: string[] = [];
   /** Copies of the setup, the latest first. */
   readonly history: (RestorePoint & { readonly setup: unknown })[] = [];
 
@@ -189,7 +193,7 @@ export class FakeNative extends DemoPlugins implements Native {
 
   override async lightsStatus(): Promise<LightsStatus> {
     const status = await super.lightsStatus();
-    return { ...status, own: status.own && this.ownLighting };
+    return { ...status, own: status.own && this.ownLighting, ...this.lights };
   }
 
   override async turnLightsOff(off: boolean): Promise<void> {
@@ -204,6 +208,12 @@ export class FakeNative extends DemoPlugins implements Native {
   override async sendSignal(words: readonly string[]): Promise<void> {
     this.failIfAsked();
     this.signals.push(words.join(' '));
+  }
+
+  override async showPlugin(id: string): Promise<boolean> {
+    this.failIfAsked();
+    this.tried.push(id);
+    return super.showPlugin(id);
   }
 
   async stayWithProfile(name: string | null): Promise<void> {

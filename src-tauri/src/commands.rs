@@ -4,12 +4,13 @@
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
+use anyhow::anyhow;
 use serde_json::Value;
 use tauri::{AppHandle, Emitter, Manager, State};
 
 use crate::actions::{Act, Switch, Turn};
 use crate::background::{Background, Status};
-use crate::device::{Connection, DeviceInfo, Model, Refusal, Via, keymap};
+use crate::device::{Connection, DeviceInfo, Model, Refusal, keymap};
 use crate::history::{Cause, History, Point};
 use crate::layers::{self, Layers};
 use crate::lighting::{self, Lights, Quiet};
@@ -67,7 +68,10 @@ pub fn via_request(
     connection: State<Arc<Connection>>,
     command: Vec<u8>,
 ) -> Answer<Vec<u8>> {
-    let reply = connection.request(&command);
+    let reply = match app.try_state::<Arc<Lights>>() {
+        Some(lights) => lights.request(&connection, &command),
+        None => Err(anyhow!("the app is still starting")),
+    };
     // Not there yet while the app starts.
     if keymap::changes(&command)
         && let Some(layers) = app.try_state::<Arc<Layers>>()
@@ -232,6 +236,13 @@ pub fn plugins_folder(host: State<Arc<Host>>) -> plugins::Folder {
 #[tauri::command(async)]
 pub fn send_signal(words: Vec<String>) -> Answer<()> {
     answer(plugins::signals::send(&words))
+}
+
+/// Lets a plugin show for a few seconds although this app's window is in front. Tells
+/// whether it has anything to show now.
+#[tauri::command(async)]
+pub fn show_plugin(lights: State<Arc<Lights>>, id: String) -> bool {
+    lights.try_out(&id)
 }
 
 // Restore points

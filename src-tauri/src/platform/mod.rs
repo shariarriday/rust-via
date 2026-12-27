@@ -5,6 +5,7 @@
 //! - the screen: `monitors` and `Capture`;
 //! - sound: `Recording`, `set_volume`, `VolumeWatcher`, `sound_outputs`, `use_sound_output`,
 //!   `microphone` and `turn_microphone`;
+//! - the end: `on_ending`, on Linux only;
 //! - the computer: `Sensors`, `Watcher` for what is under way, `Alerts` for programs
 //!   that want attention, `Presence`, `clock`, `caps_lock`, `Languages`, `power` and
 //!   `Awake`.

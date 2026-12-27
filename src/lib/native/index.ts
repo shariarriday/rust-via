@@ -118,6 +118,7 @@ export function tauriNative(): Native | null {
     orderPlugins: (ids) => invoke('order_plugins', { ids }),
     pluginsFolder: () => invoke<PluginFolder>('plugins_folder'),
     sendSignal: (words) => invoke('send_signal', { words }),
+    showPlugin: (id) => invoke('show_plugin', { id }),
     lightsStatus: () => invoke<LightsStatus>('lights_status'),
     turnLightsOff: (off) => invoke('turn_lights_off', { off }),
     onLightsOff: on<boolean>('lights-off'),

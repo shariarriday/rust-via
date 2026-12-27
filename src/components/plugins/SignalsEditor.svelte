@@ -12,6 +12,8 @@
 
   async function send(...words: string[]) {
     try {
+      // The keys show the user's own lighting while this window is in front, except for this.
+      await store.show(plugin.id);
       await store.signal(words);
       problem = '';
     } catch (error) {

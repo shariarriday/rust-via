@@ -43,8 +43,9 @@
       <h2><Icon name="hotkeys" /> Hotkeys</h2>
       <input type="search" aria-label="Find a hotkey" placeholder="Find…" bind:value={filter} />
       <p>
-        Every hotkey of every profile. They work in the background, on any keyboard, and rest while
-        this window is in front.
+        Every hotkey of every profile. They work in the background, and rest while this window is in
+        front. On Windows they work on any keyboard, on Linux on the VIA keyboard while it is on its
+        cable.
       </p>
     </div>
     <Problems {store} />

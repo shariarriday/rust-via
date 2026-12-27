@@ -33,32 +33,32 @@ flowchart LR
 
 ## Rust core (`src-tauri/src`)
 
-| Module             | Responsibility                                                                                                                                                                               |
-| ------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `main.rs`          | `start` builds the parts and connects them; each part knows only the ones it is given. Also the window, and putting lights back on exit                                                      |
-| `commands.rs`      | What the UI, the tray and hotkeys can ask for, in one place, so all of them stay in step                                                                                                     |
-| `device/`          | Finding, opening and talking to keyboards (`Connection`, the `Via` trait); `keymap.rs` reads keycodes and switches; `driver.rs` and one file per model that needs its own `Driver`           |
-| `lighting/`        | `Lights`: who gets the lights. `painter.rs` shows it on one keyboard; `overrides.rs` remembers and restores the keyboard's own values; `quiet.rs` turns the lights off or down by themselves |
-| `plugins/`         | The `Plugin` and `Effect` interfaces, the host, the built-in plugins and external ones. See [plugins.md](plugins.md)                                                                         |
-| `background.rs`    | Follows the app in front, rests in its own window, sets automations off, asks for profile lighting and screen colour, reports status                                                         |
-| `actions.rs`       | What hotkeys can do besides pressing keys: `Act`, carried out by `platform` and `commands`                                                                                                   |
-| `overlay.rs`       | The window that shows the hotkeys, or a layer, while a key is held                                                                                                                           |
-| `layers.rs`        | Works out which layer's key is held, and has the overlay show that layer                                                                                                                     |
-| `typing.rs`        | Typing statistics: counts per key, and keys that fire twice, whose second press it can hold back                                                                                             |
-| `snippets.rs`      | Text shortcuts: the last characters typed, and what takes their place                                                                                                                        |
-| `rules.rs`         | Automations: pure logic that is told how things are, and says what to do about changes                                                                                                       |
-| `profiles.rs`      | The profiles file (`Config`), checked (`compile`) into lookup-ready `Compiled` profiles                                                                                                      |
-| `profiles_file.rs` | The profiles on disk: sets a damaged file aside, and lets the app run when nothing can be written                                                                                            |
-| `engine.rs`        | Pure logic: given the app in front and a key event, pass the key or return the steps to perform                                                                                              |
-| `worker.rs`        | Carries out what takes time, for keys and scripts on one thread and for automations on another, and remembers what failed                                                                    |
-| `keys.rs`          | Keys as QMK basic keycodes, with evdev and Windows scan codes; modifiers                                                                                                                     |
-| `macros.rs`        | Parses macro text into steps, and the actions in it                                                                                                                                          |
-| `screen.rs`        | Screen colour: its settings, and turning screen samples into an eased keyboard colour                                                                                                        |
-| `color.rs`         | Colour conversions, and the difference between screens and LEDs                                                                                                                              |
-| `history.rs`       | Restore points: the last 20 copies of the setup, which the UI collects and puts back                                                                                                         |
-| `store.rs`         | Reads and atomically writes the settings files                                                                                                                                               |
-| `platform/`        | The same small API for Windows and Linux: key watching and typing, the app in front, screen sampling, sound, sensors, what is under way                                                      |
-| `tray.rs`          | Tray icon and menu                                                                                                                                                                           |
+| Module             | Responsibility                                                                                                                                                                             |
+| ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `main.rs`          | `start` builds the parts and connects them; each part knows only the ones it is given. Also the window, and putting lights back on exit                                                    |
+| `commands.rs`      | What the UI, the tray and hotkeys can ask for, in one place, so all of them stay in step                                                                                                   |
+| `device/`          | Finding, opening and talking to keyboards (`Connection`, the `Via` trait); `keymap.rs` reads keycodes and switches; `driver.rs` and one file per model that needs its own `Driver`         |
+| `lighting/`        | `Lights`: who gets the lights. `painter.rs` shows it on one keyboard; `overrides.rs` and `notes.rs` keep and restore its own values; `quiet.rs` turns the lights off or down by themselves |
+| `plugins/`         | The `Plugin` and `Effect` interfaces, the host, the built-in plugins and external ones. See [plugins.md](plugins.md)                                                                       |
+| `background.rs`    | Follows the app in front, rests in its own window, sets automations off, asks for profile lighting and screen colour, reports status                                                       |
+| `actions.rs`       | What hotkeys can do besides pressing keys: `Act`, carried out by `platform` and `commands`                                                                                                 |
+| `overlay.rs`       | The window that shows the hotkeys, or a layer, while a key is held                                                                                                                         |
+| `layers.rs`        | Works out which layer's key is held, and has the overlay show that layer                                                                                                                   |
+| `typing.rs`        | Typing statistics: counts per key, and keys that fire twice, whose second press it can hold back                                                                                           |
+| `snippets.rs`      | Text shortcuts: the last characters typed, and what takes their place                                                                                                                      |
+| `rules.rs`         | Automations: pure logic that is told how things are, and says what to do about changes                                                                                                     |
+| `profiles.rs`      | The profiles file (`Config`), checked (`compile`) into lookup-ready `Compiled` profiles                                                                                                    |
+| `profiles_file.rs` | The profiles on disk: sets a damaged file aside, and lets the app run when nothing can be written                                                                                          |
+| `engine.rs`        | Pure logic: given the app in front and a key event, pass the key or return the steps to perform                                                                                            |
+| `worker.rs`        | Carries out what takes time, for keys and scripts on one thread and for automations on another, and remembers what failed                                                                  |
+| `keys.rs`          | Keys as QMK basic keycodes, with evdev and Windows scan codes; modifiers                                                                                                                   |
+| `macros.rs`        | Parses macro text into steps, and the actions in it                                                                                                                                        |
+| `screen.rs`        | Screen colour: its settings, and turning screen samples into an eased keyboard colour                                                                                                      |
+| `color.rs`         | Colour conversions, and the difference between screens and LEDs                                                                                                                            |
+| `history.rs`       | Restore points: the last 20 copies of the setup, which the UI collects and puts back                                                                                                       |
+| `store.rs`         | Reads and atomically writes the settings files                                                                                                                                             |
+| `platform/`        | The same small API for Windows and Linux: key watching and typing, the app in front, screen sampling, sound, sensors, what is under way                                                    |
+| `tray.rs`          | Tray icon and menu                                                                                                                                                                         |
 
 ### Interfaces
 
@@ -84,14 +84,15 @@ the keyboard. `Lights` settles the wishes into one `Scene`, and a single painter
 
 1. **RGB off:** effect 0 for the keys and an empty bar. Remembered across restarts in `lights.json`.
    It is set, never saved, so the keyboard's own lighting survives; meanwhile the Lighting tab is
-   locked, because saving an edit would save "off" along with it. So are backups, restore points and
+   locked, because nobody would see an edit. So are backups, restore points and
    the factory reset in the Settings tab.
 2. **Lights out** (`quiet.rs`): the same while the computer is locked, its screen is off or nobody has
    used it for some minutes, if the user wants that. At night, brightness and drawings are dimmed to a
    percentage. Both are off to begin with, are kept in `lights.json`, and are never saved on the
    keyboard.
 3. **Keys:** the first plugin with a key colour, over a [lighting scene](profiles.md#lighting-scenes),
-   over the profile's lighting, over the keyboard's own. While this app is in front, the keyboard's own.
+   over the profile's lighting, over the keyboard's own. While this app is in front, the keyboard's own, except for a
+   plugin that is [tried out](plugins.md#on-the-keyboard).
 4. **Single keys:** marks of the profile (its hotkeys) and of plugins, where the firmware can.
 5. **Light bar:** the first plugin with something to draw; otherwise the keyboard's own animation.
 
@@ -99,9 +100,62 @@ The painter sends only changes, renews a drawing every two seconds because the f
 it after six, and starts afresh when another keyboard is connected.
 
 Whatever is shown, the keyboard tells it as its lighting when asked. `own` in the lights' status says
-whether that is what is saved on the keyboard: nothing is off, dimmed or shown by a profile, a scene
-or a plugin, and the painter is done putting it back. Backups and restore points hold lighting only
-then.
+whether that is the user's own: nothing is off, dimmed or shown by a profile, a scene or a plugin, and
+every value is back. Backups and restore points hold lighting only then.
+
+#### The user's own lighting
+
+Before the first change of a setting, the keyboard's own value is read, and noted in `own-lighting.json`
+by model of keyboard. It has to outlive the connection and the app: a keyboard with a battery keeps showing
+what was set while its cable is out, or after the app has crashed. A note is forgotten only once the
+keyboard has the value again, or says that it no longer has such a setting, as with other firmware. When it
+does not answer, that is tried again every five seconds, and the status says so; the other values do not
+wait for it.
+
+The file holds the user's `own` value of each setting, and what the keyboard tells instead, `shown`. After
+connecting, each value is decided by itself:
+
+- **The keyboard tells just what is noted as `shown`:** the app's value is still there, so `own` counts.
+- **It tells anything else:** that counts. The user changed it with the keyboard's own keys or on another
+  computer, or the keyboard lost its power and is back to what is saved on it.
+- **`shown` is `null`, because the value was the same for less than 30 seconds:** plugins and the screen's
+  colour change values many times a second, and the file is not written for that. Then `own` counts, unless
+  the other values tell that the keyboard has started afresh: at least one is back to its `own`, and none
+  still shows the app's. That is what the effect is good for: it stays the same while colours change. So a
+  wrong guess can bring back an older lighting of the user's, such as after a new colour was chosen on another
+  computer, but does not take a plugin's colour for theirs.
+
+Two keyboards of the same model cannot be told apart, so they share their notes. Swapping them while
+something else shows can bring one's lighting to the other.
+
+`shown` is what the keyboard tells, not what was set, because QMK rounds brightness. For the same reason
+the app asks after putting brightness back, and adds a little if needed: otherwise the keys would get
+darker each time. The file is written before anything is replaced, and otherwise at most every 30
+seconds, so a plugin causes no more than two writes in that time.
+
+QMK confirms brightness and colour while its lighting is off (effect 0), but ignores them. So an effect that
+turns the lights on is set before them, and one that turns them off after them. While the app keeps the
+lights off, what is to be put back waits, and so do the user's edits. If the lights have to go on to put a
+value back, they do for an instant. Restoring a backup follows the same order.
+
+#### Saving
+
+VIA's save writes a whole channel, whatever it shows. So the UI's commands that set or save lighting go
+through `Lights::request`, which never lets them mix with a profile, a scene, a plugin or "off":
+
+- **Setting** a value that is overridden changes the remembered one. It shows once the override ends.
+- **Saving** puts the user's own values of that channel back, saves, and shows the rest again. The keys
+  may flicker for an instant. If a value cannot be put back, nothing is saved, and the UI says why.
+- **Edits that are not saved yet** when the app quits are saved then.
+
+The UI also saves at once when its window loses the focus, so the flicker is rare, and says so when the
+keyboard is unplugged before an edit is saved.
+
+#### Nothing to see
+
+While every light is off or no keyboard is connected, the screen is not sampled, and plugins that only
+light the keyboard (`rests_in_the_dark`: music and ambient) rest. The others go on, so that a timer or a
+notification is right when the lights are back.
 
 ### Supporting another keyboard
 
@@ -169,6 +223,7 @@ The UI reaches the core through Tauri commands (`src/lib/native/index.ts`):
 | `order_plugins`                                             | Sets which plugins go first; kept in `plugins.json`                                       |
 | `plugins_folder`                                            | Where external plugins go, and what is wrong with those that cannot be used               |
 | `send_signal`                                               | Flashes the lights, as `rust-via --signal` does                                           |
+| `show_plugin`                                               | Lets a plugin go first for five seconds, also on the keys                                 |
 | `quiet_lights`, `configure_quiet_lights`                    | When the lights go out or dim by themselves                                               |
 | `stay_with_profile`                                         | Stays with a profile; `null` follows apps again                                           |
 | `end_scene`                                                 | Goes back from a lighting scene to the profile's lighting                                 |
@@ -215,7 +270,9 @@ app's own resources and IPC.
 - **Tray menu:** _Open rust-via_, _Turn off RGB_, _Pause profiles and plugins_,
   _Keep the computer awake_, _Start at login_ and _Quit_. Left-clicking
   the icon opens the window.
-- **Quitting:** the keyboard's own lighting is put back.
+- **Quitting:** the keyboard's own lighting is put back. On Linux, `SIGTERM` and `SIGHUP`, as at logout, quit
+  the app the same way. After anything more sudden, it is put back at the
+  [next start](#the-users-own-lighting).
 - **`--usage` and `--signal`:** the helpers of the [usage monitor](usage-monitor.md) and of
   [signals](plugins.md#signals) leave word in `~/.rust-via` and exit before Tauri starts, so they never
   open or refocus the window.

@@ -106,7 +106,7 @@ impl Background {
             Ok(())
         });
 
-        let window = app.clone();
+        let (window, own) = (app.clone(), app.clone());
         let this = Arc::new(Self {
             tell: Box::new(move |status| _ = window.emit("profiles-status", status)),
             status: Mutex::new(Status {
@@ -121,7 +121,9 @@ impl Background {
             worker,
         });
         let watcher = this.clone();
-        thread::spawn(move || watcher.watch(&keyboard));
+        thread::spawn(move || {
+            watcher.watch(&keyboard, || crate::main_window_in_front(&own));
+        });
         this
     }
 
@@ -218,7 +220,8 @@ impl Background {
     }
 
     /// Follows the app in front and the screen, asking for lighting as they change.
-    fn watch(&self, keyboard: &Connection) {
+    /// Wayland does not always tell which app is in front, but the own window knows.
+    fn watch(&self, keyboard: &Connection, own_window_in_front: impl Fn() -> bool) {
         let mut foreground = Foreground::new();
         let own = std::env::current_exe()
             .ok()
@@ -229,7 +232,10 @@ impl Background {
         let mut screen = Screen::default();
         loop {
             let now = foreground.app();
-            let resting = now.as_deref().map(app_id).is_some_and(|id| Some(id) == own);
+            let resting = match &now {
+                Some(app) => Some(app_id(app)) == own,
+                None => own_window_in_front(),
+            };
             if !resting && now != front {
                 front = now;
                 self.follow(front.clone());
@@ -257,9 +263,9 @@ impl Background {
                     engine.screen(),
                 )
             };
-            // Nobody sees the colour without a keyboard, or while the lights are off.
+            // Nobody sees the colour without a keyboard, or while every light is out.
             let following =
-                following.filter(|_| keyboard.info().is_some() && !self.lights.is_off());
+                following.filter(|_| keyboard.info().is_some() && self.lights.visible());
             if let Some(settings) = &following {
                 overlay(&mut wanted, screen.colour(settings));
             } else {

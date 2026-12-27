@@ -2,9 +2,11 @@
 //!
 //! Profiles, plugins and "RGB off" each say what they want. `Lights` keeps the
 //! latest wish of each, and one painter thread shows the result, so they never
-//! compete for the keyboard. Nothing is saved on the keyboard: it is put back as
-//! it was when nobody wants anything.
+//! compete for the keyboard. None of it is saved on the keyboard: it is put back as
+//! it was when nobody wants anything. The user's own edits go through here too, so that
+//! only they are ever saved.
 
+mod notes;
 mod overrides;
 mod painter;
 mod quiet;
@@ -15,11 +17,11 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use anyhow::Result;
+use anyhow::{Context as _, Result};
 use serde::{Deserialize, Serialize};
 
 use crate::color::{self, Rgb};
-use crate::device::{Backlight, Connection};
+use crate::device::{Backlight, Connection, Report, SAVE_VALUES, SET_VALUE, Via};
 use crate::keys::Key;
 use crate::profiles::{Setting, overlay};
 use crate::{lock, store};
@@ -29,6 +31,10 @@ pub use quiet::Quiet;
 /// How often to look again without a change: keeps drawings from expiring and
 /// notices a new keyboard.
 const HEARTBEAT: Duration = Duration::from_millis(500);
+/// How long a plugin that is tried out goes first.
+const TRIAL: Duration = Duration::from_secs(5);
+/// Where the keyboard's own lighting is noted, beside the settings.
+const NOTES_FILE: &str = "own-lighting.json";
 
 /// Something to draw on a light bar.
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -69,6 +75,17 @@ pub struct Paint {
     /// One colour for all the keys.
     pub keys: Option<Rgb>,
     pub marks: Marks,
+}
+
+impl Paint {
+    pub fn is_empty(&self) -> bool {
+        *self == Self::default()
+    }
+
+    /// Whether it needs a light bar to show at all.
+    pub fn only_on_strip(&self) -> bool {
+        self.strip.is_some() && self.keys.is_none() && self.marks.is_empty()
+    }
 }
 
 /// What the profile in use wants the keys to look like.
@@ -128,6 +145,9 @@ struct Wanted {
     profile: Look,
     /// By rank: the first one with something to show wins.
     plugins: Vec<(String, Paint)>,
+    /// The plugin being tried out, and until when: it goes first, also on the keys while
+    /// this app is in front.
+    trial: Option<(String, Instant)>,
     stopped: bool,
 }
 
@@ -154,8 +174,12 @@ impl Wanted {
                 ..Scene::default()
             };
         }
-        let mut plugins = self.plugins.iter();
-        let strip = plugins.find_map(|(id, paint)| Some((id, paint.strip.clone()?)));
+        let trial = self.trial.as_ref();
+        let trial = trial.filter(|(_, until)| Instant::now() < *until);
+        let tried = |id: &String| trial.is_some_and(|(trial, _)| trial == id);
+        let mut plugins: Vec<&(String, Paint)> = self.plugins.iter().collect();
+        plugins.sort_by_key(|(id, _)| !tried(id));
+        let strip = (plugins.iter()).find_map(|(id, paint)| Some((id, paint.strip.clone()?)));
         let dim = |frame: Frame| match self.dimmed {
             Some(percent) => frame.dimmed(percent),
             None => frame,
@@ -165,18 +189,18 @@ impl Wanted {
             ..Scene::default()
         };
         if !self.resting {
-            let marked = |paint: &&Paint| !paint.marks.is_empty();
-            let marks = self.plugins.iter().map(|(_, paint)| paint).find(marked);
-            scene.dimmed = self.dimmed;
             scene.profile = self.profile.settings.clone();
-            scene.keys = self.plugins.iter().find_map(|(_, paint)| paint.keys);
             scene.only_marks = self.profile.only_marks;
-            // A plugin's marks go over the profile's.
             scene.marks = self.profile.marks.clone();
-            scene
-                .marks
-                .extend(marks.iter().flat_map(|paint| &paint.marks));
         }
+        let on_keys = plugins.iter().filter(|(id, _)| !self.resting || tried(id));
+        let on_keys: Vec<&Paint> = on_keys.map(|(_, paint)| paint).collect();
+        scene.keys = on_keys.iter().find_map(|paint| paint.keys);
+        if let Some(paint) = on_keys.iter().find(|paint| !paint.marks.is_empty()) {
+            // A plugin's marks go over the profile's.
+            scene.marks.extend(&paint.marks);
+        }
+        scene.dimmed = (self.dimmed).filter(|_| !self.resting || scene.keys.is_some());
         scene
     }
 }
@@ -225,18 +249,18 @@ impl Lights {
     pub fn start(path: PathBuf, keyboard: Arc<Connection>) -> Arc<Self> {
         let (saved, _) = store::load_or_default::<Saved>(&path);
         let this = Arc::new(Self {
-            path,
+            painter: Mutex::new(Painter::new(path.with_file_name(NOTES_FILE))),
             wanted: Mutex::new(Wanted {
                 off: saved.off,
                 ..Wanted::default()
             }),
             changed: Condvar::new(),
-            painter: Mutex::default(),
             status: Mutex::new(Status {
                 off: saved.off,
                 ..Status::default()
             }),
             saved: Mutex::new(saved),
+            path,
         });
         let worker = this.clone();
         thread::spawn(move || worker.work(&keyboard));
@@ -253,6 +277,14 @@ impl Lights {
 
     pub fn is_off(&self) -> bool {
         lock(&self.wanted).off
+    }
+
+    /// Whether what profiles and plugins want can be seen: not while every light is off or
+    /// no keyboard is connected.
+    pub fn visible(&self) -> bool {
+        let connected = lock(&self.status).strip != StripState::Idle;
+        let wanted = lock(&self.wanted);
+        connected && !wanted.off && !wanted.unseen
     }
 
     /// Turns every light off, or back to what it would show.
@@ -299,6 +331,32 @@ impl Lights {
         });
     }
 
+    /// Lets a plugin go first for a moment, also on the keys while this app is in front.
+    /// Returns whether it has anything to show now.
+    pub fn try_out(&self, plugin: &str) -> bool {
+        self.change(|wanted| wanted.trial = Some((plugin.into(), Instant::now() + TRIAL)));
+        let wanted = lock(&self.wanted);
+        let mut plugins = wanted.plugins.iter();
+        plugins.any(|(id, paint)| id == plugin && !paint.is_empty())
+    }
+
+    /// Sends the user's own VIA command. One that sets or saves lighting never mixes with
+    /// what profiles and plugins show at that moment.
+    pub fn request(&self, keyboard: &Connection, command: &[u8]) -> Result<Report> {
+        if !matches!(command.first(), Some(&(SET_VALUE | SAVE_VALUES))) {
+            return keyboard.request(command);
+        }
+        let mut painter = lock(&self.painter);
+        let reply = keyboard
+            .with(|via, info, opened| painter.edit(via, info, opened, command, Instant::now()));
+        drop(painter);
+        if command[0] == SAVE_VALUES {
+            // Not at the next heartbeat only: saving has put the user's own lighting back.
+            self.paint(keyboard);
+        }
+        reply?.context("no keyboard is connected")
+    }
+
     /// Sets which plugins there are, by id, the most important first.
     pub fn rank(&self, ids: &[String]) {
         self.change(|wanted| {
@@ -313,7 +371,16 @@ impl Lights {
     /// Puts the keyboard's own lighting back for good, when the app quits.
     pub fn stop(&self, keyboard: &Connection) {
         self.change(|wanted| wanted.stopped = true);
+        lock(&self.painter).hurry();
         self.paint(keyboard);
+        let mut painter = lock(&self.painter);
+        let connected = keyboard.with(|via, _, _| {
+            painter.finish(Some(via), Instant::now());
+            Ok(())
+        });
+        if !matches!(connected, Ok(Some(()))) {
+            painter.finish(None, Instant::now());
+        }
     }
 
     fn change(&self, change: impl FnOnce(&mut Wanted)) {
@@ -353,7 +420,7 @@ impl Lights {
             .with(|via, info, opened| painter.paint(via, info, opened, &scene, Instant::now()))
             .ok()
             .flatten();
-        let own = scene.is_own() && painted.as_ref().is_some_and(|p| p.problem.is_none());
+        let own = scene.is_own() && painted.as_ref().is_some_and(|painted| painted.own);
         let painted = painted.unwrap_or_default();
         let (owner, frame) = scene.strip.clone().unzip();
         *lock(&self.status) = Status {
@@ -503,6 +570,54 @@ mod tests {
         assert!(scene.only_marks);
         wanted.resting = true;
         assert!(wanted.scene().marks.is_empty());
+    }
+
+    #[test]
+    fn a_plugin_tried_out_goes_first_and_reaches_the_keys_for_a_moment() {
+        let key = Key::parse("A").unwrap();
+        let mut wanted = Wanted {
+            resting: true,
+            dimmed: Some(50),
+            ..wanted()
+        };
+        let usual = wanted.scene();
+        wanted.plugins[2].1.marks = Marks::from([(key, [2; 3])]);
+        wanted.trial = Some(("ambient".into(), Instant::now() + TRIAL));
+        let scene = wanted.scene();
+        assert_eq!(scene.strip.unwrap().0, "ambient");
+        assert_eq!(scene.keys, Some([255, 0, 0]));
+        assert_eq!(scene.marks.len(), 1);
+        assert_eq!(scene.dimmed, Some(50), "as at any other time");
+        assert!(scene.profile.is_empty(), "only the plugin shows");
+
+        // Only its own keys: another plugin keeps waiting until the window is left.
+        wanted.trial = Some(("music".into(), Instant::now() + TRIAL));
+        assert_eq!(wanted.scene().keys, None);
+        assert!(wanted.scene().is_own());
+
+        wanted.trial = Some(("ambient".into(), Instant::now()));
+        assert_eq!(wanted.scene(), usual, "over");
+        wanted.trial = Some(("ambient".into(), Instant::now() + TRIAL));
+        wanted.off = true;
+        assert!(wanted.scene().keys.is_none(), "off stays off");
+    }
+
+    #[test]
+    fn knows_when_nothing_can_be_seen() {
+        let path = std::env::temp_dir().join("rust-via-unseen/lights.json");
+        let lights = Lights::start(path, Arc::default());
+        assert!(!lights.visible(), "no keyboard");
+        // Before the painter looks again.
+        let connected = || {
+            lock(&lights.status).strip = StripState::Unsupported;
+            lights.visible()
+        };
+        assert!(connected());
+        for (off, unseen) in [(true, false), (false, true)] {
+            lights.change(|wanted| (wanted.off, wanted.unseen) = (off, unseen));
+            assert!(!connected());
+        }
+        lights.stop(&Connection::default());
     }
 
     #[test]

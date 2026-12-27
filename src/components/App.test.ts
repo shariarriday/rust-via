@@ -137,6 +137,20 @@ describe('App', () => {
     expect(screen.getByRole('button', { name: 'Save hotkeys' })).toBeEnabled();
   });
 
+  it('saves a lighting edit at once when another window comes to the front', async () => {
+    const native = new FakeNative();
+    const keyboard = nut65Keyboard();
+    native.plug(keyboard);
+    render(App, { props: { native } });
+    await screen.findByTestId('key-0-0');
+    await fireEvent.click(screen.getByRole('tab', { name: 'Lighting' }));
+    await fireEvent.input(await screen.findByLabelText('Brightness'), { target: { value: '50' } });
+    expect(keyboard.savedChannels).toEqual([]);
+    await fireEvent.blur(window);
+    // Long before it would be saved otherwise.
+    await waitFor(() => expect(keyboard.savedChannels).toEqual([3]), { timeout: 200 });
+  });
+
   it('stays in a tab while the keyboard comes and goes', async () => {
     const native = new FakeNative();
     const keyboard = nut65Keyboard();

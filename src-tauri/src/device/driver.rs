@@ -91,7 +91,7 @@ impl Backlight {
     /// QMK's underglow.
     pub const RGBLIGHT: Self = Self::qmk(2);
     /// QMK turns lighting off when effect 0 is chosen.
-    const OFF: u8 = 0;
+    pub const OFF: u8 = 0;
 
     const fn qmk(channel: u8) -> Self {
         Self {
@@ -114,6 +114,13 @@ impl Backlight {
 
     pub fn off(&self) -> Vec<Setting> {
         vec![Setting::new(self.effect, [Self::OFF])]
+    }
+
+    /// How many bytes a setting has that QMK confirms but ignores while its lighting is off.
+    pub fn needs_light(&self, command: &[u8]) -> Option<usize> {
+        [(self.brightness, 1), (self.color, 2)]
+            .into_iter()
+            .find_map(|(id, len)| (id == command).then_some(len))
     }
 }
 

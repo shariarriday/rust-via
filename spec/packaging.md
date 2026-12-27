@@ -109,6 +109,7 @@ The packages also recommend, and work without:
 | Unusable settings | `profiles.json.broken`, then `-2` to `-10`; the same for other files       | same                                        |
 | Unread notice     | `profiles.notice.json`, same folder                                        | same                                        |
 | Other settings    | `plugins.json`, `lights.json`, `keyboard.json`, `typing.json`, same folder | same, and `screen-token` on Wayland         |
+| Your own lighting | `own-lighting.json`, same folder, while something else shows               | same                                        |
 | Restore points    | `history\`, same folder: the last 20 copies of the setup                   | `history/`, same folder                     |
 | Word from scripts | `%USERPROFILE%\.rust-via\`                                                 | `~/.rust-via/`                              |
 | External plugins  | `plugins\`, same folder                                                    | `plugins/`, same folder                     |

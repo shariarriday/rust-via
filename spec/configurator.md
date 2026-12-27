@@ -114,7 +114,9 @@ another window is in front.
   bar shows as well.
 
 - **Applying and saving:** a change is sent at once. Rapid changes, such as dragging a slider, are
-  coalesced, and the channel is saved to EEPROM about 600 ms after the last change.
+  coalesced, and the channel is saved to EEPROM about 600 ms after the last change, or at once when the
+  window loses the focus. Only the user's own lighting is ever saved, whatever else shows: see
+  [architecture.md](architecture.md#saving).
 - **NUT65 light bar** shows shared matrix effects and the current shortcuts on the selected
   layer. Assigning a shortcut shows which mapping it will replace and writes one key on confirmation.
   The demo and [compatible firmware](via-protocol.md#the-light-bar) also expose the bar's own mode,
@@ -124,8 +126,8 @@ another window is in front.
   [profiles.md](profiles.md#lighting-scenes).
 - **Lights out:** off while the computer is locked, its screen is off or nobody uses it, and dimmer
   between two times of day. See [architecture.md](architecture.md#lights).
-- **RGB off:** while every light is off, the controls are locked, since saving an edit would save
-  "off" on the keyboard along with it. For the same reason, profiles cannot take the current lighting.
+- **RGB off:** while every light is off, the controls are locked, since nobody would see an edit. Profiles cannot
+  take the current lighting then: it would be "off".
 
 ### Plugins
 
@@ -225,7 +227,7 @@ Only in the desktop app. See [profiles.md](profiles.md#hotkeys-tab).
 
 - **One command at a time:** `CommandChannel` sends one command at a time, with a timeout, so a
   keyboard that stops answering gives a clear error instead of hanging the UI.
-- **Unplugging:** the controller cancels pending saves. The desktop app stays in the tab in use when that
+- **Unplugging:** the controller cancels pending saves, and says so if there are any. The desktop app stays in the tab in use when that
   needs no keyboard, and shows the _Connect_ tab otherwise.
 - **High contrast:** the focus ring is a shadow, which high contrast modes drop, so there is an outline as
   well, invisible elsewhere.

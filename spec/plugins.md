@@ -29,9 +29,21 @@ others.
 - **RGB off** beats everything, and so do [lights out](architecture.md#lights) while nobody is there.
   Pausing in the tray pauses plugins too.
 - **This app in front:** the bar keeps showing plugins. The keys show the keyboard's own lighting,
-  so it can be edited.
+  so it can be edited, except while a plugin is [tried out](#on-the-keyboard).
 - **Light bar:** needs the [firmware extension](../firmware/nut65/README.md) on the NUT65. Without
   it, plugins can still colour the keys, which works over plain VIA.
+
+### On the keyboard
+
+The card of a plugin that is on says what the user can see of it (`src/lib/plugins/visible.ts`):
+
+- **Nothing:** the keyboard has no light bar the app can draw on, as the NUT65 with stock firmware, and the
+  plugin does not light the keys. The card says so, and _Light the keys_ turns that on. This is told from
+  the setting `keys`, which any plugin may have. An external plugin without it counts as needing a bar when
+  the last thing it showed was for the bar only (`onlyOnStrip`).
+- **Show for 5 seconds:** the plugin's real output goes before that of all others and also reaches the
+  keys, although this window is in front. Then everything is as before. A plugin with nothing to show at
+  that moment says so. _Flash_ in the Signals card does the same.
 
 Settings live in `plugins.json` beside `profiles.json`, by plugin id. Refused settings change
 nothing, and the reason shows in the plugin's card, also when it is off. A file that cannot be read is
@@ -197,6 +209,8 @@ Music and ambient can light the keys with one colour as well.
 
 `tick` runs on the plugin's own thread, so it may wait a little. `rest` runs when the plugin is
 turned off: by default the effect is dropped and starts afresh, which closes what it holds.
+An effect that does nothing but light the keyboard, and has nothing to remember, sets `RESTS_IN_THE_DARK`:
+then it also rests while [nobody can see it](architecture.md#nothing-to-see).
 
 ## Writing a plugin as a program
 

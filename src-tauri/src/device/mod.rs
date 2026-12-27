@@ -26,6 +26,8 @@ pub const REPORT_SIZE: usize = 32;
 /// VIA's commands for custom values, addressed by channel and id.
 pub const SET_VALUE: u8 = 0x07;
 pub const GET_VALUE: u8 = 0x08;
+/// Writes all values of a channel to the keyboard's memory.
+pub const SAVE_VALUES: u8 = 0x09;
 /// VIA's question every keyboard answers.
 const GET_PROTOCOL_VERSION: u8 = 0x01;
 /// The reply to a command the firmware does not know.
@@ -365,7 +367,7 @@ fn open_best<T>(
 /// A keyboard for tests.
 #[cfg(test)]
 pub mod fake {
-    use std::cell::RefCell;
+    use std::cell::{Cell, RefCell};
     use std::collections::HashMap;
 
     use super::keymap::{
@@ -374,6 +376,7 @@ pub mod fake {
     use super::*;
 
     /// Answers for the custom values and the keys it has, and logs every change to them.
+    /// Like QMK it confirms brightness and colour while its lights are off, but ignores them.
     #[derive(Default)]
     pub struct FakeKeyboard {
         pub values: RefCell<HashMap<Vec<u8>, Vec<u8>>>,
@@ -381,7 +384,17 @@ pub mod fake {
         pub keys: RefCell<FakeKeys>,
         /// The commands it was sent, by id.
         asked: RefCell<Vec<u8>>,
+        /// What a channel held each time it was saved.
+        pub saved: RefCell<Vec<HashMap<Vec<u8>, Vec<u8>>>>,
+        /// Commands that begin like this get no answer.
+        pub silent: RefCell<Option<Vec<u8>>>,
+        /// Its cable is out.
+        pub gone: Cell<bool>,
+        /// Rounds brightness as QMK does for the NUT65, whose highest is 160.
+        pub rounds: Cell<bool>,
     }
+
+    const HIGHEST: u16 = 160;
 
     #[derive(Default)]
     pub struct FakeKeys {
@@ -471,18 +484,47 @@ pub mod fake {
 
     impl Via for FakeKeyboard {
         fn request(&self, command: &[u8]) -> Result<Report> {
+            if self.gone.get() {
+                let message = "it is gone".into();
+                bail!(HidError::HidApiError { message });
+            }
+            if (self.silent.borrow().as_ref()).is_some_and(|silent| command.starts_with(silent)) {
+                bail!("the keyboard did not answer command 0x{:02X}", command[0]);
+            }
             self.asked.borrow_mut().push(command[0]);
             if let Some(answer) = self.keys.borrow().answer(command) {
                 return Ok(answer);
             }
             let mut reply = pad(command)?;
+            if command[0] == SAVE_VALUES {
+                let mut channel = self.values.borrow().clone();
+                channel.retain(|id, _| id[0] == command[1]);
+                self.saved.borrow_mut().push(channel);
+                return Ok(reply);
+            }
             let id = command.get(1..3).unwrap_or_default();
+            let rounds = self.rounds.get() && id.ends_with(&[1]);
+            if command[0] == SET_VALUE && matches!(*id, [2 | 3, 1 | 4]) {
+                let values = self.values.borrow();
+                if values.contains_key(id) && values.get(&vec![id[0], 2]) == Some(&vec![0]) {
+                    return Ok(reply);
+                }
+            }
             match self.values.borrow_mut().get_mut(id) {
                 None => reply[0] = UNHANDLED,
                 Some(value) if command[0] == SET_VALUE => {
-                    *value = command[3..].to_vec();
+                    // The UI pads its commands.
+                    let end = match command.len() {
+                        REPORT_SIZE => 3 + value.len(),
+                        end => end,
+                    };
+                    *value = command[3..end].to_vec();
+                    if rounds {
+                        value[0] = (u16::from(value[0]) * (HIGHEST + 1) / 256) as u8;
+                    }
                     self.sets.borrow_mut().push(command.to_vec());
                 }
+                Some(value) if rounds => reply[3] = (u16::from(value[0]) * 255 / HIGHEST) as u8,
                 Some(value) => reply[3..3 + value.len()].copy_from_slice(value),
             }
             Ok(reply)

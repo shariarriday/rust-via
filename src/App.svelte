@@ -115,6 +115,9 @@
   });
 </script>
 
+<!-- Saves edits before the keys show a profile again: later it would make them flicker. -->
+<svelte:window onblur={() => void controller.flushPendingWrites()} />
+
 <div class="app">
   <AppHeader {controller} {plugins} {toasts} {keyboards} {plugged} onchoose={choose} />
   <main>

@@ -156,6 +156,28 @@ describe('KeyboardController', () => {
     expect(notify).toHaveBeenCalledWith('error', expect.stringMatching(/Could not save lighting/));
   });
 
+  it('says so when the keyboard is gone before an edit is saved', async () => {
+    const { controller, notify } = setup();
+    const device = nut65Keyboard();
+    await controller.connect(device);
+    const [brightness] = collectControls(NUT65_DEFINITION.menus);
+    controller.setMenuValue(brightness!, [10]);
+    await controller.handleDeviceRemoved(device);
+    expect(device.savedChannels).toEqual([]);
+    expect(notify).toHaveBeenCalledWith('error', expect.stringMatching(/is not saved/));
+  });
+
+  it('saves an edit before it disconnects on purpose', async () => {
+    const { controller, notify } = setup();
+    const device = nut65Keyboard();
+    await controller.connect(device);
+    const [brightness] = collectControls(NUT65_DEFINITION.menus);
+    controller.setMenuValue(brightness!, [20]);
+    await controller.disconnect();
+    expect(device.savedChannels).toEqual([3]);
+    expect(notify).not.toHaveBeenCalled();
+  });
+
   it('requires a valid light bar response on each connection and debounces saves separately', async () => {
     const { controller } = setup();
     const demo = createDemoKeyboard();
@@ -250,6 +272,33 @@ describe('KeyboardController', () => {
     expect(target.keymap[2]?.[1]?.[1]).toBe(0x7e03);
     expect(controller.macros[0]).toEqual([{ type: 'text', text: 'm0' }]);
     expect(target.customValue('3,4')).toEqual([10, 200]);
+  });
+
+  it('restores lighting that is off, and lighting onto keys that are off', async () => {
+    const { controller } = setup();
+    for (const [saved, now] of [
+      [0, 1],
+      [5, 0],
+      [0, 0],
+    ] as const) {
+      const device = nut65Keyboard();
+      device.setCustomValue('3,2', [saved]);
+      await controller.connect(device);
+      const backup = JSON.parse(JSON.stringify(controller.exportBackup())) as unknown;
+
+      const target = nut65Keyboard();
+      target.setCustomValue('3,1', [7]);
+      target.setCustomValue('3,4', [8, 9]);
+      target.setCustomValue('3,2', [now]);
+      await controller.connect(target);
+      await controller.importBackup(backup);
+      expect(['3,1', '3,2', '3,4'].map((id) => target.customValue(id))).toEqual([
+        [128],
+        [saved],
+        [10, 200],
+      ]);
+      expect(target.savedChannels).toEqual([3]);
+    }
   });
 
   it('mirrors key presses onto the demo keyboard', async () => {

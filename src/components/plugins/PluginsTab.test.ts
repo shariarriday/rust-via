@@ -16,6 +16,7 @@ const EXTERNAL: PluginStatus = {
   settings: { hours: 12 },
   readings: null,
   problem: 'python was not found',
+  onlyOnStrip: false,
 };
 
 class WithExternal extends FakeNative {
@@ -60,6 +61,54 @@ describe('PluginsTab', () => {
     expect(screen.getByRole('status')).toHaveTextContent('No keyboard is connected');
     await fireEvent.click(music.getByRole('switch'));
     await waitFor(async () => expect((await saved('music')).enabled).toBe(true));
+  });
+
+  describe('on a keyboard without a light bar for the app', () => {
+    const stock = <T extends FakeNative>(native: T) => {
+      native.lights = { strip: 'unsupported', owner: null, frame: null };
+      return native;
+    };
+
+    it('says that a plugin shows nothing, and lights the keys when asked to', async () => {
+      const { card, saved } = await setup(stock(new FakeNative()));
+      const music = await card('Music light');
+      expect(music.queryByText(/You see nothing/)).not.toBeInTheDocument();
+      await fireEvent.click(music.getByRole('switch'));
+      expect(await music.findByText(/leaves the keys alone/)).toBeInTheDocument();
+      expect(music.queryByRole('button', { name: /Show for/ })).not.toBeInTheDocument();
+      await fireEvent.click(music.getByRole('button', { name: 'Light the keys' }));
+      expect(music.queryByText(/You see nothing/)).not.toBeInTheDocument();
+      expect(music.getByLabelText('Light the keys too')).toBeChecked();
+      await waitFor(async () =>
+        expect((await saved('music')).settings).toMatchObject({ keys: true }),
+      );
+    });
+
+    it('says that a plugin needs a light bar when it lights nothing else', async () => {
+      const native = stock(new WithExternal());
+      native.clock = { ...EXTERNAL, onlyOnStrip: true };
+      const { card } = await setup(native);
+      const clock = await card('Clock');
+      expect(clock.getByText(/the plugin needs one/)).toBeInTheDocument();
+      expect(clock.queryByRole('button', { name: 'Light the keys' })).not.toBeInTheDocument();
+    });
+  });
+
+  it('lets a plugin show for a moment while the window is in front', async () => {
+    const { native, toasts, card } = await setup();
+    const music = await card('Music light');
+    await fireEvent.click(music.getByRole('switch'));
+    await fireEvent.click(await music.findByRole('button', { name: 'Show for 5 seconds' }));
+    expect(await music.findByRole('button', { name: 'Showing…' })).toBeDisabled();
+    expect(native.tried).toEqual(['music']);
+    expect(toasts.items).toHaveLength(0);
+
+    const volume = await card('Volume');
+    await fireEvent.click(volume.getByRole('switch'));
+    await fireEvent.click(await volume.findByRole('button', { name: 'Show for 5 seconds' }));
+    await waitFor(() =>
+      expect(toasts.items[0]?.message).toBe('Volume has nothing to show at this moment.'),
+    );
   });
 
   it('applies settings by itself and explains refused ones', async () => {
@@ -175,7 +224,8 @@ describe('PluginsTab', () => {
     for (const name of ['Flash', 'Flash and stay', 'End it']) {
       await fireEvent.click(signals.getByRole('button', { name }));
     }
-    expect(native.signals).toEqual(['blue', 'blue stay', 'off']);
+    await waitFor(() => expect(native.signals).toEqual(['blue', 'blue stay', 'off']));
+    expect(native.tried).toEqual(['signals', 'signals', 'signals']);
     expect(signals.getByLabelText<HTMLTextAreaElement>('Signal hooks JSON').value).toContain(
       '--signal green',
     );

@@ -149,8 +149,9 @@ While rust-via's own window is in front, profiles rest:
 - every key passes through unchanged;
 - profile lighting is taken off, so the keyboard shows its own lighting.
 
-This means recording a shortcut records the real key, and editing lighting edits the keyboard's own
-values, so a profile's lighting is never saved into the keyboard by mistake. The status keeps
+This means recording a shortcut records the real key, and editing lighting shows and edits the
+keyboard's own values. Where the desktop does not tell which app is in front, the window itself says
+whether it is. The status keeps
 showing the last other app and its profile. When resting starts, the UI reads the lighting values
 again.
 
@@ -478,11 +479,12 @@ is at most 2000 ms and `base` at most 31. Entries that make no sense are ignored
   once with VIA `get`, remembered, and then the profile's value is set with VIA `set`.
 - **Restoring:** settings no longer wanted get their remembered value back. That happens on an app
   switch, when resting starts, on pause and when the app quits.
-- **Unplugging:** remembered values are forgotten, and the keyboard restores its own saved lighting
-  on power-up anyway.
-- **Never saved:** nothing is written to the keyboard's EEPROM.
-- **Failures:** a failed lighting change is reported in the Profiles tab. It is tried again when
-  the keyboard reconnects or the wanted lighting changes.
+- **Unplugging, and a crash:** remembered values are kept in a file, and
+  [sorted out](architecture.md#the-users-own-lighting) once the keyboard is back.
+- **Never saved:** nothing is written to the keyboard's EEPROM, not even by an edit
+  [saved](architecture.md#saving) while a profile shows.
+- **Failures:** a failed lighting change is reported in the Profiles tab. It is tried again after five
+  seconds, and at once when the keyboard reconnects or the wanted lighting changes.
 
 ### Lighting scenes
 

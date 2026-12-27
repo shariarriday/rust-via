@@ -2,11 +2,12 @@
   import { onDestroy, untrack } from 'svelte';
   import Icon from '../common/Icon.svelte';
   import { editorOf } from './editors';
-  import type { PluginStatus } from '$lib/plugins/model';
+  import { TRIAL_MS, type PluginStatus } from '$lib/plugins/model';
+  import { unseen } from '$lib/plugins/visible';
   import { Draft } from '$lib/state/draft.svelte';
   import type { PluginsStore } from '$lib/state/plugins.svelte';
   import type { ToastStore } from '$lib/state/toasts.svelte';
-  import { errorMessage } from '$lib/utils/async';
+  import { errorMessage, sleep } from '$lib/utils/async';
 
   interface Props {
     plugin: PluginStatus;
@@ -23,6 +24,11 @@
   );
   const Editor = $derived(editorOf(plugin));
   const showing = $derived(store.lights.owner === plugin.id);
+  const hidden = $derived(unseen({ ...plugin, settings: draft.settings }, store.lights));
+  const canShow = $derived(!hidden && store.lights.strip !== 'idle' && !store.lights.off);
+  let trying = $state(false);
+  /** Counts changes made next to the editor, which starts anew to show them. */
+  let changes = $state(0);
 
   $effect(() => draft.touch());
   onDestroy(() => void draft.flush());
@@ -33,6 +39,26 @@
     } catch (error) {
       box.checked = plugin.enabled;
       toasts.push('error', errorMessage(error));
+    }
+  }
+
+  function lightKeys() {
+    draft.settings = { ...draft.settings, keys: true };
+    changes++;
+  }
+
+  async function tryOut() {
+    trying = true;
+    try {
+      await draft.flush();
+      if (!(await store.show(plugin.id))) {
+        toasts.push('info', `${plugin.name} has nothing to show at this moment.`);
+      }
+      await sleep(TRIAL_MS);
+    } catch (error) {
+      toasts.push('error', errorMessage(error));
+    } finally {
+      trying = false;
     }
   }
 
@@ -80,7 +106,24 @@
     </label>
   </div>
   {#if plugin.enabled}
-    <Editor {draft} {plugin} {store} />
+    {#if hidden}
+      <div class="hint">
+        <p>
+          You see nothing of this plugin: this keyboard has no light bar the app can draw on, and
+          {hidden === 'keys' ? 'the plugin leaves the keys alone.' : 'the plugin needs one.'}
+        </p>
+        {#if hidden === 'keys'}
+          <button class="btn btn-sm" onclick={lightKeys}>Light the keys</button>
+        {/if}
+      </div>
+    {:else if canShow}
+      <button class="btn btn-sm try-out" disabled={trying} onclick={tryOut}>
+        {trying ? 'Showing…' : 'Show for 5 seconds'}
+      </button>
+    {/if}
+    {#key changes}
+      <Editor {draft} {plugin} {store} />
+    {/key}
     {#if draft.problem}<p class="error-text" role="alert">{draft.problem}</p>{/if}
   {/if}
   {#if plugin.problem}<p class="error-text" role="alert">{plugin.problem}</p>{/if}
@@ -121,6 +164,17 @@
 
   p {
     font-size: 0.88rem;
+  }
+
+  .hint {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.6rem 1rem;
+  }
+
+  .try-out {
+    justify-self: start;
   }
 
   .switch {

@@ -52,7 +52,8 @@ The core itself sends only commands that read or that are not saved:
 - `0x12`, to find the places of keys it lights one by one;
 - `0x01`, `0x11`, `0x12` and `0x02 03`, to [show a layer](profiles.md#layers) while its key is held.
 
-Everything else comes from the UI through `via_request`.
+Everything else comes from the UI through `via_request`. The one save of the core's own is for edits of
+the user's that are not saved yet when the app quits.
 
 ### Switch matrix
 
@@ -99,8 +100,12 @@ save: 0x09 channel              writes the channel to EEPROM
 
 - The configurator saves a channel about 600 ms after the user's last change to it, so dragging a
   slider does not wear out the EEPROM.
-- Profile lighting is only ever set, never saved. Unplugging the keyboard also brings its saved
-  lighting back.
+- A save writes the whole channel. The core makes sure that all of it is the user's own at that moment:
+  see [architecture.md](architecture.md#saving).
+- Profile lighting is only ever set, never saved. A keyboard without a battery is back to its saved
+  lighting when it is unplugged.
+- QMK rounds brightness: it scales 0-255 to the keyboard's own maximum and back, 160 on the NUT65, and
+  rounds down each time. What it tells can be lower than what was set.
 
 ## Weikav NUT65
 

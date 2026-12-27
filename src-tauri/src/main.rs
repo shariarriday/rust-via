@@ -73,14 +73,15 @@ fn start(app: &AppHandle, connection: Arc<Connection>) -> anyhow::Result<()> {
     let path = |name| commands::settings_path(app, name);
     let (preferred, _) = store::load_or_default::<Option<Model>>(&path(commands::KEYBOARD_FILE)?);
     connection.prefer(preferred);
+    // Before any keyboard is found: whatever changes its lighting goes through them.
+    let lights = Lights::start(path("lights.json")?, connection.clone());
+    app.manage(lights.clone());
     let window = app.clone();
     device::watch(connection.clone(), move |seen| {
         let _ = window.emit("keyboards-changed", seen.present);
         let _ = window.emit("keyboard-refused", seen.refusal);
         let _ = window.emit("keyboard-changed", seen.active);
     });
-
-    let lights = Lights::start(path("lights.json")?, connection.clone());
 
     let for_layers = connection.clone();
     let presser = app.clone();
@@ -91,17 +92,18 @@ fn start(app: &AppHandle, connection: Arc<Connection>) -> anyhow::Result<()> {
         lights.clone(),
         move |act| commands::act(&presser, act),
     );
-    let front = background.clone();
+    let (front, seen) = (background.clone(), lights.clone());
     let host = Host::start(
         plugins::all(),
         path("plugins")?,
         path("plugins.json")?,
-        lights.clone(),
+        lights,
         move || {
             let status = front.status();
             Context {
                 app: status.app,
                 paused: status.paused,
+                dark: !seen.visible(),
             }
         },
     );
@@ -118,7 +120,6 @@ fn start(app: &AppHandle, connection: Arc<Connection>) -> anyhow::Result<()> {
         path("typing.json")?,
         background.engine(),
     ));
-    app.manage(lights);
     app.manage(commands::KeepAwake::default());
     app.manage(History::new(path("history")?));
     app.manage(background);
@@ -201,6 +202,7 @@ fn main() {
             commands::order_plugins,
             commands::plugins_folder,
             commands::send_signal,
+            commands::show_plugin,
             commands::keep_restore_point,
             commands::restore_points,
             commands::read_restore_point,
@@ -218,6 +220,14 @@ fn main() {
                 std::process::exit(1);
             }
             start(app.handle(), connection)?;
+            #[cfg(target_os = "linux")]
+            {
+                // As with Quit in the tray, so the keyboard's own lighting is put back.
+                let app = app.handle().clone();
+                if let Err(error) = platform::on_ending(move || app.exit(0)) {
+                    eprintln!("{error:#}");
+                }
+            }
             if !std::env::args().any(|arg| arg == HIDDEN_ARG) {
                 show_main_window(app.handle());
             }

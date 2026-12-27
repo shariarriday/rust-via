@@ -54,6 +54,13 @@ export interface KeyChange {
 
 /** How many edits of the keymap can be undone. */
 const MAX_HISTORY = 100;
+/** Where QMK keeps the lighting effect: of the underglow and of the keys. */
+const EFFECTS = ['2,2', '3,2'];
+/** The effect that shows one colour. */
+const SOLID = 1;
+
+const UNSAVED =
+  'Your last lighting change is not saved on the keyboard: it was disconnected too soon.';
 
 /**
  * Application state for one connected keyboard: connection lifecycle,
@@ -165,9 +172,11 @@ export class KeyboardController {
   /** Lets go of a keyboard that is gone, or `replaced` by another one in use. */
   async handleDeviceRemoved(native: unknown, { replaced = false } = {}): Promise<void> {
     if (!this.device?.matches(native)) return;
+    const unsaved = [...this.saves.values()].some((save) => save.pending);
     await this.teardown();
     this.resetState();
     if (!replaced) this.deps.notify('info', 'The keyboard was disconnected.');
+    if (unsaved) this.deps.notify('error', UNSAVED);
   }
 
   isConnectedTo(native: unknown): boolean {
@@ -340,8 +349,9 @@ export class KeyboardController {
     let save = this.saves.get(channel);
     if (!save) {
       save = debounce(async () => {
-        await Promise.all([...this.senders.values()].map((queue) => queue.idle()));
-        if (this.service !== service || (bar && !this.lightBar)) return;
+        await this.allSent();
+        if (this.service !== service) return this.deps.notify('error', UNSAVED);
+        if (bar && !this.lightBar) return;
         try {
           await service.saveMenuValues(control);
         } catch (error) {
@@ -397,8 +407,12 @@ export class KeyboardController {
 
   /** Waits for queued lighting writes and saves. */
   async flushPendingWrites(): Promise<void> {
-    await Promise.all([...this.senders.values()].map((queue) => queue.idle()));
+    await this.allSent();
     await Promise.all([...this.saves.values()].map((save) => save.flush()));
+  }
+
+  private async allSent(): Promise<void> {
+    await Promise.all([...this.senders.values()].map((queue) => queue.idle()));
   }
 
   // ---- layout options -------------------------------------------------------
@@ -510,11 +524,20 @@ export class KeyboardController {
     if (contents.macros && info.macroCount > 0) await this.saveMacros(contents.macros);
 
     const controls = collectControls(definition.menus);
-    for (const [id, bytes] of Object.entries(contents.customValues)) {
+    const values = Object.entries(contents.customValues).flatMap(([id, bytes]) => {
       const control = controls.find((candidate) => candidate.id === id);
-      if (!control || this.unsupportedMenuIds.includes(id)) continue;
-      this.setMenuValue(control, bytes.slice(0, control.width));
-    }
+      if (!control || this.unsupportedMenuIds.includes(id)) return [];
+      return [{ control, bytes: bytes.slice(0, control.width) }];
+    });
+    // QMK ignores brightness and colour while its lighting is off. So the effect is one that
+    // is lit until the rest is set.
+    const effects = values.filter(({ control }) => EFFECTS.includes(control.command.join(',')));
+    for (const { control } of effects) this.setMenuValue(control, [SOLID]);
+    await this.allSent();
+    for (const { control, bytes } of values.filter((value) => !effects.includes(value)))
+      this.setMenuValue(control, bytes);
+    await this.allSent();
+    for (const { control, bytes } of effects) this.setMenuValue(control, bytes);
     await this.flushPendingWrites();
 
     if (contents.layoutOptions !== null && definition.layoutOptions.length > 0) {
@@ -547,7 +570,7 @@ export class KeyboardController {
     this.service = service;
     this.showsLeds = leds !== null;
     this.senders.clear();
-    this.saves.clear();
+    this.dropSaves();
     this.definition = definition;
     this.definitionSource = source;
     this.info = info;
@@ -583,9 +606,13 @@ export class KeyboardController {
     }
   }
 
-  private async teardown(): Promise<void> {
+  private dropSaves(): void {
     for (const save of this.saves.values()) save.cancel();
     this.saves.clear();
+  }
+
+  private async teardown(): Promise<void> {
+    this.dropSaves();
     this.senders.clear();
     this.channel?.dispose();
     this.channel = null;

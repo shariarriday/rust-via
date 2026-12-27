@@ -70,6 +70,7 @@ impl Effect for Ambient {
     const NAME: &'static str = "Ambient screen light";
     const DESCRIPTION: &'static str =
         "The light bar shows the colours along the bottom of your screen.";
+    const RESTS_IN_THE_DARK: bool = true;
 
     fn tick(&mut self, settings: &AmbientSettings, _: &Context) -> Result<Tick> {
         if self

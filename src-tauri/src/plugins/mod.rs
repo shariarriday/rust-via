@@ -118,6 +118,8 @@ pub struct Context {
     pub app: Option<String>,
     /// Everything the app does in the background is paused.
     pub paused: bool,
+    /// Nothing a plugin paints can be seen: the lights are off, or there is no keyboard.
+    pub dark: bool,
 }
 
 /// What a plugin wants for now, and when to ask it again.
@@ -153,6 +155,11 @@ pub trait Plugin: Send {
     }
     /// Lets go of what it holds, such as an open microphone, while it is off.
     fn rest(&mut self) {}
+    /// Whether it does nothing but light the keyboard, so it can rest while that is dark.
+    /// Others go on counting or listening, to be right when the lights are back.
+    fn rests_in_the_dark(&self) -> bool {
+        false
+    }
 }
 
 /// Settings of a built-in plugin, stored as JSON.
@@ -166,6 +173,8 @@ pub trait Effect: Default + Send + 'static {
     const ID: &'static str;
     const NAME: &'static str;
     const DESCRIPTION: &'static str;
+    /// See `Plugin::rests_in_the_dark`.
+    const RESTS_IN_THE_DARK: bool = false;
 
     /// Describes the settings when they need no form of their own in the UI.
     fn fields() -> Vec<Field> {
@@ -225,6 +234,10 @@ impl<E: Effect> Plugin for Builtin<E> {
 
     fn rest(&mut self) {
         self.effect = E::default();
+    }
+
+    fn rests_in_the_dark(&self) -> bool {
+        E::RESTS_IN_THE_DARK
     }
 }
 

@@ -55,7 +55,7 @@
   <p class="card" role="status">The lights are off. Turn them back on to change how they look.</p>
 {/if}
 
-<!-- Off is not saved on the keyboard, and saving an edit would save it along. -->
+<!-- Nobody would see an edit while every light is off. -->
 <fieldset class="columns" class:single={!lightBar} disabled={plugins.lights.off}>
   <div class="pages">
     {#each pages as page, index (index)}

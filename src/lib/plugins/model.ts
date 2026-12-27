@@ -17,6 +17,8 @@ export interface PluginStatus {
   /** Live data for the plugin's settings, such as usage limits. */
   readonly readings: unknown;
   readonly problem: string | null;
+  /** What it showed last needs a light bar. */
+  readonly onlyOnStrip: boolean;
 }
 
 /** What the lights show, and why (src-tauri/src/lighting). */
@@ -46,6 +48,9 @@ export const NO_LIGHTS: LightsStatus = {
   problem: null,
 };
 
+/** How long a plugin that is tried out goes first. */
+export const TRIAL_MS = 5000;
+
 /** Where the user puts plugins of their own. */
 export interface PluginFolder {
   readonly path: string;
@@ -67,6 +72,11 @@ export interface PluginBackend {
   pluginsFolder(): Promise<PluginFolder | null>;
   /** Flashes the lights, as `rust-via --signal` does with these words. */
   sendSignal(words: readonly string[]): Promise<void>;
+  /**
+   * Lets a plugin go first for five seconds, also on the keys while this window is in front.
+   * Resolves to whether it has anything to show now.
+   */
+  showPlugin(id: string): Promise<boolean>;
   lightsStatus(): Promise<LightsStatus>;
   turnLightsOff(off: boolean): Promise<void>;
   /** When the lights go out or dim by themselves. */

@@ -112,6 +112,11 @@ export class PluginsStore {
     return this.backend.sendSignal(words);
   }
 
+  /** Lets a plugin show for a moment. Resolves to whether it has anything to show now. */
+  show(id: string): Promise<boolean> {
+    return this.backend.showPlugin(id);
+  }
+
   /** When the lights go out or dim by themselves. */
   quiet(): Promise<QuietSettings> {
     return this.backend.quietLights();

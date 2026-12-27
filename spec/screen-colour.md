@@ -103,6 +103,7 @@ The resulting settings are laid over the profile's fixed lighting, and go throug
   keyboard's memory.
 - **Originals remembered:** the keyboard's own values are read once and put back when screen
   colour stops.
+- **Rests in the dark:** the screen is not sampled while every light is off or no keyboard is connected.
 - **Only changes sent:** a value is sent only when it changed, so a still screen sends nothing.
 
 The background loop runs at `rate` while following the screen, and every 250 ms otherwise.

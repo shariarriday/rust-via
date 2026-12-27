@@ -107,7 +107,7 @@ the app remembers the last 32 characters in memory, and only while you have shor
 
 **Lighting:** set the lighting up in the Lighting tab, then choose _Use current lighting_ in the
 profile. A profile's lighting is applied without saving it to the keyboard. The keyboard's own
-lighting comes back when you switch away, pause profiles or quit.
+lighting comes back when you switch away, pause profiles or quit, and also after a crash or a pulled cable.
 
 **Lighting scenes:** the Lighting tab saves a look under a name, such as _Film night_. A hotkey then
 shows it in any app, until you press it again.

@@ -9,6 +9,7 @@ import {
   type PluginBackend,
   type PluginFolder,
   type PluginStatus,
+  TRIAL_MS,
 } from './model';
 import { DEFAULT_QUIET, type QuietSettings } from '$lib/lighting/quiet';
 import type { Field } from './fields';
@@ -96,6 +97,7 @@ function builtin(
     settings,
     readings,
     problem: null,
+    onlyOnStrip: false,
   };
 }
 
@@ -103,6 +105,7 @@ function builtin(
 export class DemoPlugins implements PluginBackend {
   private off = false;
   private quiet = DEFAULT_QUIET;
+  private trial: { readonly id: string; readonly until: number } | null = null;
   private readonly listeners = new Set<(off: boolean) => void>();
   private list: PluginStatus[] = [
     builtin(
@@ -269,6 +272,11 @@ export class DemoPlugins implements PluginBackend {
 
   async sendSignal(_words: readonly string[]): Promise<void> {}
 
+  async showPlugin(id: string): Promise<boolean> {
+    this.trial = { id, until: performance.now() + TRIAL_MS };
+    return (await this.lightsStatus()).owner === id;
+  }
+
   async quietLights(): Promise<QuietSettings> {
     return { ...this.quiet };
   }
@@ -279,7 +287,9 @@ export class DemoPlugins implements PluginBackend {
 
   async lightsStatus(): Promise<LightsStatus> {
     if (this.off) return { ...NO_LIGHTS, off: true, strip: 'ready' };
-    for (const plugin of this.list.filter(({ enabled }) => enabled)) {
+    const tried = this.trial && performance.now() < this.trial.until ? this.trial.id : null;
+    const first = this.list.filter(({ id }) => id === tried);
+    for (const plugin of [...first, ...this.list].filter(({ enabled }) => enabled)) {
       const frame = DRAWINGS[plugin.id]?.(plugin, performance.now());
       if (frame) return { ...NO_LIGHTS, own: true, strip: 'showing', owner: plugin.id, frame };
     }

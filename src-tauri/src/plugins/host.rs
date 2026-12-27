@@ -19,7 +19,7 @@ use crate::actions::Turn;
 use crate::lighting::{Lights, Paint};
 use crate::{lock, store};
 
-/// How often a plugin that is off or paused checks whether that changed.
+/// How often a plugin that is off or rests checks whether that changed.
 const IDLE: Duration = Duration::from_millis(500);
 /// How long to wait before trying a plugin again after it failed.
 const RETRY: Duration = Duration::from_secs(5);
@@ -28,6 +28,7 @@ const LOOK: Duration = Duration::from_secs(2);
 
 /// A plugin as the UI sees it.
 #[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Status {
     #[serde(flatten)]
     pub manifest: Manifest,
@@ -35,6 +36,8 @@ pub struct Status {
     pub settings: Value,
     pub readings: Value,
     pub problem: Option<String>,
+    /// What it showed last needs a light bar.
+    pub only_on_strip: bool,
 }
 
 /// Where the user puts plugins of their own, and what is wrong with those that
@@ -62,6 +65,7 @@ struct Slot {
     manifest: Manifest,
     plugin: Mutex<Box<dyn Plugin>>,
     problem: Mutex<Option<String>>,
+    only_on_strip: AtomicBool,
     /// Why its saved settings are not in use, until new ones are.
     refused: Mutex<Option<String>>,
     /// Ends the thread's wait, so a change shows at once.
@@ -149,6 +153,7 @@ impl Host {
             manifest,
             plugin: Mutex::new(plugin),
             problem: Mutex::default(),
+            only_on_strip: AtomicBool::default(),
             refused: Mutex::new(refused),
             wake,
             usual,
@@ -233,6 +238,7 @@ impl Host {
                     problem: lock(&slot.refused)
                         .clone()
                         .or_else(|| lock(&slot.problem).clone()),
+                    only_on_strip: slot.only_on_strip.load(Ordering::Relaxed),
                 }
             })
             .collect()
@@ -323,10 +329,12 @@ impl Host {
     /// One plugin's thread, for as long as the plugin is there.
     fn run(&self, slot: &Slot, woken: &Receiver<()>) {
         let id = &slot.manifest.id;
+        let rests_in_the_dark = lock(&slot.plugin).rests_in_the_dark();
         let mut resting = false;
         while !slot.gone.load(Ordering::Relaxed) {
             let context = (self.context)();
-            let next = if self.enabled(id) && !context.paused {
+            let rests = context.paused || (context.dark && rests_in_the_dark);
+            let next = if self.enabled(id) && !rests {
                 resting = false;
                 let result = lock(&slot.plugin).tick(&context);
                 let (paint, next, problem) = match result {
@@ -334,12 +342,16 @@ impl Host {
                     Err(error) => (Paint::default(), RETRY, Some(format!("{error:#}"))),
                 };
                 *lock(&slot.problem) = problem;
+                if !paint.is_empty() {
+                    (slot.only_on_strip).store(paint.only_on_strip(), Ordering::Relaxed);
+                }
                 self.lights.set_paint(id, paint);
                 next
             } else {
                 if !resting {
                     lock(&slot.plugin).rest();
                     *lock(&slot.problem) = None;
+                    slot.only_on_strip.store(false, Ordering::Relaxed);
                     self.lights.set_paint(id, Paint::default());
                     resting = true;
                 }
@@ -365,10 +377,13 @@ mod tests {
     use std::time::Instant;
 
     /// Counts its calls, and fails while its setting says so.
+    #[derive(Default)]
     struct Probe {
         id: &'static str,
         fail: bool,
         rests: Arc<AtomicUsize>,
+        ticks: Arc<AtomicUsize>,
+        rests_in_the_dark: bool,
     }
 
     impl Plugin for Probe {
@@ -390,6 +405,7 @@ mod tests {
             Ok(())
         }
         fn tick(&mut self, _: &Context) -> Result<Tick> {
+            self.ticks.fetch_add(1, Ordering::Relaxed);
             if self.fail {
                 return Err(anyhow!("out of ink"));
             }
@@ -401,6 +417,9 @@ mod tests {
         }
         fn rest(&mut self) {
             self.rests.fetch_add(1, Ordering::Relaxed);
+        }
+        fn rests_in_the_dark(&self) -> bool {
+            self.rests_in_the_dark
         }
     }
 
@@ -421,8 +440,7 @@ mod tests {
             std::fs::write(dir.join("plugins.json"), saved).unwrap();
             let probe = Probe {
                 id: "probe",
-                fail: false,
-                rests: Arc::default(),
+                ..Probe::default()
             };
             Host::start(
                 vec![Box::new(probe)],
@@ -460,6 +478,7 @@ mod tests {
                 id: "probe",
                 fail,
                 rests: rests.clone(),
+                ..Probe::default()
             };
             Host::start(
                 vec![Box::new(probe)],
@@ -496,14 +515,57 @@ mod tests {
     }
 
     #[test]
+    fn only_plugins_that_count_go_on_in_the_dark() {
+        let dir = std::env::temp_dir().join(format!("rust-via-dark-{}", std::process::id()));
+        let lights = Lights::start(dir.join("lights.json"), Arc::default());
+        let [rests, counts] = [true, false].map(|rests_in_the_dark| Probe {
+            id: if rests_in_the_dark { "rests" } else { "counts" },
+            rests_in_the_dark,
+            ..Probe::default()
+        });
+        let (ticks, let_go) = (rests.ticks.clone(), rests.rests.clone());
+        let (counting, lost) = (counts.ticks.clone(), counts.rests.clone());
+        let dark = Arc::new(AtomicBool::new(false));
+        let now = dark.clone();
+        let host = Host::start(
+            vec![Box::new(rests), Box::new(counts)],
+            dir.join("plugins"),
+            dir.join("plugins.json"),
+            lights.clone(),
+            move || Context {
+                dark: now.load(Ordering::Relaxed),
+                ..Context::default()
+            },
+        );
+        for id in ["rests", "counts"] {
+            host.enable(id, true).unwrap();
+        }
+        let count = |ticks: &AtomicUsize| ticks.load(Ordering::Relaxed);
+        eventually("both work", || count(&ticks) > 0 && count(&counting) > 0);
+
+        let before = count(&let_go);
+        dark.store(true, Ordering::Relaxed);
+        eventually("rests", || count(&let_go) > before);
+        let (still, lost_before) = (count(&ticks), count(&lost));
+        let goal = count(&counting) + 5;
+        eventually("goes on counting", || count(&counting) > goal);
+        assert_eq!(count(&ticks), still);
+        assert_eq!(count(&lost), lost_before, "keeps what it has counted");
+
+        dark.store(false, Ordering::Relaxed);
+        eventually("is back", || count(&ticks) > still);
+        lights.stop(&Connection::default());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn remembers_the_order_the_user_chose() {
         let dir = std::env::temp_dir().join(format!("rust-via-order-{}", std::process::id()));
         let start = || {
             let plugins = ["a", "b", "c"].map(|id| {
                 Box::new(Probe {
                     id,
-                    fail: false,
-                    rests: Arc::default(),
+                    ..Probe::default()
                 }) as Box<dyn Plugin>
             });
             let lights = Lights::start(dir.join("lights.json"), Arc::default());
@@ -534,8 +596,7 @@ mod tests {
         let probe = |id| {
             Box::new(Probe {
                 id,
-                fail: false,
-                rests: Arc::default(),
+                ..Probe::default()
             }) as Box<dyn Plugin>
         };
         let host = Host::start(

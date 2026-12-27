@@ -190,18 +190,27 @@ export function appId(name: string): string {
 
 const MODIFIER_CODE = /^(Control|Shift|Alt|Meta|OS)(Left|Right)$/;
 
-/** The trigger for a key press, such as `Ctrl+Shift+F1`; null for a lone modifier or an unknown key. */
-export function triggerFromEvent(event: KeyboardEvent): string | null {
+/** The name of a pressed key in a trigger, such as `F1`; null for a modifier or an unknown key. */
+export function keyFromEvent(event: KeyboardEvent): string | null {
   if (MODIFIER_CODE.test(event.code)) return null;
-  const name = keycodeNameForCode(event.code);
+  return keycodeNameForCode(event.code)?.replace(/^KC_/, '') ?? null;
+}
+
+/**
+ * The trigger for a key press, such as `Ctrl+Shift+F1`, or `CAPS+T` while CAPS is `held`;
+ * null for a lone modifier or an unknown key.
+ */
+export function triggerFromEvent(event: KeyboardEvent, held: string | null = null): string | null {
+  const name = keyFromEvent(event);
   if (!name) return null;
   const mods = [
     event.ctrlKey && 'Ctrl',
     event.shiftKey && 'Shift',
     event.altKey && 'Alt',
     event.metaKey && 'Win',
+    held,
   ].filter(Boolean);
-  return [...mods, name.replace(/^KC_/, '')].join('+');
+  return [...mods, name].join('+');
 }
 
 /** The keyboard's lighting right now, as profile settings. */

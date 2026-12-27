@@ -1,0 +1,683 @@
+//! What arrives at the computer when keys are pressed, let go and held together: whole
+//! sequences, with a clock that only moves when told.
+
+use std::collections::BTreeSet;
+
+use super::*;
+use crate::actions::Action;
+use crate::profiles::{Binding, Config, Profile, When};
+use crate::snippets::Snippet;
+
+const MODIFIERS: [(Mods, &str); 4] = [
+    (Mods::CTRL, "Ctrl+"),
+    (Mods::SHIFT, "Shift+"),
+    (Mods::ALT, "Alt+"),
+    (Mods::WIN, "Win+"),
+];
+
+/// A keyboard, the engine and a computer.
+struct Desk {
+    engine: Engine,
+    now: Instant,
+    /// Keys the computer has down.
+    down: BTreeSet<Key>,
+    /// What it got, such as `Ctrl+C` for a key and `'hi'` for text.
+    got: Vec<String>,
+    /// Win or Alt until something else is pressed: letting go of it opens a menu.
+    lone: Option<Key>,
+    /// What the worker still has to do.
+    todo: Vec<Step>,
+}
+
+fn config(bindings: &[(&str, When, Action, &str)]) -> Config {
+    let bindings = bindings
+        .iter()
+        .map(|&(trigger, when, action, value)| Binding {
+            trigger: trigger.into(),
+            action,
+            value: value.into(),
+            when,
+            enabled: true,
+        });
+    let mut config = Config::default();
+    config.profiles[0].bindings = bindings.collect();
+    config
+}
+
+impl Desk {
+    fn new(bindings: &[(&str, When, Action, &str)]) -> Self {
+        Self::with(&config(bindings))
+    }
+
+    fn with(config: &Config) -> Self {
+        let mut engine = Engine::default();
+        engine.set_profiles(config.compile().unwrap());
+        Self {
+            engine,
+            now: Instant::now(),
+            down: BTreeSet::new(),
+            got: Vec::new(),
+            lone: None,
+            todo: Vec::new(),
+        }
+    }
+
+    /// Plays such as `CAPS+ 50 T CAPS-`: a key that goes down, milliseconds, one that
+    /// goes down and up, and one that comes up. Returns what arrived.
+    fn play(&mut self, keys: &str) -> String {
+        for word in keys.split_whitespace() {
+            if let Ok(ms) = word.parse() {
+                self.wait(ms);
+            } else if let Some(name) = word.strip_suffix('+') {
+                self.key(name, true);
+            } else if let Some(name) = word.strip_suffix('-') {
+                self.key(name, false);
+            } else {
+                self.key(word, true);
+                self.key(word, false);
+            }
+        }
+        mem::take(&mut self.got).join(" ")
+    }
+
+    fn wait(&mut self, ms: u64) {
+        let end = self.now + Duration::from_millis(ms);
+        while let Some(due) = self.engine.deadline().filter(|due| *due <= end) {
+            self.now = self.now.max(due);
+            let steps = self.engine.on_time(self.now);
+            self.carry_out(steps);
+        }
+        self.now = end;
+    }
+
+    fn key(&mut self, name: &str, down: bool) {
+        let key = Key::parse(name).unwrap();
+        match self.engine.on_key(key, down, self.now) {
+            Some(steps) => self.carry_out(steps),
+            None if down => self.arrive(key, Press::Down),
+            None => self.arrive(key, Press::Up),
+        }
+    }
+
+    fn carry_out(&mut self, steps: Vec<Step>) {
+        for step in steps {
+            match step {
+                Step::Key(key, press) => self.arrive(key, press),
+                Step::Text(text) => self.note(&format!("'{text}'")),
+                Step::Mask => self.lone = None,
+                Step::Later(steps) => match &steps[..] {
+                    [Step::Act(Act::Run(what))] => self.got.push(what.clone()),
+                    [Step::Act(Act::Overlay(shown))] => self.got.push(format!("overlay {shown}")),
+                    _ => self.todo.extend(steps),
+                },
+                Step::Playing(_) => {}
+                step => panic!("{step:?} would keep the keys waiting"),
+            }
+        }
+    }
+
+    /// Has the worker go on until its next wait, or its end.
+    fn work(&mut self) -> String {
+        while !self.todo.is_empty() {
+            match self.todo.remove(0) {
+                Step::Wait(_) => break,
+                step => self.carry_out(vec![step]),
+            }
+        }
+        mem::take(&mut self.got).join(" ")
+    }
+
+    fn arrive(&mut self, key: Key, press: Press) {
+        let modifier = key.modifier();
+        if press == Press::Up {
+            self.down.remove(&key);
+            if self.lone.take() == Some(key) {
+                self.got.push("menu".into());
+            }
+            return;
+        }
+        let opens = modifier.is_some_and(|m| m == Mods::WIN || m == Mods::ALT);
+        self.lone = opens.then_some(key);
+        if modifier.is_none() {
+            self.note(key.name());
+        }
+        self.down.insert(key);
+    }
+
+    fn note(&mut self, what: &str) {
+        let down = self.down.iter().filter_map(|key| key.modifier());
+        let down = down.fold(Mods::default(), Mods::with);
+        let names = MODIFIERS.iter().filter(|(m, _)| down.with(*m) == down);
+        let names: String = names.map(|(_, name)| *name).collect();
+        self.got.push(names + what);
+    }
+
+    /// Nothing is held any more, for anybody.
+    fn is_clean(&self) -> bool {
+        let engine = &self.engine;
+        let done = engine.held.is_empty() && engine.leaders.is_empty() && engine.waiting.is_none();
+        done && self.down.is_empty()
+    }
+}
+
+const PRESS: When = When::Press;
+
+#[test]
+fn a_shortcut_acts_as_a_key_without_its_modifiers() {
+    let mut desk = Desk::new(&[("Ctrl+Shift+F1", PRESS, Action::Remap, "ESC")]);
+    assert_eq!(desk.play("LCTL+ LSFT+ F1+ 500 F1+ 30 F1+"), "ESC ESC ESC");
+    // Held or not, they count again for whatever comes next.
+    assert_eq!(
+        desk.play("C F1- C F1 C"),
+        "Ctrl+Shift+C Ctrl+Shift+C ESC Ctrl+Shift+C"
+    );
+    assert_eq!(desk.play("LSFT- C LCTL- C"), "Ctrl+C C");
+    assert!(desk.is_clean());
+
+    // Let go in the meantime, in either order.
+    assert_eq!(
+        desk.play("LCTL+ RSFT+ F1+ LCTL- F1- C RSFT- C"),
+        "ESC Shift+C C"
+    );
+    assert_eq!(desk.play("LCTL+ RSFT+ F1+ LCTL- RSFT- F1- C"), "ESC C");
+    assert!(desk.is_clean());
+    // Pressed again, while the other key is still held.
+    assert_eq!(
+        desk.play("LCTL+ LSFT+ F1+ LCTL- LCTL+ C LCTL- LSFT- F1-"),
+        "ESC Ctrl+Shift+C"
+    );
+    assert!(desk.is_clean());
+}
+
+#[test]
+fn two_shortcuts_at_once_both_go_without_modifiers() {
+    let mut desk = Desk::new(&[
+        ("Ctrl+F1", PRESS, Action::Remap, "ESC"),
+        ("Ctrl+F2", PRESS, Action::Remap, "TAB"),
+        ("Alt+F1", PRESS, Action::Remap, "LSFT"),
+    ]);
+    assert_eq!(
+        desk.play("LCTL+ F1+ F2+ F1- F2+ F2- C LCTL-"),
+        "ESC TAB TAB Ctrl+C"
+    );
+    // One may act as a modifier itself.
+    assert_eq!(desk.play("LALT+ F1+ C F1- C LALT-"), "Shift+Alt+C Alt+C");
+    assert!(desk.is_clean());
+}
+
+#[test]
+fn a_shortcut_works_again_while_its_modifier_is_held() {
+    let mut desk = Desk::new(&[
+        ("Ctrl+M", PRESS, Action::Macro, "hi"),
+        ("CAPS", PRESS, Action::Remap, "LCTL"),
+    ]);
+    assert_eq!(desk.play("LCTL+ M M C LCTL- M"), "'hi' 'hi' Ctrl+C M");
+    // The same for a key that acts as Ctrl.
+    assert_eq!(desk.play("CAPS+ M CAPS+ M C CAPS- C"), "'hi' 'hi' Ctrl+C C");
+    assert!(desk.is_clean());
+}
+
+#[test]
+fn a_macro_that_takes_long_leaves_the_modifiers_to_other_keys() {
+    let mut desk = Desk::new(&[
+        ("Ctrl+M", PRESS, Action::Macro, "a{500}b{500}c"),
+        ("Ctrl+F1", PRESS, Action::Remap, "ESC"),
+    ]);
+    assert_eq!(desk.play("LCTL+ M"), "");
+    assert_eq!(desk.work(), "'a'");
+    assert_eq!(
+        desk.play("C C+ C+ C- F1 C"),
+        "Ctrl+C Ctrl+C Ctrl+C ESC Ctrl+C"
+    );
+    assert_eq!(desk.work(), "'b'", "still without Ctrl");
+    assert_eq!(desk.work(), "'c'");
+    assert_eq!(desk.play("C"), "Ctrl+C");
+    assert!(desk.down.contains(&Key::parse("LCTL").unwrap()));
+    assert_eq!(desk.play("LCTL- C"), "C");
+    assert!(desk.is_clean());
+
+    // Let go while it plays: it stays up.
+    desk.play("LCTL+ M LCTL-");
+    assert_eq!(
+        [desk.work(), desk.work(), desk.work()],
+        ["'a'", "'b'", "'c'"]
+    );
+    assert_eq!(desk.play("C"), "C");
+    assert!(desk.is_clean());
+    // Or let go only after it.
+    desk.play("LCTL+ M");
+    assert_eq!(
+        [desk.work(), desk.work(), desk.work()],
+        ["'a'", "'b'", "'c'"]
+    );
+    assert_eq!(desk.play("LCTL- C"), "C");
+    assert!(desk.is_clean());
+}
+
+#[test]
+fn win_and_alt_never_open_a_menu() {
+    let mut desk = Desk::new(&[
+        ("Win+F1", PRESS, Action::Remap, "ESC"),
+        ("Alt+F2", PRESS, Action::Macro, "hi"),
+        ("Alt+F3", PRESS, Action::Macro, "a{500}b"),
+        ("Win+F4", PRESS, Action::Run, "calc"),
+        ("Win+CAPS+T", PRESS, Action::Run, "notes"),
+    ]);
+    assert_eq!(desk.play("LGUI+ F1 LGUI-"), "ESC");
+    assert_eq!(desk.play("LGUI+ F1+ LGUI- F1-"), "ESC");
+    assert_eq!(desk.play("LALT+ F2 LALT-"), "'hi'");
+    assert_eq!(desk.play("LGUI+ F4 LGUI-"), "calc");
+    assert_eq!(desk.play("LGUI+ CAPS+ T CAPS- LGUI-"), "notes");
+    assert_eq!(desk.play("LALT+ F3"), "");
+    assert_eq!([desk.work(), desk.work()], ["'a'", "'b'"]);
+    assert_eq!(desk.play("LALT-"), "");
+    assert_eq!(desk.play("LGUI+ LGUI-"), "menu", "by itself it does");
+    assert!(desk.is_clean());
+}
+
+const CAPS_T: (&str, When, Action, &str) = ("CAPS+T", PRESS, Action::Run, "calc");
+const SPACE_J: (&str, When, Action, &str) = ("SPACE+J", PRESS, Action::Run, "calc");
+
+#[test]
+fn caps_lock_can_be_held_for_another_key() {
+    let mut desk = Desk::new(&[CAPS_T, ("CAPS+1", PRESS, Action::Remap, "F1")]);
+    assert_eq!(desk.play("CAPS+ 50 T CAPS-"), "calc");
+    assert_eq!(desk.play("CAPS+ 500 CAPS+ 30 T 50 T CAPS-"), "calc calc");
+    assert_eq!(
+        desk.play("CAPS+ T+ CAPS- 300 T- T"),
+        "calc T",
+        "let go first"
+    );
+    assert_eq!(desk.play("CAPS+ 1+ 500 1+ CAPS- 1-"), "F1 F1", "it repeats");
+    // Without another key it is what it was, once, however long it is held.
+    assert_eq!(desk.play("CAPS 300 CAPS+ 199 CAPS-"), "CAPS CAPS");
+    assert_eq!(desk.play("CAPS+ 201 CAPS+ 900 CAPS-"), "CAPS");
+    // Held for a key that does nothing with it, it does not switch.
+    assert_eq!(desk.play("CAPS+ 300 X T CAPS-"), "X calc");
+    // Typing goes on as ever.
+    assert_eq!(desk.play("CAPS+ 50 X+ CAPS- X- T"), "CAPS X T");
+    assert!(desk.is_clean());
+}
+
+#[test]
+fn a_key_held_for_others_has_its_own_tap_hold_and_double_tap() {
+    let mut desk = Desk::new(&[
+        CAPS_T,
+        ("CAPS", When::Tap, Action::Remap, "ESC"),
+        ("CAPS", When::Hold, Action::Overlay, ""),
+        ("CAPS", When::Double, Action::Run, "notes"),
+    ]);
+    assert_eq!(desk.play("CAPS 200"), "ESC");
+    assert_eq!(desk.play("CAPS CAPS"), "notes");
+    assert_eq!(
+        desk.play("CAPS+ 300 T 500 T CAPS-"),
+        "overlay true calc calc overlay false"
+    );
+    assert_eq!(
+        desk.play("CAPS+ 50 T 300 T CAPS-"),
+        "calc calc",
+        "no need to show them"
+    );
+    assert_eq!(desk.play("CAPS+ 300 CAPS-"), "overlay true overlay false");
+    assert!(desk.is_clean());
+
+    // Held, it may be a modifier for all other keys.
+    let mut desk = Desk::new(&[
+        ("CAPS+T", PRESS, Action::Remap, "ESC"),
+        ("CAPS", When::Hold, Action::Remap, "LCTL"),
+        ("Ctrl+T", PRESS, Action::Run, "calc"),
+    ]);
+    assert_eq!(desk.play("CAPS+ 300 T C CAPS-"), "ESC Ctrl+C");
+    assert_eq!(
+        desk.play("CAPS+ 50 C T CAPS- LCTL+ T LCTL-"),
+        "Ctrl+C ESC calc"
+    );
+    assert_eq!(desk.play("CAPS+ 50 T C CAPS-"), "ESC Ctrl+C");
+    assert!(desk.is_clean());
+}
+
+#[test]
+fn a_combination_can_be_tapped_and_held_too() {
+    let mut desk = Desk::new(&[
+        ("CAPS+T", When::Tap, Action::Run, "calc"),
+        ("CAPS+T", When::Hold, Action::Run, "notes"),
+        ("CAPS+U", When::Hold, Action::Run, "notes"),
+    ]);
+    assert_eq!(desk.play("CAPS+ T T+ 300 T- CAPS-"), "calc notes");
+    assert_eq!(
+        desk.play("CAPS+ U CAPS-"),
+        "U",
+        "nothing to do, so it is itself"
+    );
+    assert_eq!(desk.play("CAPS+ T+ CAPS- T-"), "calc");
+    assert!(desk.is_clean());
+}
+
+#[test]
+fn typing_fast_sets_nothing_off() {
+    let mut desk = Desk::new(&[SPACE_J, ("A+S", PRESS, Action::Run, "notes")]);
+    // The next key goes down before the last one is up, and everything keeps its order.
+    assert_eq!(desk.play("SPC+ 60 J+ 60 SPC- 40 J-"), "SPC J");
+    assert_eq!(
+        desk.play("X+ 60 SPC+ 30 X- 40 J+ 30 SPC- 20 K+ J- K-"),
+        "X SPC J K"
+    );
+    assert_eq!(desk.play("SPC+ 60 K+ 60 SPC- K-"), "SPC K");
+    assert_eq!(
+        desk.play("SPC+ 190 J+ 60 SPC- J-"),
+        "SPC J",
+        "late, but only for a moment"
+    );
+    assert_eq!(desk.play("M+ 80 A+ 50 M- 40 S+ 60 A- 30 S-"), "M A S");
+    assert_eq!(desk.play("SPC+ 60 J+ 40 K+ 30 SPC- J- K-"), "SPC J K");
+    assert_eq!(desk.play("SPC+ 50 LSFT+ 50 SPC- 30 J LSFT-"), "SPC Shift+J");
+    assert_eq!(desk.play("SPC SPC 100 SPC"), "SPC SPC SPC");
+    assert!(desk.is_clean());
+}
+
+#[test]
+fn space_is_held_for_another_key_on_purpose() {
+    let mut desk = Desk::new(&[SPACE_J, ("SPC+K", PRESS, Action::Remap, "DOWN")]);
+    assert_eq!(desk.play("SPC+ 300 J SPC-"), "calc", "held long enough");
+    assert_eq!(
+        desk.play("SPC+ 60 J+ 50 J- 40 SPC-"),
+        "calc",
+        "pressed in the meantime"
+    );
+    assert_eq!(desk.play("SPC+ 60 J+ 200"), "calc", "both held");
+    assert_eq!(desk.play("J- K+ 500 K+ K- SPC-"), "DOWN DOWN");
+    assert_eq!(desk.play("SPC+ 60 K+ 40 J+ 20 K- J- SPC-"), "DOWN calc");
+    // The timer may be late.
+    desk.play("SPC+ 60 J+");
+    desk.now += Duration::from_millis(201);
+    assert_eq!(desk.play("SPC- J-"), "calc");
+    // What it is not held for comes after it.
+    assert_eq!(desk.play("SPC+ 300 X SPC- X"), "SPC X X");
+    assert_eq!(desk.play("SPC+ 300 J X SPC-"), "calc X", "it was used");
+    assert_eq!(desk.play("SPC+ 300 SPC-"), "SPC");
+    assert!(desk.is_clean());
+}
+
+#[test]
+fn space_that_shows_the_hotkeys_still_types() {
+    let mut desk = Desk::new(&[SPACE_J, ("SPC", When::Hold, Action::Overlay, "")]);
+    assert_eq!(desk.play("SPC+ 60 K+ 40 SPC- K-"), "SPC K");
+    assert_eq!(desk.play("SPC+ 60 J+ 40 SPC- J-"), "SPC J");
+    assert_eq!(
+        desk.play("SPC+ 200 J SPC-"),
+        "overlay true calc overlay false"
+    );
+    assert!(desk.is_clean());
+}
+
+#[test]
+fn an_ordinary_key_joins_the_other_modifiers() {
+    let mut desk = Desk::new(&[
+        ("Ctrl+SPC+J", PRESS, Action::Remap, "DOWN"),
+        ("Shift+CAPS+T", PRESS, Action::Run, "calc"),
+    ]);
+    assert_eq!(
+        desk.play("LCTL+ SPC+ 300 J+ J- C SPC- LCTL-"),
+        "DOWN Ctrl+C"
+    );
+    assert_eq!(desk.play("SPC+ 50 LCTL+ 50 J SPC- LCTL-"), "DOWN");
+    assert_eq!(desk.play("SPC+ 300 LCTL+ J LCTL- SPC-"), "DOWN");
+    assert_eq!(
+        desk.play("LSFT+ CAPS+ T CAPS- LSFT- CAPS+ LSFT+ T"),
+        "calc calc"
+    );
+    assert_eq!(desk.play("LSFT- CAPS-"), "");
+    // They are exact, as always.
+    assert_eq!(desk.play("SPC+ 300 J SPC-"), "SPC J");
+    // Ctrl+Space, and Ctrl let go first.
+    assert_eq!(desk.play("LCTL+ SPC+ 40 LCTL- 40 SPC-"), "Ctrl+SPC");
+    assert_eq!(
+        desk.play("LCTL+ SPC LCTL- LSFT+ SPC LSFT-"),
+        "Ctrl+SPC Shift+SPC"
+    );
+    assert!(desk.is_clean());
+}
+
+#[test]
+fn a_key_held_for_others_keeps_the_modifiers_it_was_pressed_with() {
+    let mut desk = Desk::new(&[
+        ("Ctrl+TAB+1", PRESS, Action::Run, "calc"),
+        ("Win+CAPS+T", PRESS, Action::Run, "notes"),
+        SPACE_J,
+    ]);
+    assert_eq!(desk.play("LCTL+ TAB+ 250 1+ 1- TAB- LCTL-"), "calc");
+    // Those that are let go first still count.
+    assert_eq!(desk.play("LCTL+ TAB+ 250 LCTL- TAB-"), "Ctrl+TAB");
+    assert_eq!(desk.play("LCTL+ TAB+ 250 LCTL- 1+ 1- TAB-"), "Ctrl+TAB 1");
+    assert_eq!(desk.play("LGUI+ CAPS+ 250 LGUI- CAPS-"), "", "no switching");
+    assert!(desk.is_clean());
+
+    // Those that come later do not, and open no menu either.
+    assert_eq!(desk.play("SPC+ 210 LALT+ TAB SPC- LALT-"), "SPC Alt+TAB");
+    assert_eq!(desk.play("SPC+ 210 LSFT+ A SPC- LSFT-"), "SPC Shift+A");
+    assert_eq!(desk.play("SPC+ 210 LGUI+ SPC- LGUI-"), "SPC");
+    assert_eq!(desk.play("SPC+ 210 LSFT+ SPC- A LSFT-"), "SPC Shift+A");
+    // They can still be held for the hotkey.
+    assert_eq!(desk.play("SPC+ 210 LSFT+ LSFT- J SPC-"), "calc");
+    assert!(desk.is_clean());
+}
+
+#[test]
+fn a_modifier_let_go_in_another_app_does_not_come_back() {
+    let mut desk = Desk::new(&[("Ctrl+M", PRESS, Action::Macro, "a{500}b")]);
+    desk.engine.set_app(Some("code.exe".into()));
+    assert_eq!(desk.play("LCTL+ M+"), "");
+    assert_eq!(desk.work(), "'a'");
+    assert!(desk.engine.has_lifted());
+    // An administrator's window comes to the front, and nobody sees Ctrl go up there.
+    desk.engine.set_app(Some("regedit.exe".into()));
+    assert!(!desk.engine.has_lifted());
+    assert_eq!(desk.work(), "'b'");
+    desk.engine.set_app(Some("code.exe".into()));
+    assert_eq!(desk.play("M- X 5000 Y"), "X Y");
+    // It works again as soon as it is pressed again, and its release does no harm.
+    assert_eq!(desk.play("LCTL- LCTL+ X LCTL- X"), "Ctrl+X X");
+    assert!(desk.is_clean());
+}
+
+#[test]
+fn follows_the_app_and_pausing_in_the_middle() {
+    let mut config = config(&[SPACE_J, ("CAPS+T", PRESS, Action::Remap, "ESC")]);
+    let binding = |trigger: &str, value: &str| Binding {
+        trigger: trigger.into(),
+        action: Action::Remap,
+        value: value.into(),
+        when: PRESS,
+        enabled: true,
+    };
+    let profile = |name: &str, bindings| Profile {
+        name: name.into(),
+        apps: vec![name.into()],
+        bindings,
+        ..Profile::default()
+    };
+    config
+        .profiles
+        .push(profile("game", vec![binding("CAPS", "LCTL")]));
+    config
+        .profiles
+        .push(profile("code", vec![binding("CAPS+U", "UP")]));
+    let mut desk = Desk::with(&config);
+    // In the game it acts at once, so there it is not held for others.
+    desk.engine.set_app(Some("game".into()));
+    assert_eq!(desk.play("CAPS+ T CAPS-"), "Ctrl+T");
+    desk.engine.set_app(None);
+    assert_eq!(desk.play("CAPS+ T+"), "ESC");
+    desk.engine.set_app(Some("game".into()));
+    assert_eq!(desk.play("T+ T- CAPS- CAPS+ T CAPS-"), "ESC Ctrl+T");
+
+    // The other way round, what the default profile has it do at once waits.
+    config.profiles[0].bindings = vec![binding("CAPS", "ESC")];
+    let mut desk = Desk::with(&config);
+    desk.engine.set_app(Some("code".into()));
+    assert_eq!(desk.play("CAPS+ 300 U CAPS- CAPS"), "UP ESC");
+
+    let mut desk = Desk::new(&[SPACE_J, CAPS_T]);
+    let paused = Config {
+        paused: true,
+        ..config
+    };
+    desk.play("SPC+ 60 J+");
+    desk.engine.set_profiles(paused.compile().unwrap());
+    assert_eq!(desk.play("J- SPC- CAPS"), "SPC J CAPS");
+    assert!(desk.is_clean());
+    let mut desk = Desk::new(&[SPACE_J, CAPS_T]);
+    desk.play("CAPS+ 300 SPC+ 60");
+    desk.engine.set_resting(true);
+    assert_eq!(desk.play("J T SPC- CAPS-"), "SPC J T");
+    assert!(desk.is_clean());
+}
+
+#[test]
+fn text_shortcuts_and_statistics_see_what_is_typed() {
+    let mut config = config(&[SPACE_J, ("A+S", PRESS, Action::Run, "calc")]);
+    config.snippets = [("so ja", "yes"), ("btw ", "by the way ")]
+        .map(|(typed, text)| Snippet {
+            typed: typed.into(),
+            text: text.into(),
+            enabled: true,
+        })
+        .to_vec();
+    let mut desk = Desk::with(&config);
+    let back = "BSPC ".repeat(4);
+    // `A` waits to see if it is held for others, and completes one all the same.
+    let typed = desk.play("S O SPC+ 50 J+ 50 SPC- J- 20 A+ 50 A-");
+    assert_eq!(typed, format!("S O SPC J {back}'yes'"));
+    assert_eq!(desk.play("B T W SPC"), "B T W BSPC BSPC BSPC 'by the way '");
+    // A hotkey in the middle is not typed.
+    assert_eq!(desk.play("B T SPC+ 300 J SPC- W SPC"), "B T calc W SPC");
+    assert!(desk.is_clean());
+
+    desk.engine.typing.start_counting();
+    desk.play("SPC+ 60 J+ 60 SPC- J- 30 SPC+ 300 J+ 500 J+ J- SPC- SPC");
+    let pressed = |name| desk.engine.typing.pressed(Key::parse(name).unwrap());
+    assert_eq!((pressed("SPC"), pressed("J")), (3, 2));
+}
+
+#[test]
+fn recovers_from_releases_nobody_saw() {
+    let remap = |trigger, value| (trigger, PRESS, Action::Remap, value);
+    let mut desk = Desk::new(&[CAPS_T, SPACE_J, ("F1", PRESS, Action::Run, "help")]);
+    // F1 came up on the lock screen: the next press is not a repeat.
+    assert_eq!(desk.play("F1+ 500 F1+ 5000 F1+"), "help help");
+    desk.play("F1- CAPS+ T+");
+    let now = desk.now;
+    let steps = desk.engine.let_go_of_all(now);
+    desk.carry_out(steps);
+    assert_eq!(desk.play("T"), "T", "Caps Lock is not held any more");
+    assert!(desk.is_clean());
+    desk.play("SPC+ 60 J+");
+    let steps = desk.engine.let_go_of_all(desk.now);
+    desk.carry_out(steps);
+    assert_eq!(desk.play(""), "SPC J", "typed, and no hotkey");
+    assert!(desk.is_clean());
+
+    let mut desk = Desk::new(&[remap("Ctrl+F1", "ESC"), remap("CAPS", "LCTL")]);
+    for held in ["LCTL+ F1+", "CAPS+ F1+", "CAPS+ A+"] {
+        desk.play(held);
+        assert!(!desk.is_clean());
+        let steps = desk.engine.let_go_of_all(desk.now);
+        desk.carry_out(steps);
+        desk.play("");
+        desk.down.remove(&Key::parse("LCTL").unwrap());
+        assert!(desk.is_clean(), "{held}: {:?}", desk.down);
+    }
+    let caps = Key::parse("CAPS").unwrap();
+    desk.play("CAPS+");
+    assert!(desk.engine.holds(Key::parse("LCTL").unwrap()) && !desk.engine.holds(caps));
+}
+
+/// Numbers that look random, the same each time.
+struct Dice(u64);
+
+impl Dice {
+    fn roll(&mut self, sides: usize) -> usize {
+        self.0 = self
+            .0
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        (self.0 >> 33) as usize % sides
+    }
+}
+
+#[test]
+fn no_key_gets_lost_or_stuck_whatever_happens() {
+    const KEYS: [&str; 11] = [
+        "X", "Y", "X", "Y", "J", "T", "SPC", "CAPS", "LCTL", "LSFT", "LGUI",
+    ];
+    let config = config(&[
+        SPACE_J,
+        ("SPC", When::Hold, Action::Remap, "LALT"),
+        ("CAPS+T", PRESS, Action::Remap, "ESC"),
+        ("Ctrl+CAPS+J", PRESS, Action::Macro, "hi"),
+        ("Shift+T", PRESS, Action::Remap, "UP"),
+        ("Ctrl+T", PRESS, Action::Macro, "a{100}b"),
+        ("Win+J", When::Hold, Action::Remap, "LCTL"),
+        ("T", When::Double, Action::Run, "calc"),
+        ("J+T", PRESS, Action::Remap, "DOWN"),
+    ]);
+    let paused = Config {
+        paused: true,
+        ..config.clone()
+    };
+    for seed in 0..3000 {
+        let (mut dice, mut desk) = (Dice(seed), Desk::with(&config));
+        let (mut held, mut typed, mut story) = (Vec::new(), String::new(), Vec::new());
+        for _ in 0..60 {
+            let name = KEYS[dice.roll(KEYS.len())];
+            let word = match dice.roll(40) {
+                0 => {
+                    let next = if dice.roll(2) == 0 { &paused } else { &config };
+                    desk.engine.set_profiles(next.compile().unwrap());
+                    continue;
+                }
+                1 => {
+                    let resting = dice.roll(2) == 0;
+                    desk.engine.set_resting(resting);
+                    continue;
+                }
+                2..6 => {
+                    let done = desk.work();
+                    desk.got.push(done);
+                    continue;
+                }
+                6..18 => (dice.roll(300)).to_string(),
+                _ if held.contains(&name) => {
+                    held.retain(|other| *other != name);
+                    format!("{name}-")
+                }
+                _ => {
+                    held.push(name);
+                    if name == "X" || name == "Y" {
+                        typed += name;
+                    }
+                    format!("{name}+")
+                }
+            };
+            let got = desk.play(&word);
+            story.push(word);
+            desk.got.push(got);
+        }
+        for name in held {
+            story.push(format!("{name}-"));
+            let got = desk.play(&format!("{name}-"));
+            desk.got.push(got);
+        }
+        desk.wait(1000);
+        while !desk.todo.is_empty() {
+            let done = desk.work();
+            desk.got.push(done);
+        }
+        let got = desk.play("");
+        let arrived = got.split(' ').filter_map(|key| key.rsplit('+').next());
+        let arrived: String = arrived.filter(|key| *key == "X" || *key == "Y").collect();
+        let story = || format!("{seed}: {} -> {got}", story.join(" "));
+        assert_eq!(arrived, typed, "{}", story());
+        assert!(desk.is_clean(), "{:?} {}", desk.down, story());
+    }
+}

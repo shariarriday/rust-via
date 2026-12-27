@@ -1,0 +1,300 @@
+//! Watches every key press with a low-level keyboard hook, and carries out what bound
+//! keys do. It all happens on one thread, so everything keeps its order.
+
+use std::cell::{Cell, RefCell};
+use std::sync::mpsc::Sender;
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::{Duration, Instant};
+use std::{mem, ptr, thread};
+
+use windows::Win32::Foundation::HWND;
+use windows::Win32::UI::Accessibility::{HWINEVENTHOOK, SetWinEventHook};
+use windows_sys::Win32::Foundation::{LPARAM, LRESULT, WPARAM};
+use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows_sys::Win32::System::StationsAndDesktops::{
+    GetThreadDesktop, GetUserObjectInformationW, UOI_IO,
+};
+use windows_sys::Win32::System::Threading::GetCurrentThreadId;
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
+    GetAsyncKeyState, MAPVK_VK_TO_VSC_EX, MapVirtualKeyW,
+};
+use windows_sys::Win32::UI::WindowsAndMessaging::{
+    CallNextHookEx, EVENT_SYSTEM_DESKTOPSWITCH, GetMessageW, HC_ACTION, HHOOK, KBDLLHOOKSTRUCT,
+    KillTimer, LLKHF_EXTENDED, LLKHF_INJECTED, MSG, PostThreadMessageW, SetTimer,
+    SetWindowsHookExW, UnhookWindowsHookEx, WH_KEYBOARD_LL, WINEVENT_OUTOFCONTEXT, WM_APP,
+    WM_KEYDOWN, WM_SYSKEYDOWN, WM_TIMER,
+};
+use windows_sys::core::BOOL;
+
+use super::Output;
+use crate::device::Connection;
+use crate::engine::{Engine, Press, Step};
+use crate::keys::Key;
+use crate::lock;
+use crate::platform::line::Line;
+use crate::platform::{Problem, dispatch};
+use crate::worker::Task;
+
+/// Milliseconds until the hook is put in place anew, and until the next try when it
+/// could not be.
+const RENEW: u32 = 60_000;
+const RETRY: u32 = 1_000;
+/// After so many tries it is renewed although a key seems to be down. Some keys, such as
+/// the one that switches to Japanese, look like that for ever.
+const TRIES: u32 = 30;
+/// How often to look whether a macro has ended that modifiers were let go for.
+const LOOK: Duration = Duration::from_millis(200);
+
+struct Hook {
+    engine: Arc<Mutex<Engine>>,
+    later: Sender<Task>,
+}
+
+static HOOK: OnceLock<Hook> = OnceLock::new();
+
+thread_local! {
+    /// Wakes the hook's thread when a key is due, once it was needed.
+    static TIMER: Cell<usize> = const { Cell::new(0) };
+    static LINE: RefCell<Line> = RefCell::default();
+    /// Windows may tell about a key while others are being typed.
+    static TYPING: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Watches every key press, carrying out what bound keys do.
+pub fn watch_keys(
+    engine: Arc<Mutex<Engine>>,
+    _keyboard: Arc<Connection>,
+    later: Sender<Task>,
+    problem: Problem,
+) -> Output {
+    if HOOK.set(Hook { engine, later }).is_ok() {
+        thread::spawn(move || match install() {
+            Some(hook) => watch(hook),
+            None => {
+                *lock(&problem) =
+                    Some("Key bindings are off: Windows refused to report key presses.".into());
+            }
+        });
+    }
+    Output
+}
+
+fn install() -> Option<HHOOK> {
+    // SAFETY: the hook procedure has the required signature. It only runs while the
+    // thread that calls this waits for messages.
+    let hook = unsafe {
+        let module = GetModuleHandleW(ptr::null());
+        SetWindowsHookExW(WH_KEYBOARD_LL, Some(on_key), module, 0)
+    };
+    (!hook.is_null()).then_some(hook)
+}
+
+fn watch(mut hook: HHOOK) {
+    // SAFETY: the usual message loop. The timer and the event hook belong to this
+    // thread, and both procedures have the required signature.
+    unsafe {
+        let mut tries = 0;
+        let renewal = SetTimer(ptr::null_mut(), 0, RENEW, None);
+        let switch = EVENT_SYSTEM_DESKTOPSWITCH;
+        let proc = Some(on_desktop_switch as _);
+        SetWinEventHook(switch, switch, None, proc, 0, 0, WINEVENT_OUTOFCONTEXT);
+        let mut msg: MSG = mem::zeroed();
+        while GetMessageW(&mut msg, ptr::null_mut(), 0, 0) > 0 {
+            match msg.message {
+                WM_APP => type_on(),
+                WM_TIMER if msg.wParam == renewal => {
+                    let renewed = renew(&mut hook, tries >= TRIES);
+                    tries = if renewed { 0 } else { tries + 1 };
+                    let next = if renewed { RENEW } else { RETRY };
+                    SetTimer(ptr::null_mut(), renewal, next, None);
+                }
+                WM_TIMER => on_time(),
+                _ => {}
+            }
+        }
+    }
+}
+
+/// Windows drops a hook that once took too long, without a word. So a new one takes its
+/// place now and then. This thread hears about keys only while it waits for messages, so
+/// none gets past both hooks, and none is seen by both.
+fn renew(hook: &mut HHOOK, at_any_rate: bool) -> bool {
+    // A key that went down unseen has to come up first: its repeats would look new.
+    if is_typing() || !at_any_rate && unseen_key_is_down() {
+        return false;
+    }
+    let Some(new) = install() else { return false };
+    // SAFETY: the old one is used nowhere else.
+    if unsafe { UnhookWindowsHookEx(mem::replace(hook, new)) } == 0 {
+        // It was gone already, and with it whatever happened to the keys held then.
+        let_go_of_all();
+    }
+    true
+}
+
+/// Whether a key is down that the engine knows nothing about.
+fn unseen_key_is_down() -> bool {
+    // Without the mouse buttons, and without Shift, Ctrl and Alt of either side.
+    let keys = (0x08..0xFF).filter(|vk| !(0x10..=0x12).contains(vk));
+    // SAFETY: a plain query; the high bit is set while the key is down.
+    let down: Vec<i32> = keys
+        .filter(|&vk| unsafe { GetAsyncKeyState(vk) } < 0)
+        .collect();
+    let Some(hook) = HOOK.get() else { return false };
+    let engine = lock(&hook.engine);
+    down.into_iter().any(|vk| {
+        // SAFETY: a plain query.
+        let code = unsafe { MapVirtualKeyW(vk as u32, MAPVK_VK_TO_VSC_EX) };
+        !Key::from_scan_code(code as u16).is_some_and(|key| engine.holds(key))
+    })
+}
+
+/// Whether Windows thinks a modifier key is down.
+fn is_down(key: Key) -> bool {
+    // Virtual keys of LCtrl, LShift, LAlt, LWin, RCtrl, RShift, RAlt and RWin.
+    const VK: [i32; 8] = [0xA2, 0xA0, 0xA4, 0x5B, 0xA3, 0xA1, 0xA5, 0x5C];
+    let vk = key.0.checked_sub(0xE0).and_then(|i| VK.get(usize::from(i)));
+    // SAFETY: a plain query; the high bit is set while the key is down.
+    vk.is_some_and(|&vk| unsafe { GetAsyncKeyState(vk) } < 0)
+}
+
+/// Whether this app's desktop has the keyboard now, and not the lock screen or a question
+/// for the administrator. Elsewhere, letting go of keys has no effect.
+fn is_on_screen() -> bool {
+    let mut on_screen: BOOL = 1;
+    // SAFETY: the desktop of this very thread, whose handle nobody has to close. The
+    // answer is a BOOL, and stays as it is when there is none.
+    unsafe {
+        GetUserObjectInformationW(
+            GetThreadDesktop(GetCurrentThreadId()),
+            UOI_IO,
+            (&raw mut on_screen).cast(),
+            size_of::<BOOL>() as u32,
+            ptr::null_mut(),
+        );
+    }
+    on_screen != 0
+}
+
+/// The lock screen came or went, or a question for the administrator: keys that are let
+/// go there go unseen.
+unsafe extern "system" fn on_desktop_switch(
+    _: HWINEVENTHOOK,
+    _: u32,
+    _: HWND,
+    _: i32,
+    _: i32,
+    _: u32,
+    _: u32,
+) {
+    if is_on_screen() {
+        let_go_of_all();
+    }
+}
+
+fn let_go_of_all() {
+    let Some(hook) = HOOK.get() else { return };
+    let steps = lock(&hook.engine).let_go_of_all(Instant::now());
+    carry_out(steps);
+}
+
+fn carry_out(steps: Vec<Step>) {
+    LINE.with_borrow_mut(|line| line.add(steps));
+    type_on();
+}
+
+/// Types a few keys. Longer texts go on after the keys that were pressed meanwhile were
+/// heard, so that Windows never waits for long.
+fn type_on() {
+    let Some(hook) = HOOK.get() else { return };
+    if TYPING.replace(true) {
+        return;
+    }
+    let few = LINE.with_borrow_mut(Line::take);
+    dispatch(few, &mut Output, &hook.later);
+    TYPING.set(false);
+    if is_typing() {
+        // SAFETY: only posts a message to this thread.
+        unsafe { PostThreadMessageW(GetCurrentThreadId(), WM_APP, 0, 0) };
+    }
+}
+
+/// Whether what comes next has to wait for its turn.
+fn is_typing() -> bool {
+    TYPING.get() || !LINE.with_borrow(Line::is_empty)
+}
+
+/// Calls `on_time` when a key that is held has to be decided about. It runs on
+/// the hook's own thread, so it cannot get in the way of the next key.
+fn set_timer(deadline: Instant) {
+    let ms = deadline
+        .saturating_duration_since(Instant::now())
+        .as_millis() as u32;
+    // SAFETY: a timer without a window or a procedure: it only posts WM_TIMER to
+    // this thread. Passing its id again moves it.
+    TIMER.set(unsafe { SetTimer(ptr::null_mut(), TIMER.get(), ms + 1, None) });
+}
+
+/// When something is due without another key.
+fn next_look(engine: &Engine) -> Option<Instant> {
+    let macros = engine.has_lifted().then(|| Instant::now() + LOOK);
+    engine.deadline().into_iter().chain(macros).min()
+}
+
+fn on_time() {
+    let Some(hook) = HOOK.get() else { return };
+    let steps = lock(&hook.engine).on_time(Instant::now());
+    carry_out(steps);
+    let next = next_look(&lock(&hook.engine));
+    match next {
+        Some(next) => set_timer(next),
+        // SAFETY: stops this thread's own timer.
+        None => _ = unsafe { KillTimer(ptr::null_mut(), TIMER.take()) },
+    }
+}
+
+/// Handles a key press. `false` lets it through.
+fn handle(info: &KBDLLHOOKSTRUCT, down: bool) -> bool {
+    let extended = match info.flags & LLKHF_EXTENDED {
+        0 => 0,
+        _ => 0xE000,
+    };
+    let key = Key::from_scan_code(info.scanCode as u16 | extended);
+    let (Some(hook), Some(key)) = (HOOK.get(), key) else {
+        return false;
+    };
+    let (steps, next) = {
+        let mut engine = lock(&hook.engine);
+        // While something waits to be typed, Windows does not know yet what is down.
+        if down && !is_typing() {
+            engine.forget_released(is_down);
+        }
+        let steps = engine.on_key(key, down, Instant::now());
+        (steps, next_look(&engine))
+    };
+    if let Some(next) = next {
+        set_timer(next);
+    }
+    let itself = || {
+        let press = if down { Press::Down } else { Press::Up };
+        vec![Step::Key(key, press)]
+    };
+    let steps = steps.or_else(|| is_typing().then(itself));
+    let handled = steps.is_some();
+    carry_out(steps.unwrap_or_default());
+    handled
+}
+
+unsafe extern "system" fn on_key(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    if code == HC_ACTION as i32 {
+        // SAFETY: for HC_ACTION, `lparam` points at a KBDLLHOOKSTRUCT.
+        let info = unsafe { &*(lparam as *const KBDLLHOOKSTRUCT) };
+        let down = matches!(wparam as u32, WM_KEYDOWN | WM_SYSKEYDOWN);
+        // Typed by software, including this app: let it through untouched.
+        if info.flags & LLKHF_INJECTED == 0 && handle(info, down) {
+            return 1;
+        }
+    }
+    // SAFETY: passes the event on unchanged, as the hook chain requires.
+    unsafe { CallNextHookEx(ptr::null_mut(), code, wparam, lparam) }
+}

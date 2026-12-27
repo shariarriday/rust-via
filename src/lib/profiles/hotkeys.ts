@@ -1,3 +1,4 @@
+import { BASIC_KEYCODES } from '$lib/keycodes/basic';
 import { describeBinding, type References } from './actions';
 import type { Binding, Profile, When } from './model';
 
@@ -19,18 +20,36 @@ const MODIFIERS: Readonly<Record<string, string>> = {
   cmd: 'win',
 };
 
-/** The same keys written differently, such as `shift+CTRL+KC_A`, come out the same. */
-export function sameKeys(trigger: string): string {
-  const parts = trigger
-    .toLowerCase()
-    .split('+')
-    .map((part) => part.trim().replace(/^kc_/, ''));
-  const key = parts.pop() ?? '';
-  return [...parts.map((part) => MODIFIERS[part] ?? part).sort(), key].join('+');
+const bare = (name: string) => name.trim().toLowerCase().replace(/^kc_/, '');
+
+/** Long names of keys and their short one, such as `space` and `spc`. */
+const SHORT = new Map(
+  BASIC_KEYCODES.flatMap(({ name, aliases }) => aliases.map((alias) => [bare(alias), bare(name)])),
+);
+
+/** The keys of a trigger, however they are written: `shift+CTRL+KC_A` is `ctrl`, `shift`, `a`. */
+function parts(trigger: string): string[] {
+  const names = trigger.split('+').map(bare);
+  const key = names.pop() ?? '';
+  const held = names.map((name) => MODIFIERS[name] ?? SHORT.get(name) ?? name).sort();
+  return [...held, SHORT.get(key) ?? key];
 }
 
-/** The key of a shortcut without its modifiers, such as `f1`. */
-export const keyOf = (trigger: string): string => sameKeys(trigger).split('+').at(-1) ?? '';
+/** The same keys written differently come out the same. */
+export const sameKeys = (trigger: string): string => parts(trigger).join('+');
+
+/** The key of a shortcut without those held for it, such as `f1`. */
+export const keyOf = (trigger: string): string => parts(trigger).at(-1) ?? '';
+
+/** The keys of a shortcut but Ctrl, Shift, Alt and Win: `caps` and `t` for `Ctrl+CAPS+T`. */
+export const ordinaryKeys = (trigger: string): string[] =>
+  parts(trigger).filter((name) => !['ctrl', 'shift', 'alt', 'win'].includes(name));
+
+/** What is held for `Ctrl+CAPS+T` is `Ctrl+CAPS`; null without such an ordinary key. */
+function heldFor(trigger: string): string | null {
+  const held = parts(trigger).slice(0, -1);
+  return ordinaryKeys(held.join('+')).some(Boolean) ? sameKeys(held.join('+')) : null;
+}
 
 /** Short enough for a keycap. */
 const HOW: Readonly<Record<When, string>> = { press: '', tap: '', hold: 'Hold: ', double: '2×: ' };
@@ -45,12 +64,36 @@ export function hotkeysNow(profiles: readonly Profile[], name: string | null): B
   const own = profiles.find((profile) => profile.name === name && profile.apps.length > 0);
   const general = profiles.find((profile) => profile.apps.length === 0);
   const taken = new Set(used(own).map(({ trigger }) => sameKeys(trigger)));
-  return [...used(own), ...used(general).filter(({ trigger }) => !taken.has(sameKeys(trigger)))];
+  const atOnce = new Set(
+    used(own)
+      .filter(actsAtOnce)
+      .map(({ trigger }) => sameKeys(trigger)),
+  );
+  const works = ({ trigger }: Binding) =>
+    !taken.has(sameKeys(trigger)) && !atOnce.has(heldFor(trigger) ?? '');
+  return [...used(own), ...used(general).filter(works)];
 }
+
+const actsAtOnce = ({ when }: Binding) => when === 'press';
 
 /** Whether one key can tell the two apart, by how it is pressed. */
 const apart = (a: Binding, b: Binding) =>
   a.when !== b.when && a.when !== 'press' && b.when !== 'press';
+
+/** Why a hotkey cannot work together with the others of its profile, if so. */
+function clash(binding: Binding, others: readonly Binding[]): string | null {
+  const keys = sameKeys(binding.trigger);
+  const same = others.filter((other) => sameKeys(other.trigger) === keys && !apart(other, binding));
+  if (same.some(({ when }) => when === binding.when)) return 'Used twice in this profile';
+  if (same.length)
+    return 'Also tapped, held or double-tapped in this profile, so "Pressed" cannot be told apart';
+  if (actsAtOnce(binding) && others.some(({ trigger }) => heldFor(trigger) === keys))
+    return 'Also held for other keys in this profile, so "Pressed" cannot be told apart';
+  const held = heldFor(binding.trigger);
+  if (held && others.some((other) => actsAtOnce(other) && sameKeys(other.trigger) === held))
+    return `${held.toUpperCase()} is "Pressed" in this profile, so it cannot be held for another key`;
+  return null;
+}
 
 /** Every hotkey of every profile, and which of them get in each other's way. */
 export function listHotkeys(profiles: readonly Profile[]): Hotkey[] {
@@ -60,23 +103,16 @@ export function listHotkeys(profiles: readonly Profile[]): Hotkey[] {
   return all.map((hotkey) => {
     const { profile, binding } = hotkey;
     const keys = sameKeys(binding.trigger);
-    const rivals = all.filter(
-      (other) =>
-        other.binding !== binding &&
-        other.binding.enabled &&
-        sameKeys(other.binding.trigger) === keys,
-    );
     if (!keys || !binding.enabled) return { ...hotkey, note: null };
-    const clashes = rivals.filter(
-      (other) => other.profile === profile && !apart(other.binding, binding),
+    const rivals = all.filter((other) => other.binding !== binding && other.binding.enabled);
+    const text = clash(
+      binding,
+      rivals.filter((other) => other.profile === profile).map((other) => other.binding),
     );
-    if (clashes.length) {
-      const text = clashes.some((other) => other.binding.when === binding.when)
-        ? 'Used twice in this profile'
-        : 'Also tapped, held or double-tapped in this profile, so "Pressed" cannot be told apart';
-      return { ...hotkey, note: { text, clash: true } };
-    }
-    const general = rivals.find((other) => other.profile.apps.length === 0);
+    if (text) return { ...hotkey, note: { text, clash: true } };
+    const general = rivals.find(
+      (other) => other.profile.apps.length === 0 && sameKeys(other.binding.trigger) === keys,
+    );
     return {
       ...hotkey,
       note:

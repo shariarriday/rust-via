@@ -12,14 +12,16 @@ use windows_sys::Win32::System::Threading::{
 };
 use windows_sys::Win32::UI::Shell::ShellExecuteW;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    EnumWindows, GW_OWNER, GetForegroundWindow, GetWindow, GetWindowRect, GetWindowTextLengthW,
-    GetWindowThreadProcessId, IsIconic, IsWindowVisible, IsZoomed, SW_MAXIMIZE, SW_MINIMIZE,
-    SW_RESTORE, SW_SHOWNORMAL, SWP_NOACTIVATE, SWP_NOZORDER, SetForegroundWindow, SetWindowPos,
-    ShowWindow,
+    EnumWindows, FindWindowExW, GW_OWNER, GetForegroundWindow, GetWindow, GetWindowRect,
+    GetWindowTextLengthW, GetWindowTextW, GetWindowThreadProcessId, IsIconic, IsWindowVisible,
+    IsZoomed, SW_MAXIMIZE, SW_MINIMIZE, SW_RESTORE, SW_SHOWNORMAL, SWP_NOACTIVATE, SWP_NOZORDER,
+    SetForegroundWindow, SetWindowPos, ShowWindow,
 };
+use windows_sys::w;
 
 use super::{Output, screens};
 use crate::actions::Move;
+use crate::platform::store_apps::{self, Owned};
 use crate::platform::{Area, destination};
 use crate::profiles::app_id;
 
@@ -42,8 +44,41 @@ impl Foreground {
     }
 }
 
-/// The program file name of a window.
+/// The program file name of a window. For a Store app that is the app itself.
 pub(super) fn program(window: HWND) -> Option<String> {
+    let owner = owner(window)?;
+    if !store_apps::is_frame(&owner) {
+        return Some(owner);
+    }
+    let [inside, loose] = [window, ptr::null_mut()].map(store_app_windows);
+    store_apps::content(&title(window), &inside, &loose)
+}
+
+/// The own windows of Store apps in a frame, or those in none.
+fn store_app_windows(frame: HWND) -> Vec<Owned> {
+    let mut found = Vec::new();
+    let mut last = ptr::null_mut();
+    loop {
+        let class = w!("Windows.UI.Core.CoreWindow");
+        // SAFETY: a plain query with a constant string. It ends when `last` is gone.
+        last = unsafe { FindWindowExW(frame, last, class, ptr::null()) };
+        if last.is_null() {
+            return found;
+        }
+        let title = title(last);
+        found.extend(owner(last).map(|program| Owned { program, title }));
+    }
+}
+
+fn title(window: HWND) -> String {
+    let mut text = [0u16; 256];
+    // SAFETY: the buffer and its length match.
+    let len = unsafe { GetWindowTextW(window, text.as_mut_ptr(), text.len() as i32) };
+    String::from_utf16_lossy(&text[..len.max(0) as usize])
+}
+
+/// The program file name of the process that made a window.
+fn owner(window: HWND) -> Option<String> {
     if window.is_null() {
         return None;
     }

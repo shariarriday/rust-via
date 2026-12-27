@@ -8,7 +8,8 @@ definition. It is not affiliated with the VIA project.
   to the keyboard over USB. Keyboard configuration works offline.
 - **Per-app profiles and hotkeys:** remap keys, play macros, open apps, move windows, set the volume
   and switch the lighting, depending on the app in front. One key can do three things: tapped, held
-  and double-tapped. Hold a key to see all your hotkeys on a picture of the keyboard.
+  and double-tapped. Any key can be a modifier: hold Caps Lock or Space and press another key, such as
+  `CAPS+T`. Fast typing does not set it off. Hold a key to see all your hotkeys on a picture of the keyboard.
 - **Text shortcuts:** type `;mail` in any app and your address takes its place.
 - **Routines:** a macro can do things as well as type: `{do open zoom}{800}{do window left}`. _Add action_
   writes it for you.
@@ -72,7 +73,7 @@ case and `.exe`, so the same profile works on Windows and Linux.
 
 Each key binding has a trigger, a way to press it, and an action. A trigger is a key or a shortcut such as
 `Ctrl+Shift+F1` or `CAPS`. You can record it, or type QMK key names (with or without `KC_`) and the
-modifiers `Ctrl`, `Shift`, `Alt` and `Win`. It acts when _pressed_, or only when _tapped_, _held_ or
+modifiers `Ctrl`, `Shift`, `Alt` and `Win`. One ordinary key can join them: `CAPS+T`, `SPACE+J`. It acts when _pressed_, or only when _tapped_, _held_ or
 _double-tapped_: Caps Lock can be Esc when tapped and Ctrl when held. The actions are:
 
 | Action                  | Value                                                              | Example             |

@@ -52,6 +52,16 @@ impl Typing {
         self.counts.fix
     }
 
+    #[cfg(test)]
+    pub fn start_counting(&mut self) {
+        self.counts.enabled = true;
+    }
+
+    #[cfg(test)]
+    pub fn pressed(&self, key: Key) -> u64 {
+        self.counts.presses.get(&key.0).copied().unwrap_or_default()
+    }
+
     /// Notes a key going down or up. Repeats of a held key are not presses. Says
     /// whether it is a second press that nobody made, and should go nowhere.
     pub fn note(&mut self, key: Key, down: bool, now: Instant) -> bool {

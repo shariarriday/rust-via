@@ -36,13 +36,14 @@ const controls = {
 };
 
 describe('triggerFromEvent', () => {
-  const press = (code: string, mods: KeyboardEventInit = {}) =>
-    triggerFromEvent(new KeyboardEvent('keydown', { code, ...mods }));
+  const press = (code: string, mods: KeyboardEventInit = {}, held?: string) =>
+    triggerFromEvent(new KeyboardEvent('keydown', { code, ...mods }), held);
 
   it('names keys and shortcuts', () => {
     expect(press('KeyA')).toBe('A');
     expect(press('F1', { ctrlKey: true, shiftKey: true })).toBe('Ctrl+Shift+F1');
     expect(press('Enter', { altKey: true, metaKey: true })).toBe('Alt+Win+ENT');
+    expect(press('KeyT', { ctrlKey: true }, 'CAPS')).toBe('Ctrl+CAPS+T');
   });
 
   it('waits for a key that is not a modifier', () => {

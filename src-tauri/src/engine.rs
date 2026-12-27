@@ -3,17 +3,23 @@
 //! out the steps.
 
 use std::collections::HashMap;
+use std::mem;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use crate::actions::Act;
 use crate::color::Rgb;
 use crate::keys::{Key, Mods};
 use crate::macros::Fill;
-use crate::profiles::{Bound, Compiled, Front, Gestures, Setting};
+use crate::profiles::{Bound, Combo, Compiled, Front, Gestures, Setting};
 use crate::rules::Rules;
 use crate::screen::ScreenSettings;
 use crate::snippets::Typed;
 use crate::typing::Typing;
+
+/// A held key repeats at least this often, until another key is pressed. It never
+/// starts again after a longer break.
+const REPEATS: Duration = Duration::from_secs(3);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Press {
@@ -37,6 +43,8 @@ pub enum Step {
     Mask,
     /// Steps that take time, for the worker: the key handler must not wait.
     Later(Vec<Step>),
+    /// Does nothing. As long as it exists, the engine knows that its macro still plays.
+    Playing(Arc<()>),
 }
 
 /// What watching the keys is for.
@@ -48,10 +56,15 @@ pub enum Watch {
 }
 
 /// What became of a key that is held down.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 enum Held {
+    /// The computer has it as it is, and gets its release, too.
     Passed,
     Remapped(Key),
+    /// Remapped by a shortcut, whose modifiers stay away as long as it is held.
+    Alone(Key),
+    /// A modifier the user holds, let go for the computer. See `lift`.
+    Lifted(Key),
     Swallowed,
     /// Shows the hotkeys until it is let go.
     Overlay,
@@ -59,17 +72,56 @@ enum Held {
     Undecided,
 }
 
-/// A key that does something else when tapped, held or tapped twice, until it is
-/// clear which of them it is. There is one at most: another key decides it.
+/// A key that does something else when tapped, held, tapped twice or held for others,
+/// until it is clear which of them it is. There is one at most: another key decides
+/// it, or waits with it.
 #[derive(Debug)]
 struct Waiting {
     key: Key,
     gestures: Gestures,
+    /// Hotkeys use it as a modifier.
+    leads: bool,
+    /// The modifiers held when it went down.
+    with: Vec<Key>,
     /// Let go once: a second tap may follow.
     tapped: bool,
     /// Decided by then, whatever happens.
     until: Instant,
+    /// Other keys that went down or up meanwhile, and when.
+    then: Vec<(Key, bool, Instant)>,
 }
+
+impl Waiting {
+    /// While typing fast, the next key often goes down before this one is up.
+    fn is_careful(&self) -> bool {
+        self.leads && self.key.is_for_typing()
+    }
+}
+
+/// What another key says about the one that is waiting.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Verdict {
+    /// The two may belong together: it waits, too.
+    Wait,
+    Held,
+    /// It is what it always was.
+    Typed,
+}
+
+/// A key that is held like a modifier.
+#[derive(Debug)]
+struct Leader {
+    key: Key,
+    /// What it does when let go without another key.
+    tap: Option<Bound>,
+    /// The modifiers held when it went down. Later ones are for something else.
+    with: Vec<Key>,
+    /// It has done something by now, so letting go does nothing more.
+    used: bool,
+}
+
+/// Starts, or does at once, what a key is bound to.
+type Does = fn(&mut Engine, Key, Option<&Bound>, Instant) -> Vec<Step>;
 
 #[derive(Debug, Default)]
 pub struct Engine {
@@ -79,7 +131,12 @@ pub struct Engine {
     /// the keyboard shows its own lighting, so it can be edited and recorded.
     resting: bool,
     held: HashMap<Key, Held>,
+    /// When each key last went down, or repeated.
+    downs: HashMap<Key, Instant>,
     waiting: Option<Waiting>,
+    leaders: Vec<Leader>,
+    /// Shared with the macros that still play without the modifiers held for them.
+    playing: Arc<()>,
     pub typing: Typing,
     typed: Typed,
 }
@@ -91,6 +148,11 @@ impl Engine {
 
     /// Sets the app in front.
     pub fn set_app(&mut self, app: Option<String>) {
+        if self.front.app != app {
+            // The window of an administrator does not tell when they are let go. Better
+            // they have to be pressed again than that they come back for good.
+            self.held.retain(|_, held| !matches!(held, Held::Lifted(_)));
+        }
         self.front.app = app;
         self.typed.forget();
     }
@@ -187,6 +249,8 @@ impl Engine {
             };
             seen.modifier().is_none() || is_down(seen)
         });
+        self.leaders
+            .retain(|leader| self.held.contains_key(&leader.key));
     }
 
     /// Forgets every held key, such as when the keyboard is taken over or let go.
@@ -194,43 +258,56 @@ impl Engine {
     pub fn forget_held(&mut self) {
         self.held.clear();
         self.waiting = None;
+        self.leaders.clear();
+    }
+
+    /// Lets go of every key: they came up where nobody saw it.
+    #[cfg(any(windows, test))]
+    pub fn let_go_of_all(&mut self, now: Instant) -> Vec<Step> {
+        self.leaders.clear();
+        let mut steps = Vec::new();
+        while self.waiting.is_some() {
+            steps.extend(self.decide(true, now));
+        }
+        let mut keys: Vec<Key> = self.held.keys().copied().collect();
+        // Modifiers first, or they would come back after what they were lifted for.
+        let is_modifier = |key: &Key| {
+            let held = self.held[key];
+            let seen = held.seen_as(*key).or(held.lifted(*key));
+            seen.is_some_and(|seen| seen.modifier().is_some())
+        };
+        keys.sort_by_key(|key| (!is_modifier(key), *key));
+        for key in keys {
+            let up = || vec![Step::Key(key, Press::Up)];
+            steps.extend(self.release(key, now).unwrap_or_else(up));
+        }
+        steps
+    }
+
+    /// Whether the computer has this key down as far as the engine knows.
+    #[cfg(any(windows, test))]
+    pub fn holds(&self, key: Key) -> bool {
+        self.held
+            .iter()
+            .any(|(&pressed, held)| held.seen_as(pressed) == Some(key))
     }
 
     /// Handles a key going down (again, when held) or up. `None` lets it through
     /// unchanged; otherwise it is blocked and the steps run in its place.
     pub fn on_key(&mut self, key: Key, down: bool, now: Instant) -> Option<Vec<Step>> {
+        let missed = match down && self.missed_release(key, now) {
+            true => self.handle(key, false, now).unwrap_or_default(),
+            false => Vec::new(),
+        };
         let another = down && !self.held.contains_key(&key);
         let twice = (another || !down) && self.typing.note(key, down, now);
         if twice && !self.profiles.paused {
             self.held.insert(key, Held::Swallowed);
-            return Some(Vec::new());
+            return Some(missed);
         }
-        let decided = match &self.waiting {
-            Some(waiting) if now >= waiting.until || (another && waiting.key != key) => {
-                self.decide()
-            }
-            _ => Vec::new(),
-        };
-        let own = match down {
-            true => self.press(key, now),
-            false => self.release(key, now),
-        };
-        if decided.is_empty() {
-            return own;
-        }
-        // What was decided goes first, so this key has to follow it, not pass by.
-        let own = own.unwrap_or_else(|| {
-            let press = match (down, another) {
-                (false, _) => Press::Up,
-                (true, false) => Press::Repeat,
-                (true, true) => {
-                    self.held.insert(key, Held::Remapped(key));
-                    Press::Down
-                }
-            };
-            vec![Step::Key(key, press)]
-        });
-        Some([decided, own].concat())
+        let press = self.kind(key, down);
+        let own = self.handle(key, down, now);
+        after(missed, own, key, press)
     }
 
     /// When to call `on_time`, unless another key comes first.
@@ -238,174 +315,496 @@ impl Engine {
         self.waiting.as_ref().map(|waiting| waiting.until)
     }
 
+    /// Whether modifiers are to be pressed again as soon as nothing goes without them.
+    #[cfg(any(windows, test))]
+    pub fn has_lifted(&self) -> bool {
+        !self.modifiers(Held::lifted).is_empty()
+    }
+
     /// Decides about a key that has been held, or let go, for long enough.
     pub fn on_time(&mut self, now: Instant) -> Vec<Step> {
-        match self.deadline() {
-            Some(until) if now >= until => self.decide(),
-            _ => Vec::new(),
+        let mut steps = self.restore();
+        steps.extend(self.due(now));
+        steps
+    }
+
+    /// Whether a key that counts as held goes down anew, instead of repeating.
+    fn missed_release(&mut self, key: Key, now: Instant) -> bool {
+        let last = self.downs.insert(key, now);
+        let long_ago = last.is_some_and(|at| now.saturating_duration_since(at) > REPEATS);
+        long_ago && self.held.contains_key(&key)
+    }
+
+    fn kind(&self, key: Key, down: bool) -> Press {
+        match (down, self.held.contains_key(&key)) {
+            (false, _) => Press::Up,
+            (true, true) => Press::Repeat,
+            (true, false) => Press::Down,
         }
     }
 
+    fn handle(&mut self, key: Key, down: bool, now: Instant) -> Option<Vec<Step>> {
+        let press = self.kind(key, down);
+        // A modifier that is let go now must not come back first.
+        let mut steps = match self.held.get(&key) {
+            Some(Held::Lifted(_)) => Vec::new(),
+            _ => self.restore(),
+        };
+        steps.extend(self.due(now));
+        while let Some(verdict) = self.weigh(key, press) {
+            if verdict == Verdict::Wait {
+                steps.extend(self.put_off(key, press, now));
+                return Some(steps);
+            }
+            steps.extend(self.decide(verdict == Verdict::Typed, now));
+        }
+        match press {
+            // They went down first, so they come first.
+            Press::Down if key.modifier().is_none() && self.together(key).is_none() => {
+                steps.extend(self.give_up_leading(now, |_| true));
+            }
+            Press::Up => {
+                steps.extend(self.give_up_leading(now, |leader| leader.with.contains(&key)));
+            }
+            _ => {}
+        }
+        let own = match press {
+            Press::Up => self.release(key, now),
+            _ => self.press(key, now),
+        };
+        after(steps, own, key, press)
+    }
+
+    fn due(&mut self, now: Instant) -> Vec<Step> {
+        let mut steps = Vec::new();
+        while self.deadline().is_some_and(|until| now >= until) {
+            steps.extend(self.decide(false, now));
+        }
+        steps
+    }
+
+    /// What a key means for another one that is waiting, if anything.
+    fn weigh(&self, key: Key, press: Press) -> Option<Verdict> {
+        let waiting = self.waiting.as_ref().filter(|waiting| waiting.key != key)?;
+        let modifier = key.modifier().is_some();
+        match press {
+            Press::Repeat => None,
+            Press::Up => match self.held.get(&key)? {
+                Held::Undecided => Some(Verdict::Wait),
+                // Held for this one, so this one must not come after its release.
+                _ => (waiting.is_careful() && modifier).then_some(Verdict::Typed),
+            },
+            Press::Down if waiting.tapped || !waiting.leads => Some(Verdict::Held),
+            Press::Down => {
+                let others = waiting
+                    .then
+                    .iter()
+                    .any(|(key, ..)| key.modifier().is_none());
+                let meant = waiting.gestures.hold.is_some() || self.pairs(waiting.key, key);
+                Some(match modifier || others || meant {
+                    true => Verdict::Wait,
+                    false => Verdict::Typed,
+                })
+            }
+        }
+    }
+
+    /// Has a key wait together with the one that is waiting, unless it settles things.
+    fn put_off(&mut self, key: Key, press: Press, now: Instant) -> Vec<Step> {
+        let Some(waiting) = &mut self.waiting else {
+            return Vec::new();
+        };
+        waiting.then.push((key, press != Press::Up, now));
+        match press {
+            Press::Up => _ = self.held.remove(&key),
+            _ => _ = self.held.insert(key, Held::Undecided),
+        }
+        if key.modifier().is_some() {
+            return Vec::new();
+        }
+        // Pressed and let go while the other one is held: nobody types like that.
+        if press == Press::Up || !waiting.is_careful() {
+            return self.decide(false, now);
+        }
+        // Until then, the two may only overlap.
+        waiting.until = now + self.profiles.tap_time;
+        Vec::new()
+    }
+
+    /// Ends the waiting: the key was tapped, or it is held. While `typed`, it is what
+    /// it would be when tapped. What waited with it follows.
+    fn decide(&mut self, typed: bool, now: Instant) -> Vec<Step> {
+        let Some(waiting) = self.waiting.take() else {
+            return Vec::new();
+        };
+        let (key, Gestures { tap, mut hold, .. }) = (waiting.key, waiting.gestures);
+        let mut steps = if waiting.tapped {
+            self.tap(key, tap.as_ref(), now)
+        } else if typed {
+            self.begin(key, tap.as_ref(), now)
+        } else if waiting.leads {
+            // Held for another key, it does nothing else, or a quick press would do both.
+            // As Ctrl or the like it may be for more keys to come.
+            let modifier =
+                |bound: &Bound| matches!(bound, Bound::Remap(to) if to.modifier().is_some());
+            if waiting
+                .then
+                .iter()
+                .any(|(other, ..)| self.pairs(key, *other))
+            {
+                hold = hold.filter(modifier);
+            }
+            let (with, used) = (waiting.with, hold.is_some());
+            self.leaders.push(Leader {
+                key,
+                tap,
+                with,
+                used,
+            });
+            self.held.insert(key, Held::Swallowed);
+            hold.map_or(Vec::new(), |hold| self.begin(key, Some(&hold), now))
+        } else {
+            self.begin(key, hold.or(tap).as_ref(), now)
+        };
+        for (key, ..) in &waiting.then {
+            self.held.remove(key);
+        }
+        for (key, down, at) in waiting.then {
+            let press = self.kind(key, down);
+            let own = self.handle(key, down, at);
+            steps.extend(own.unwrap_or_else(|| vec![Step::Key(key, press)]));
+        }
+        steps
+    }
+
+    /// Has keys that were held for others be what they always were, when what comes next
+    /// is nothing they are held for.
+    fn give_up_leading(&mut self, now: Instant, which: impl Fn(&Leader) -> bool) -> Vec<Step> {
+        let mut steps = Vec::new();
+        for leader in mem::take(&mut self.leaders) {
+            if leader.used || !which(&leader) {
+                self.leaders.push(leader);
+            } else if leader.key.is_lock() {
+                // It would change what comes next, which is not what it was held for.
+                let used = true;
+                self.leaders.push(Leader { used, ..leader });
+            } else {
+                steps.extend(self.by_itself(&leader, Self::begin, now));
+            }
+        }
+        steps
+    }
+
+    /// Does what a leader does by itself. Modifiers that went down after it stay away.
+    fn by_itself(&mut self, leader: &Leader, act: Does, now: Instant) -> Vec<Step> {
+        let mut later = self.modifiers(Held::seen_as);
+        later.retain(|(_, key)| leader.tap.is_none() && !leader.with.contains(key));
+        let all = |press| later.iter().map(move |(seen, _)| Step::Key(*seen, press));
+        let mask = self.mask().filter(|_| !later.is_empty());
+        let mut steps: Vec<Step> = mask.clone().into_iter().chain(all(Press::Up)).collect();
+        steps.extend(act(self, leader.key, leader.tap.as_ref(), now));
+        steps.extend(all(Press::Down).chain(mask));
+        steps
+    }
+
+    /// What a key does with one that is held for it, and which.
+    fn together(&self, key: Key) -> Option<(usize, &Gestures)> {
+        self.leaders.iter().enumerate().find_map(|(at, leader)| {
+            // It may be held as Ctrl at the same time, which does not count here.
+            let mods = self.mods(Some(leader.key));
+            let with = Some(leader.key);
+            Some((at, self.binding(Combo { mods, with, key })?))
+        })
+    }
+
+    fn binding(&self, combo: Combo) -> Option<&Gestures> {
+        let found = self.profiles.binding(&self.front, combo);
+        found.filter(|_| !self.resting)
+    }
+
+    fn pairs(&self, with: Key, key: Key) -> bool {
+        !self.resting && self.profiles.pairs(&self.front, with, key)
+    }
+
     fn press(&mut self, key: Key, now: Instant) -> Option<Vec<Step>> {
-        if let Some(held) = self.held.get(&key) {
+        if let Some(&held) = self.held.get(&key) {
             return match held {
                 Held::Passed => {
                     // Nobody counts how often it repeats.
                     if key.modifier().is_none() {
                         self.typed.forget();
                     }
-                    None
+                    self.with_lifted(key, Press::Repeat)
                 }
-                Held::Remapped(target) => Some(vec![Step::Key(*target, Press::Repeat)]),
+                Held::Remapped(target) | Held::Alone(target) => {
+                    Some(vec![Step::Key(target, Press::Repeat)])
+                }
                 _ => Some(Vec::new()),
             };
         }
         let second = self.waiting.take_if(|waiting| waiting.key == key);
         if let Some(bound) = second.and_then(|waiting| waiting.gestures.double) {
-            return Some(self.begin(key, &bound));
+            return Some(self.begin(key, Some(&bound), now));
         }
-        let mods = self.mods();
-        let gestures = match self.resting {
-            true => None,
-            false => self.profiles.binding(&self.front, mods, key).cloned(),
-        };
-        let Some(gestures) = gestures else {
-            let active = !self.resting && !self.profiles.paused;
-            if active && let Some(steps) = self.typed.press(key, mods, now, &self.profiles.snippets)
-            {
-                return Some(self.begin(key, &Bound::Macro(steps)));
+        let mods = self.mods(None);
+        let together = self.together(key);
+        let together = together.map(|(leader, gestures)| (leader, gestures.clone()));
+        let leads =
+            together.is_none() && !self.resting && self.profiles.leads(&self.front, mods, key);
+        let mut gestures = match together {
+            Some((leader, gestures)) => {
+                self.leaders[leader].used = true;
+                gestures
             }
-            self.held.insert(key, Held::Passed);
-            return None;
+            None => match self.binding(Combo::plain(mods, key)) {
+                Some(gestures) => gestures.clone(),
+                None if leads => Gestures::default(),
+                None => return self.pass(key, now),
+            },
         };
-        self.typed.forget();
-        if let Some(bound) = &gestures.press {
-            return Some(self.begin(key, bound));
+        if leads {
+            // What another profile has it do at once has to wait, too.
+            gestures.tap = gestures.tap.or(gestures.press.take());
         }
+        if let Some(bound) = &gestures.press {
+            return Some(self.begin(key, Some(bound), now));
+        }
+        let with = [Held::seen_as, Held::lifted].map(|which| self.modifiers(which));
+        let with = with.into_iter().flatten().map(|(_, key)| key).collect();
         self.held.insert(key, Held::Undecided);
         self.waiting = Some(Waiting {
             key,
             gestures,
+            leads,
+            with,
             tapped: false,
             until: now + self.profiles.tap_time,
+            then: Vec::new(),
         });
-        Some(self.mask().collect())
+        Some(self.mask().into_iter().collect())
     }
 
     fn release(&mut self, key: Key, now: Instant) -> Option<Vec<Step>> {
+        let leader = self.leaders.iter().position(|leader| leader.key == key);
+        let leader = leader.map(|at| self.leaders.remove(at));
         // Decided at press time, so switching apps mid-press cannot leave a key stuck.
-        match self.held.remove(&key)? {
+        let held = self.held.remove(&key)?;
+        if let Some(leader) = leader.filter(|leader| !leader.used) {
+            return Some(self.by_itself(&leader, Self::tap, now));
+        }
+        match held {
             Held::Passed => None,
             Held::Undecided => Some(self.let_go(now)),
-            held => Some(held.end()),
+            held => {
+                let mut steps = held.end(key);
+                steps.extend(self.restore());
+                Some(steps)
+            }
         }
     }
 
     /// The undecided key was let go in time: it was tapped.
     fn let_go(&mut self, now: Instant) -> Vec<Step> {
-        match &mut self.waiting {
-            Some(waiting) if waiting.gestures.double.is_some() => {
-                (waiting.tapped, waiting.until) = (true, now + self.profiles.tap_time);
-                Vec::new()
-            }
-            Some(waiting) => {
-                waiting.tapped = true;
-                self.decide()
-            }
-            None => Vec::new(),
-        }
-    }
-
-    /// Ends the waiting: the key was tapped, or is held.
-    fn decide(&mut self) -> Vec<Step> {
-        let Some(waiting) = self.waiting.take() else {
+        let Some(waiting) = &mut self.waiting else {
             return Vec::new();
         };
-        let Gestures { tap, hold, .. } = waiting.gestures;
-        // Without anything else to do it is still the key it is.
-        let tap = tap.unwrap_or(Bound::Remap(waiting.key));
-        if !waiting.tapped {
-            return self.begin(waiting.key, &hold.unwrap_or(tap));
+        waiting.tapped = true;
+        if waiting.gestures.double.is_some() && waiting.then.is_empty() {
+            waiting.until = now + self.profiles.tap_time;
+            return Vec::new();
         }
-        let (held, mut steps) = self.start(&tap);
-        steps.extend(held.end());
+        self.decide(false, now)
+    }
+
+    /// Presses a key and lets it go.
+    fn tap(&mut self, key: Key, bound: Option<&Bound>, now: Instant) -> Vec<Step> {
+        let mut steps = self.begin(key, bound, now);
+        if let Some(held) = self.held.remove(&key) {
+            steps.extend(held.end(key));
+        }
+        steps.extend(self.restore());
         steps
     }
 
-    /// Starts what a key does, until it is let go.
-    fn begin(&mut self, key: Key, bound: &Bound) -> Vec<Step> {
-        let (held, steps) = self.start(bound);
-        self.held.insert(key, held);
-        steps
+    /// Lets a key be what it is, unless it completes a text shortcut.
+    fn pass(&mut self, key: Key, now: Instant) -> Option<Vec<Step>> {
+        let active = !self.resting && !self.profiles.paused;
+        let mods = self.mods(None);
+        if active && let Some(steps) = self.typed.press(key, mods, now, &self.profiles.snippets) {
+            return Some(self.begin(key, Some(&Bound::Macro(steps)), now));
+        }
+        self.held.insert(key, Held::Passed);
+        self.with_lifted(key, Press::Down)
     }
 
-    fn start(&self, bound: &Bound) -> (Held, Vec<Step>) {
-        let later = |act: Act| Step::Later(vec![Step::Act(act)]);
-        let (held, steps) = match bound {
+    /// Starts what a key does, until it is let go. Without anything to do it is still
+    /// the key it is.
+    fn begin(&mut self, key: Key, bound: Option<&Bound>, now: Instant) -> Vec<Step> {
+        let Some(bound) = bound else {
+            let itself = || vec![Step::Key(key, Press::Down)];
+            return self.pass(key, now).unwrap_or_else(itself);
+        };
+        self.typed.forget();
+        let types = |step: &Step| matches!(step, Step::Key(..) | Step::Text(_) | Step::Fill(_));
+        let takes_time = |step: &Step| matches!(step, Step::Wait(_) | Step::Fill(_) | Step::Act(_));
+        let mut steps = match bound {
+            Bound::Remap(_) => self.lift(),
+            Bound::Macro(steps) if steps.iter().any(types) => self.lift(),
+            // A swallowed key leaves Win or Alt pressed and released alone.
+            _ => self.mask().into_iter().collect(),
+        };
+        let lifted = !self.modifiers(Held::lifted).is_empty();
+        let held = match bound {
             Bound::Remap(target) => {
-                let down = Step::Key(*target, Press::Down);
-                return (Held::Remapped(*target), vec![down]);
+                steps.push(Step::Key(*target, Press::Down));
+                match lifted {
+                    true => Held::Alone(*target),
+                    false => Held::Remapped(*target),
+                }
             }
-            Bound::Overlay => (Held::Overlay, vec![later(Act::Overlay(true))]),
-            Bound::Act(act) => (Held::Swallowed, vec![later(act.clone())]),
-            Bound::Macro(steps) => {
-                // Let go of the shortcut's modifiers first, or "Ctrl+M" would type Ctrl+letters.
-                let release = self.held_modifiers().map(|m| Step::Key(m, Press::Up));
-                let steps: Vec<Step> = release.chain(steps.iter().cloned()).collect();
-                let takes_time =
-                    |step: &Step| matches!(step, Step::Wait(_) | Step::Fill(_) | Step::Act(_));
-                let steps = if steps.iter().any(takes_time) {
-                    vec![Step::Later(steps)]
-                } else {
-                    steps
-                };
-                (Held::Swallowed, steps)
+            Bound::Overlay => {
+                steps.push(Step::Later(vec![Step::Act(Act::Overlay(true))]));
+                Held::Overlay
+            }
+            Bound::Act(act) => {
+                steps.push(Step::Later(vec![Step::Act(act.clone())]));
+                Held::Swallowed
+            }
+            Bound::Macro(all) if all.iter().any(takes_time) => {
+                let playing = lifted.then(|| Step::Playing(self.playing.clone()));
+                steps.push(Step::Later(all.iter().cloned().chain(playing).collect()));
+                Held::Swallowed
+            }
+            Bound::Macro(all) => {
+                steps.extend(all.iter().cloned());
+                Held::Swallowed
             }
         };
-        (held, self.mask().chain(steps).collect())
+        self.held.insert(key, held);
+        steps.extend(self.restore());
+        steps
     }
 
-    /// A swallowed key leaves Win or Alt pressed and released alone.
-    fn mask(&self) -> impl Iterator<Item = Step> + use<> {
-        let lone = self.mods().0 & (Mods::WIN.0 | Mods::ALT.0) != 0;
-        lone.then_some(Step::Mask).into_iter()
+    /// Lets go of the modifiers for the computer, although the user holds them: they
+    /// belong to the shortcut, or "Ctrl+M" would type Ctrl+letters.
+    fn lift(&mut self) -> Vec<Step> {
+        let mut steps: Vec<Step> = self.mask().into_iter().collect();
+        for (seen, key) in self.modifiers(Held::seen_as) {
+            self.held.insert(key, Held::Lifted(seen));
+            steps.push(Step::Key(seen, Press::Up));
+        }
+        steps
     }
 
-    /// Modifier keys held down, as the system sees them (after remapping).
-    fn held_modifiers(&self) -> impl Iterator<Item = Key> + '_ {
-        let seen = self
-            .held
-            .iter()
-            .filter_map(|(&key, held)| held.seen_as(key));
-        seen.filter(|key| key.modifier().is_some())
+    /// Brings back the modifiers that are still held, once nothing goes without them.
+    fn restore(&mut self) -> Vec<Step> {
+        let alone = |held: &Held| matches!(held, Held::Alone(_));
+        let lifted = self.modifiers(Held::lifted);
+        let needed = self.held.values().any(alone) || Arc::strong_count(&self.playing) > 1;
+        if lifted.is_empty() || needed {
+            return Vec::new();
+        }
+        let mut steps = Vec::new();
+        for (seen, key) in lifted {
+            let held = match seen == key {
+                true => Held::Passed,
+                false => Held::Remapped(seen),
+            };
+            self.held.insert(key, held);
+            steps.push(Step::Key(seen, Press::Down));
+        }
+        // They may well be let go next, without another key.
+        steps.extend(self.mask());
+        steps
     }
 
-    fn mods(&self) -> Mods {
-        self.held_modifiers()
-            .filter_map(Key::modifier)
-            .fold(Mods::default(), Mods::with)
+    /// A key of the user's own comes with the modifiers held for it, even while they
+    /// stay away from something else. `None` when they do not.
+    fn with_lifted(&self, key: Key, press: Press) -> Option<Vec<Step>> {
+        let lifted = self.modifiers(Held::lifted);
+        if lifted.is_empty() || key.modifier().is_some() {
+            return None;
+        }
+        let all = |press| lifted.iter().map(move |(seen, _)| Step::Key(*seen, press));
+        let own = [Step::Key(key, press)];
+        Some(all(Press::Down).chain(own).chain(all(Press::Up)).collect())
+    }
+
+    /// Taps nothing in particular when Win or Alt could be let go alone.
+    fn mask(&self) -> Option<Step> {
+        let down = total(&self.modifiers(Held::seen_as));
+        (down.0 & (Mods::WIN.0 | Mods::ALT.0) != 0).then_some(Step::Mask)
+    }
+
+    /// Modifiers that are held, as `which` tells: the key they stand for, and the one
+    /// that is pressed.
+    fn modifiers(&self, which: fn(Held, Key) -> Option<Key>) -> Vec<(Key, Key)> {
+        let held = self.held.iter();
+        let mut found: Vec<(Key, Key)> = held
+            .filter_map(|(&key, &held)| Some((which(held, key)?, key)))
+            .filter(|(seen, _)| seen.modifier().is_some())
+            .collect();
+        found.sort_unstable();
+        found
+    }
+
+    /// The modifiers the user holds, after remapping, not counting one key.
+    fn mods(&self, without: Option<Key>) -> Mods {
+        let mut held = self.modifiers(Held::seen_as);
+        held.extend(self.modifiers(Held::lifted));
+        held.retain(|(_, key)| Some(*key) != without);
+        total(&held)
     }
 }
 
+fn total(modifiers: &[(Key, Key)]) -> Mods {
+    let mods = modifiers.iter().filter_map(|(seen, _)| seen.modifier());
+    mods.fold(Mods::default(), Mods::with)
+}
+
+/// What has to come before a key means that the key has to follow, not pass by.
+fn after(first: Vec<Step>, own: Option<Vec<Step>>, key: Key, press: Press) -> Option<Vec<Step>> {
+    if first.is_empty() {
+        return own;
+    }
+    let own = own.unwrap_or_else(|| vec![Step::Key(key, press)]);
+    Some([first, own].concat())
+}
+
 impl Held {
-    /// The key the system sees held down, if any.
+    /// The key the computer has down for it, if any.
     fn seen_as(self, key: Key) -> Option<Key> {
         match self {
             Held::Passed => Some(key),
-            Held::Remapped(target) => Some(target),
+            Held::Remapped(target) | Held::Alone(target) => Some(target),
+            _ => None,
+        }
+    }
+
+    /// The modifier the user holds, but the computer does not have down.
+    fn lifted(self, _: Key) -> Option<Key> {
+        match self {
+            Held::Lifted(modifier) => Some(modifier),
             _ => None,
         }
     }
 
     /// What letting go does.
-    fn end(self) -> Vec<Step> {
+    fn end(self, key: Key) -> Vec<Step> {
         match self {
-            Held::Remapped(target) => vec![Step::Key(target, Press::Up)],
             Held::Overlay => vec![Step::Later(vec![Step::Act(Act::Overlay(false))])],
-            _ => Vec::new(),
+            held => {
+                let seen = held.seen_as(key);
+                seen.map(|seen| Step::Key(seen, Press::Up))
+                    .into_iter()
+                    .collect()
+            }
         }
     }
 }
+
+#[cfg(test)]
+mod arrives;
 
 #[cfg(test)]
 mod tests {
@@ -537,7 +936,7 @@ mod tests {
         desk.down("CAPS");
         // Ctrl first, then the key, although it would pass by itself.
         assert_eq!(desk.down("C"), Some(vec![down("LCTL"), down("C")]));
-        assert_eq!(desk.up("C"), Some(vec![up("C")]));
+        assert_eq!(desk.up("C"), None);
         assert_eq!(desk.up("CAPS"), Some(vec![up("LCTL")]));
         assert_eq!(desk.down("C"), None);
     }
@@ -581,7 +980,7 @@ mod tests {
         // Held, it stays down like any key.
         desk.down("CAPS");
         assert_eq!(desk.wait(200), [down("CAPS")]);
-        assert_eq!(desk.up("CAPS"), Some(vec![up("CAPS")]));
+        assert_eq!(desk.up("CAPS"), None);
     }
 
     #[test]
@@ -643,22 +1042,16 @@ mod tests {
             steps
         };
         // Shift is let go first, and the time is looked up by the worker.
-        let expected = vec![
-            up("LSFT"),
+        let later = vec![
             down("BSPC"),
             up("BSPC"),
             Step::Text("at ".into()),
             Step::Fill(Fill::Time),
+            Step::Playing(Arc::default()),
         ];
-        assert_eq!(
-            type_it(&mut engine),
-            Some(vec![Step::Later(expected.clone())])
-        );
-        assert_eq!(
-            type_it(&mut engine),
-            Some(vec![Step::Later(expected)]),
-            "again"
-        );
+        let expected = Some(vec![up("LSFT"), Step::Later(later)]);
+        assert_eq!(type_it(&mut engine), expected);
+        assert_eq!(type_it(&mut engine), expected, "again");
         engine.set_resting(true);
         assert_eq!(type_it(&mut engine), None);
         engine.set_resting(false);
@@ -706,7 +1099,8 @@ mod tests {
             engine.on_key(k("M"), true, now()),
             Some(vec![
                 Step::Key(k("RCTL"), Press::Up),
-                Step::Text("hi".into())
+                Step::Text("hi".into()),
+                Step::Key(k("RCTL"), Press::Down),
             ])
         );
         // Repeats and the release of the trigger are swallowed.
@@ -746,7 +1140,9 @@ mod tests {
             Some(vec![
                 Step::Mask,
                 Step::Key(k("RALT"), Press::Up),
-                Step::Text("b".into())
+                Step::Text("b".into()),
+                Step::Key(k("RALT"), Press::Down),
+                Step::Mask,
             ])
         );
     }
@@ -800,11 +1196,13 @@ mod tests {
         let mut engine = engine(&[("Ctrl+M", Action::Macro, "a{50}b")], &[]);
         engine.on_key(k("LCTL"), true, now());
         let steps = engine.on_key(k("M"), true, now()).unwrap();
-        let [Step::Later(steps)] = &steps[..] else {
+        // Ctrl does not wait for its turn: the worker may be busy.
+        let [let_go, Step::Later(steps)] = &steps[..] else {
             panic!("not left to the worker: {steps:?}");
         };
-        assert_eq!(steps[0], up("LCTL"));
-        assert_eq!(steps.len(), 4);
+        assert_eq!(*let_go, up("LCTL"));
+        assert_eq!(steps[..3].len(), steps.len() - 1);
+        assert_eq!(steps[3], Step::Playing(Arc::default()));
     }
 
     #[test]

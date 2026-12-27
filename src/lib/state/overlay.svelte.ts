@@ -9,7 +9,7 @@ import type { ShownLayer } from '$lib/layers/model';
 import type { Native } from '$lib/native';
 import { NativeKeyboard } from '$lib/native/keyboard';
 import type { References } from '$lib/profiles/actions';
-import { hotkeysNow, keyOf } from '$lib/profiles/hotkeys';
+import { hotkeysNow, keyOf, ordinaryKeys } from '$lib/profiles/hotkeys';
 import type { Binding } from '$lib/profiles/model';
 import { KeyboardService } from '$lib/services/keyboard-service';
 import { ViaClient } from '$lib/via/client';
@@ -73,7 +73,8 @@ export class OverlayStore {
 
   /** The hotkeys on a key by itself, and whether shortcuts use it too. */
   on(code: number): { alone: readonly Binding[]; shared: boolean } {
-    const here = this.hotkeys.filter(({ trigger }) => this.codeOf(trigger) === code && code > 0);
+    const uses = (name: string) => code > 0 && this.codeOf(name) === code;
+    const here = this.hotkeys.filter(({ trigger }) => ordinaryKeys(trigger).some(uses));
     const alone = here.filter(({ trigger }) => !trigger.includes('+'));
     return { alone, shared: here.length > alone.length };
   }
@@ -82,13 +83,13 @@ export class OverlayStore {
   get listed(): readonly Binding[] {
     const drawn = this.board?.keys.flat() ?? [];
     return this.hotkeys.filter(
-      ({ trigger }) => trigger.includes('+') || !drawn.includes(this.codeOf(trigger)),
+      ({ trigger }) => trigger.includes('+') || !drawn.includes(this.codeOf(keyOf(trigger))),
     );
   }
 
-  private codeOf(trigger: string): number {
+  private codeOf(name: string): number {
     try {
-      return this.board?.codec.parse(`KC_${keyOf(trigger).toUpperCase()}`) ?? 0;
+      return this.board?.codec.parse(`KC_${name.toUpperCase()}`) ?? 0;
     } catch {
       return 0;
     }

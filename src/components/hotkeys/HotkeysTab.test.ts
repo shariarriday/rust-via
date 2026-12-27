@@ -49,6 +49,34 @@ describe('HotkeysTab', () => {
     expect(warn).not.toHaveBeenCalled();
   });
 
+  it('records a key that is held for another one', async () => {
+    const { native, save } = await setup();
+    const trigger = hotkeys().getAllByLabelText('Key or shortcut')[0]!;
+    const record = () =>
+      fireEvent.click(screen.getAllByRole('button', { name: /^Record key/ })[0]!);
+    const caps = { code: 'CapsLock', key: 'CapsLock' };
+    await record();
+    await fireEvent.keyDown(trigger, caps);
+    await fireEvent.keyDown(trigger, { ...caps, repeat: true });
+    expect(trigger).toHaveValue('CAPS');
+    await fireEvent.keyDown(trigger, { code: 'ControlLeft', key: 'Control', ctrlKey: true });
+    await fireEvent.keyDown(trigger, { code: 'Escape', key: 'Escape', ctrlKey: true });
+    expect(trigger).toHaveValue('Ctrl+CAPS+ESC');
+
+    // Let go before the next one, they do not belong together.
+    await record();
+    await fireEvent.keyDown(trigger, caps);
+    await fireEvent.keyUp(trigger, caps);
+    await fireEvent.keyDown(trigger, { code: 'KeyT', key: 't' });
+    expect(trigger).toHaveValue('CAPS');
+
+    await record();
+    await fireEvent.keyDown(trigger, caps);
+    await fireEvent.keyDown(trigger, { code: 'KeyT', key: 't' });
+    await save();
+    expect(native.profiles.profiles[0]?.bindings[0]?.trigger).toBe('CAPS+T');
+  });
+
   it('adds a hotkey that turns the lights off, and switches another one off', async () => {
     const warn = vi.spyOn(console, 'warn');
     const { native, save, toasts } = await setup();

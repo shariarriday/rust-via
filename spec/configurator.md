@@ -48,7 +48,7 @@ keyboard's VIA definition, so another VIA keyboard needs only its definition. Co
   keyboard cannot do that by itself, so the key sends one of F13 to F24, and the app has a hotkey for
   it in the profile for every app.
   - The app picks the first of the twelve that is on no layer, not even with a modifier, in none of the
-    keyboard's macros, and in no hotkey of any profile, saved or not.
+    keyboard's macros, and in no hotkey of any profile, saved or not, not even held for another key.
   - Both are saved at once, the hotkey first: when the core refuses it, nothing changes on the
     keyboard. When the keyboard refuses the key or was unplugged, a new hotkey is taken away again. Unsaved edits in the
     Hotkeys and Profiles tabs stay as they are.

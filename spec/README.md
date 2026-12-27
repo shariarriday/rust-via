@@ -72,15 +72,17 @@ The status table below is the source of truth for what is done.
 | 42  | Routines: actions inside macros                                  | Done. See [profiles.md](profiles.md). Tried in unit tests and in the browser only.                                                                                                                                           |
 | 43  | Automations                                                      | Done. See [profiles.md](profiles.md#automations). Tried in unit tests and in the browser only: real locking, sleep and app switches were not.                                                                                |
 | 44  | Keeping the user's own lighting safe                             | Done. See [architecture.md](architecture.md#the-users-own-lighting). Tried with a simulated keyboard only, whose rules were checked against QMK's source.                                                                    |
+| 45  | Any key as a modifier                                            | Done. See [profiles.md](profiles.md). Tried in unit tests, also with many random sequences of keys, and in the browser only: not yet with the real Windows key hook.                                                         |
+| 46  | Store apps, and a Windows key hook that recovers                 | Done. See [profiles.md](profiles.md). Not tried live.                                                                                                                                                                        |
 
 ### Verified so far
 
 All of this runs in Docker and on CI:
 
-- 546 UI unit and component tests, at about 95% statement coverage;
+- 549 UI unit and component tests, at about 95% statement coverage;
 - 20 Playwright end-to-end tests;
 - a standalone C test for the optional firmware extension;
-- 259 Rust unit tests;
+- 285 Rust unit tests;
 - clippy with warnings as errors for Linux and Windows;
 - Linux deb and rpm packages build.
 

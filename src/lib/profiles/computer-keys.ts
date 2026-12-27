@@ -2,7 +2,7 @@ import type { KeycodeCodec, KeyLegend } from '$lib/keycodes/codec';
 import type { MacroAction } from '$lib/macros/types';
 import type { Keymap } from '$lib/via/keymap';
 import type { References } from './actions';
-import { describeHotkeys, keyOf, sameKeys } from './hotkeys';
+import { describeHotkeys, ordinaryKeys, sameKeys } from './hotkeys';
 import type { Binding, Profile } from './model';
 
 /*
@@ -22,7 +22,7 @@ export function computerKey(code: number, codec: KeycodeCodec): string | null {
 
 /**
  * The first of those keys that is on no layer, not even as `Ctrl+F13`, in none of the
- * keyboard's macros and in no hotkey.
+ * keyboard's macros and in no hotkey, not even held for another key.
  */
 export function freeKey(
   keymap: Keymap,
@@ -37,7 +37,7 @@ export function freeKey(
       return parts && 'key' in parts ? parts.key : code;
     }),
   );
-  const bound = new Set(triggers.map(keyOf));
+  const bound = new Set(triggers.flatMap(ordinaryKeys));
   const isFree = (name: string) => !bound.has(name.toLowerCase()) && !sent.has(codeOf(name, codec));
   return COMPUTER_KEYS.find(isFree) ?? null;
 }

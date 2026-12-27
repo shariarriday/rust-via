@@ -25,6 +25,7 @@ function setup() {
     binding('CAPS', 'ESC', { action: 'remap', when: 'tap' }),
     binding('Ctrl+Shift+F2', 'notes'),
     binding('F3', 'nothing', { enabled: false }),
+    binding('SPACE+J', 'music'),
   ];
   native.profiles.profiles.push({
     ...structuredClone(general!),
@@ -50,7 +51,13 @@ describe('Overlay', () => {
     expect(screen.getAllByRole('listitem').map((item) => item.textContent)).toEqual([
       'F1 Open help',
       'Ctrl+Shift+F2 Open notes',
+      'SPACE+J Open music',
     ]);
+    // Both of its keys are marked, as neither does this by itself.
+    const key = (name: RegExp) => within(keyboard).getByRole('img', { name }).parentElement;
+    expect(key(/^J$/)).not.toHaveClass('unused');
+    expect(key(/^Space$/)).not.toHaveClass('unused');
+    expect(key(/^K$/)).toHaveClass('unused');
     expect(screen.queryByText(/nothing/)).not.toBeInTheDocument();
 
     // Shown again for another app.
@@ -129,7 +136,7 @@ describe('Overlay', () => {
   it('lists them when the keyboard is unknown', async () => {
     const { native, show } = setup();
     show();
-    expect(await screen.findAllByRole('listitem')).toHaveLength(4);
+    expect(await screen.findAllByRole('listitem')).toHaveLength(5);
     native.profiles.profiles = [];
     native.showOverlay();
     expect(await screen.findByText('No hotkeys here yet.')).toBeInTheDocument();

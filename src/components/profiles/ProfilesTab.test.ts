@@ -152,6 +152,8 @@ describe('ProfilesTab', () => {
     await fireEvent.click(screen.getByRole('button', { name: 'Record key 1' }));
     await fireEvent.keyDown(trigger, { code: 'ShiftLeft', shiftKey: true });
     await fireEvent.keyDown(trigger, { code: 'KeyM', ctrlKey: true, shiftKey: true });
+    await fireEvent.keyUp(trigger, { code: 'KeyM', ctrlKey: true, shiftKey: true });
+    await fireEvent.keyDown(trigger, { code: 'KeyX' });
     expect(trigger).toHaveValue('Ctrl+Shift+M');
     await fireEvent.input(screen.getByLabelText('Action value'), {
       target: { value: 'Hello{KC_ENT}' },

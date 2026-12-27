@@ -97,6 +97,10 @@
       One key can do up to three things: tapped, held and double-tapped, such as Caps Lock that is
       Esc when tapped and Ctrl when held. Such a key waits a moment to see which one it is.
     </p>
+    <p class="muted small">
+      Any key can also be held for another one, such as CAPS+T or SPACE+J. To record that, hold the
+      first key while you press the second. By itself such a key types once you let go of it.
+    </p>
   </section>
 
   <RulesCard {store} {references} />

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { hotkeysNow, keyOf, listHotkeys, sameKeys } from './hotkeys';
+import { hotkeysNow, keyOf, listHotkeys, ordinaryKeys, sameKeys } from './hotkeys';
 import type { Binding, Profile } from './model';
 import { newProfile } from '../../test/fake-native';
 
@@ -16,6 +16,37 @@ describe('hotkeys', () => {
     expect(sameKeys('Super+A')).toBe(sameKeys('Win+A'));
     expect(sameKeys('F1')).not.toBe(sameKeys('Ctrl+F1'));
     expect(keyOf('Ctrl+Shift+KC_F1')).toBe('f1');
+    expect(sameKeys('KC_SPACE + ctrl + ENTER')).toBe(sameKeys('Ctrl+SPC+ENT'));
+    expect(ordinaryKeys('Ctrl+CAPS+T')).toEqual(['caps', 't']);
+    expect(ordinaryKeys('Ctrl+T')).toEqual(['t']);
+  });
+
+  it('knows keys that are held for others', () => {
+    const general = profile('Default', [], 'CAPS+T', 'Ctrl+CAPS+T', 'SPACE+J');
+    const game = profile('Game', ['game'], 'CAPS', 'spc');
+    const triggers = () => hotkeysNow([general, game], 'Game').map(({ trigger }) => trigger);
+    // In the game Caps Lock and Space act at once, unless Ctrl comes first.
+    expect(triggers()).toEqual(['CAPS', 'spc', 'Ctrl+CAPS+T']);
+    game.bindings[1]!.when = 'hold';
+    expect(triggers()).toEqual(['CAPS', 'spc', 'Ctrl+CAPS+T', 'SPACE+J']);
+  });
+
+  it('points out a key that cannot act at once and be held for others', () => {
+    const caps = profile('Default', [], 'CAPS+T', 'kc_caps', 'Ctrl+CAPS', 'T', 'caps + t');
+    const notes = () => listHotkeys([caps]).map(({ note }) => note?.text ?? null);
+    expect(notes()).toEqual([
+      'Used twice in this profile',
+      'Also held for other keys in this profile, so "Pressed" cannot be told apart',
+      null,
+      null,
+      'Used twice in this profile',
+    ]);
+    caps.bindings.pop();
+    expect(notes()[0]).toBe(
+      'CAPS is "Pressed" in this profile, so it cannot be held for another key',
+    );
+    caps.bindings[1]!.when = 'tap';
+    expect(notes()).toEqual([null, null, null, null]);
   });
 
   it('knows which ones work in a profile', () => {

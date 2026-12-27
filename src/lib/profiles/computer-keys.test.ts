@@ -32,6 +32,7 @@ describe.each([10, 12])('keys for the computer, on VIA protocol %i', (protocolVe
     const taken = keymap('KC_F13', 'LCTL(KC_F14)', 'LT(1,KC_F15)', 'LSFT_T(KC_F16)');
     expect(freeKey(taken, [], codec, [])).toBe('F17');
     expect(freeKey(taken, [], codec, ['f17', 'Ctrl+KC_F18', 'F1'])).toBe('F19');
+    expect(freeKey(taken, [], codec, ['F17+A', 'CAPS+F18'])).toBe('F19');
     const macro = [
       { type: 'text', text: 'Hi' } as const,
       { type: 'tap', keycode: codec.parse('KC_F13') } as const,

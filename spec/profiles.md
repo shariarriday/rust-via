@@ -6,7 +6,7 @@ run in the Rust core, in the background, while the window is closed.
 | Part                             | Code                                                                                                           |
 | -------------------------------- | -------------------------------------------------------------------------------------------------------------- |
 | Settings file and checking       | `src-tauri/src/profiles.rs`, `src-tauri/src/profiles_file.rs`                                                  |
-| Key logic                        | `src-tauri/src/engine.rs`                                                                                      |
+| Key logic                        | `src-tauri/src/engine.rs`; whole sequences of keys are tested in `src-tauri/src/engine/arrives.rs`             |
 | What hotkeys can do              | `src-tauri/src/actions.rs`                                                                                     |
 | Overlay                          | `src-tauri/src/overlay.rs`, `src-tauri/src/layers.rs`, `src/components/overlay/`                               |
 | Key names                        | `src-tauri/src/keys.rs`                                                                                        |
@@ -124,7 +124,9 @@ Missing fields take their defaults, so a hand-written file can be short.
   match ignoring case, surrounding spaces and a trailing `.exe`, so one profile can list an app
   for Windows and Linux.
 - **The app in front:**
-  - on Windows, the process of the foreground window;
+  - on Windows, the process of the foreground window. Store apps, such as Calculator, all show in a
+    window of `ApplicationFrameHost.exe`; the app is the one whose own window is in it, or, while it is
+    minimised, whose window has the same title. While such an app is still starting, no app is known;
   - on X11, the process of the active window, through `_NET_ACTIVE_WINDOW`, `_NET_WM_PID`
     and `/proc/<pid>/exe`;
   - on Wayland, whatever the desktop offers; see [Wayland](#wayland).
@@ -189,9 +191,38 @@ enabled is kept and checked, but does nothing. `enabled` may be left out for one
 - **Where the wait is decided:** the engine tells when it needs to be asked again. On Windows a timer
   on the hook's own thread does so; on Linux each reader thread waits for keys only that long.
 
+### Any key as a modifier
+
+A trigger can have one ordinary key among its modifiers: `CAPS+T`, `SPACE+J`, `Ctrl+TAB+1`. While Caps
+Lock is held, T then does its hotkey. This uses the same waiting as a tap or a hold:
+
+- **By itself** the first key does what it always did, or its own `tap`, once it is let go: once, however
+  long it was held. So it does not repeat.
+- **It may have a `hold` too,** such as showing the hotkeys. That starts after `tapTime`, or with a key it
+  is not held for. When it is pressed together with its other key right away, only the hotkey is set off,
+  unless the hold makes it Ctrl, Shift, Alt or Win.
+- **Typing fast** often has the next key go down before the last one is up. So when the first key is one
+  used in typing (what writes, Tab, Enter, Backspace, Delete and the arrows), and was held for less than
+  `tapTime`, the second one waits, too. They belong together if
+
+  - the second one comes up while the first is still held, or
+  - both are held for `tapTime`.
+
+  Otherwise both are typed, in the order they were pressed, with whatever else was pressed meanwhile. Any
+  other first key, such as Caps Lock, sets the hotkey off at once.
+
+- **Modifiers** count for the first key if they went down before it: `Ctrl+Tab` stays that when Ctrl is let go
+  first. One that goes down after it does not, so Space and then `Alt+Tab` does not open the window's menu.
+- **A key it is not held for** is typed after it, as ever. Only Caps Lock, Num Lock and Scroll Lock, once
+  held for `tapTime`, are left out then: they do not switch when they are used as a modifier.
+- **Text shortcuts and typing statistics** see each key once, when it is clear what it was.
+- **Refused:** two ordinary keys as modifiers, a modifier as the last key, `LCTL+T` instead of `Ctrl+T`, and
+  a key that also acts at once (`press`) in the same profile. When the default profile has it act at
+  once, that comes when it is tapped. When the app's profile does, it is no modifier in that app.
+
 ### Triggers
 
-A trigger is a key, optionally with modifiers: `CAPS`, `F13`, `Ctrl+Shift+F1`, `Win+KC_E`.
+A trigger is a key, optionally with modifiers: `CAPS`, `F13`, `Ctrl+Shift+F1`, `Win+KC_E`, `CAPS+T`.
 
 - **Keys** are QMK basic keycode names, with or without `KC_`, using short or long names (`ENT`,
   `ENTER`), in any case. They cover:
@@ -207,27 +238,28 @@ A trigger is a key, optionally with modifiers: `CAPS`, `F13`, `Ctrl+Shift+F1`, `
   - `Ctrl`, `Shift`, `Alt` and `Win`, where `Win` can also be written `Meta`, `Super`, `Gui` or
     `Cmd`;
   - matching is exact: `Ctrl+F1` does not fire while Shift is also held;
-  - left and right modifiers are not told apart.
+  - left and right modifiers are not told apart;
+  - one [ordinary key](#any-key-as-a-modifier) can be among them.
 - **Duplicates:** a trigger may appear only once per profile and `when`, not counting bindings that
   are off.
 
 ### Actions
 
-| Action    | Value                                                                                                                                                           | Effect                                                                                                                         |
-| --------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
-| `remap`   | A key name                                                                                                                                                      | The key acts as that key: down, repeat and up follow the physical key                                                          |
-| `macro`   | Macro text                                                                                                                                                      | Plays the macro once per press; the key itself is swallowed                                                                    |
-| `run`     | A command line                                                                                                                                                  | Starts it without waiting: `cmd /C` with no console window on Windows, `sh -c` on Linux                                        |
-| `play`    | The name of a macro in the library                                                                                                                              | Plays that macro, as `macro` does                                                                                              |
-| `open`    | A program's name or path, or a link                                                                                                                             | Brings the last used window of that program to the front, or else starts it                                                    |
-| `volume`  | `30`, `+5`, `-5`, `mute`, `mute on` or `mute off`                                                                                                               | Sets, raises or lowers the computer's volume in percent, or mutes it and back                                                  |
-| `output`  | A device's name, or `next`                                                                                                                                      | Plays sound through that device, or the next one. Calls keep the device chosen for them                                        |
-| `system`  | `lock`, `sleep` or `screen-off`                                                                                                                                 | Locks the computer, sends it to sleep, or turns the screen off until a key or the mouse is used                                |
-| `window`  | `left`, `right`, `top`, `bottom`, `top-left`, `top-right`, `bottom-left`, `bottom-right`, `maximize`, `maximize on`, `maximize off`, `minimize`, `next-display` | Moves the window in front. A half or quarter leaves room for the taskbar; `maximize` again puts it back                        |
-| `toggle`  | `rgb`, `microphone`, `awake` or `plugin:<id>`, and [which way](#on-off-or-the-other-way)                                                                        | Turns [every light](architecture.md#lights), the computer's microphone, staying awake or a [plugin](plugins.md) off or back on |
-| `scene`   | The name of a scene and [which way](#on-off-or-the-other-way), `next` or `none`                                                                                 | Shows a [lighting scene](#lighting-scenes) until pressed again                                                                 |
-| `profile` | The name of a profile and [which way](#on-off-or-the-other-way), or `none`                                                                                      | Stays with that profile until pressed again                                                                                    |
-| `overlay` | None                                                                                                                                                            | Shows the [overlay](#overlay) while the key is held                                                                            |
+| Action    | Value                                                                                                                                                           | Effect                                                                                                                                    |
+| --------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| `remap`   | A key name                                                                                                                                                      | The key acts as that key: down, repeat and up follow the physical key. It comes [without the shortcut's modifiers](#how-keys-are-handled) |
+| `macro`   | Macro text                                                                                                                                                      | Plays the macro once per press; the key itself is swallowed                                                                               |
+| `run`     | A command line                                                                                                                                                  | Starts it without waiting: `cmd /C` with no console window on Windows, `sh -c` on Linux                                                   |
+| `play`    | The name of a macro in the library                                                                                                                              | Plays that macro, as `macro` does                                                                                                         |
+| `open`    | A program's name or path, or a link                                                                                                                             | Brings the last used window of that program to the front, or else starts it                                                               |
+| `volume`  | `30`, `+5`, `-5`, `mute`, `mute on` or `mute off`                                                                                                               | Sets, raises or lowers the computer's volume in percent, or mutes it and back                                                             |
+| `output`  | A device's name, or `next`                                                                                                                                      | Plays sound through that device, or the next one. Calls keep the device chosen for them                                                   |
+| `system`  | `lock`, `sleep` or `screen-off`                                                                                                                                 | Locks the computer, sends it to sleep, or turns the screen off until a key or the mouse is used                                           |
+| `window`  | `left`, `right`, `top`, `bottom`, `top-left`, `top-right`, `bottom-left`, `bottom-right`, `maximize`, `maximize on`, `maximize off`, `minimize`, `next-display` | Moves the window in front. A half or quarter leaves room for the taskbar; `maximize` again puts it back                                   |
+| `toggle`  | `rgb`, `microphone`, `awake` or `plugin:<id>`, and [which way](#on-off-or-the-other-way)                                                                        | Turns [every light](architecture.md#lights), the computer's microphone, staying awake or a [plugin](plugins.md) off or back on            |
+| `scene`   | The name of a scene and [which way](#on-off-or-the-other-way), `next` or `none`                                                                                 | Shows a [lighting scene](#lighting-scenes) until pressed again                                                                            |
+| `profile` | The name of a profile and [which way](#on-off-or-the-other-way), or `none`                                                                                      | Stays with that profile until pressed again                                                                                               |
+| `overlay` | None                                                                                                                                                            | Shows the [overlay](#overlay) while the key is held                                                                                       |
 
 An action that fails, such as a program that does not exist, is reported in the Profiles tab until the
 next one works.
@@ -398,20 +430,33 @@ comes up. The key is then:
 - When the keyboard is taken over or let go on Linux, the remembered keys are cleared.
 - On Windows, modifiers whose release the hook never saw, such as one released on the lock screen
   or in an administrator window, are forgotten when Windows reports them up. Without this, later
-  shortcuts would not match.
+  shortcuts would not match. When the lock screen or a question for the administrator has gone,
+  all keys count as let go. Not when it comes: Windows does not listen to other programs then.
+- A held key repeats without a break until another one is pressed. So when it goes down again after more
+  than three seconds, its release went unseen, and it is a new press.
 
-**Macros and shortcuts:**
+**The modifiers of a shortcut:**
 
-- Before a macro plays, the modifiers held for its shortcut are released, so `Ctrl+M` typing
-  `hi` types `hi` and not `Ctrl+H Ctrl+I`.
+- They are let go for the computer before a macro types or a remapped key goes down, so `Ctrl+M` typing
+  `hi` types `hi` and not `Ctrl+H Ctrl+I`, and `Ctrl+Shift+F1` acting as Esc does not open the Task
+  Manager. They stay away as long as the remapped key is held.
+- Then those the user still holds are pressed again, so they count for the next shortcut, ordinary keys
+  and the mouse. One that was let go meanwhile stays up.
+- While a macro with waits plays on, any other key comes with the modifiers held for it, and the macro
+  without them. After such a macro they are pressed again within a fifth of a second. When it brings another
+  app to the front, they stay up until the user presses them again: an administrator's window does not tell
+  when a key is let go, and a Ctrl that stays down for good is worse.
 - When a shortcut with Win or Alt is swallowed, a harmless key is tapped first: virtual key `0xE8`
-  on Windows, Ctrl on Linux. This stops the system treating the lone Win or Alt release as a
-  request to open the Start menu, the overview or a menu bar.
+  on Windows, a Ctrl that is not held on Linux. This stops the system treating the lone Win or Alt
+  release as a request to open the Start menu, the overview or a menu bar.
 
 **Timing:**
 
 - Remaps, keys and text are sent immediately from the key handler, so they keep their order with
   other typing.
+- On Windows the handler sends up to 16 keys and leaves the rest of a longer text to its thread, which types
+  it in parts of that size and listens for keys in between. Keys pressed meanwhile are put behind the text.
+  So their order is kept, and Windows never waits long enough to drop the hook.
 - Macros that wait, fill something in or do more than type, and everything that is not about keys, go to
   a worker thread, which runs them in order. [Automations](#automations) have another one.
 
@@ -422,8 +467,8 @@ profile's, on a picture of the keyboard. It is a second window of the app, made 
 needed: see-through, always on top, near the bottom of the display the mouse is on. It lets clicks
 through and never becomes the window in front, which would change the profile.
 
-- Hotkeys on a single key are drawn on it. Those with modifiers, or on a key the first layer does not
-  have, are listed below; the keys that shortcuts use are tinted.
+- Hotkeys on a single key are drawn on it. Those with modifiers, such as `Ctrl+F1` or `CAPS+T`, or on a
+  key the first layer does not have, are listed below; the keys that shortcuts use are tinted.
 - The page (`overlay.html`) reads the profiles, the status and the first layer each time it appears.
 - For a keyboard without a definition it shows the list alone.
 
@@ -508,6 +553,10 @@ lighting of whatever profile is in use, until it is pressed again; `next` goes t
   - bindings apply to every keyboard, because the hook cannot tell keyboards apart;
   - apps running as administrator only see changed keys if rust-via also runs as administrator.
 - **Problems:** if Windows refuses the hook, the Profiles tab says so.
+- **A hook that was dropped:** Windows drops a hook that once took too long to answer, and tells nobody. So
+  every minute a new one takes the place of the old, the new one first. Keys are reported only while the
+  hook's thread waits for messages, so none is missed or seen twice. It is put off, a second at a time,
+  while a key is down that the engine did not see going down, as its repeats would look like a new press.
 
 **Linux**
 
@@ -543,8 +592,11 @@ Wayland leaves it to each desktop what programs may know and do. The core tries 
 Also only in the desktop app. It shows the same settings from the side of the keys:
 
 - **Hotkeys:** the bindings of every profile in one list, with a search box. Each can be turned off
-  without losing it. A note says when keys are used twice in a profile, which cannot be saved, and
-  when an app's hotkey stands in for the default profile's.
+  without losing it. A note says when keys are used twice in a profile, or when a key acts at once and is
+  also held for others, which cannot be saved, and when an app's hotkey stands in for the default
+  profile's.
+- **Recording** takes the next key with the modifiers held. A second key pressed while the first is still
+  down makes a pair, such as `CAPS+T`. Esc cancels and Tab moves on, so pairs that start with them are typed.
 - **Held after:** the `tapTime` of every hotkey.
 - **Keys of the keyboard itself:** the [Keymap tab](configurator.md#keymap) makes hotkeys too, on F13 to
   F24, for keys that should do something on the computer. They show up here like any other.

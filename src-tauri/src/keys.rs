@@ -43,6 +43,8 @@ impl Key {
     pub const LCTRL: Key = Key(0xE0);
     #[cfg(target_os = "linux")]
     pub const LSHIFT: Key = Key(0xE1);
+    #[cfg(target_os = "linux")]
+    pub const RCTRL: Key = Key(0xE4);
     #[cfg(any(windows, test))]
     pub const ENTER: Key = Key(0x28);
     pub const BACKSPACE: Key = Key(0x2A);
@@ -65,6 +67,19 @@ impl Key {
             .then(|| Mods(1 << ((self.0 - 0xE0) % 4)))
     }
 
+    /// Whether it turns something on and off, such as Caps Lock.
+    pub fn is_lock(self) -> bool {
+        matches!(self.0, 0x39 | 0x47 | 0x53)
+    }
+
+    /// Whether it is pressed in the middle of typing: what writes, and Tab, Enter,
+    /// Backspace, Delete and the arrows.
+    pub fn is_for_typing(self) -> bool {
+        const ESC: u8 = 0x29;
+        let writes = matches!(self.0, 0x04..=0x38 | 0x54..=0x64 | 0x67 | 0x85..=0x8B);
+        writes && self.0 != ESC || matches!(self.0, 0x4C | 0x4F..=0x52)
+    }
+
     #[cfg(any(target_os = "linux", test))]
     pub fn from_evdev(code: u16) -> Option<Key> {
         KEYS.iter().find(|e| e.2 == code).map(|e| Key(e.0))
@@ -73,6 +88,8 @@ impl Key {
     #[cfg(any(windows, test))]
     /// From a Windows scan code; extended keys carry a 0xE0 prefix (0xE04B).
     pub fn from_scan_code(code: u16) -> Option<Key> {
+        // The keyboard hook counts right Shift among them, although it has no prefix.
+        let code = if code == 0xE036 { 0x36 } else { code };
         KEYS.iter().find(|e| e.3 == code).map(|e| Key(e.0))
     }
 
@@ -84,6 +101,12 @@ impl Key {
     #[cfg(any(windows, test))]
     pub fn scan_code(self) -> u16 {
         self.entry().map_or(0, |e| e.3)
+    }
+
+    /// Its short name.
+    #[cfg(test)]
+    pub fn name(self) -> &'static str {
+        self.entry().map_or("?", |entry| entry.1[0])
     }
 
     fn entry(self) -> Option<&'static Entry> {
@@ -279,6 +302,7 @@ mod tests {
         for &(qmk, _, evdev, scan) in KEYS {
             assert_eq!(Key::from_evdev(evdev), Some(Key(qmk)));
             assert_eq!(Key::from_scan_code(scan), Some(Key(qmk)));
+            assert_eq!(Key::from_scan_code(0xE036), Key::parse("RSFT"));
             assert_eq!((Key(qmk).evdev(), Key(qmk).scan_code()), (evdev, scan));
         }
         assert_eq!(Key(0x01).evdev(), 0);
@@ -293,6 +317,21 @@ mod tests {
         assert_eq!(Key::parse("A").unwrap().modifier(), None);
         assert_eq!(Mods::parse("super"), Some(Mods::WIN));
         assert_eq!(Mods::CTRL.with(Mods::ALT), Mods(5));
+    }
+
+    #[test]
+    fn tells_what_keys_are_for() {
+        let all = |names: &str, is: fn(Key) -> bool| {
+            let mut names = names.split(' ');
+            names.all(|name| is(Key::parse(name).unwrap()))
+        };
+        assert!(all(
+            "A 0 SPC TAB ENT BSPC SLSH P0 LEFT DEL INT1",
+            Key::is_for_typing
+        ));
+        assert!(all("ESC CAPS F1 HOME F13 APP MUTE LCTL", |key| !key
+            .is_for_typing()));
+        assert!(all("CAPS NUM SCRL", Key::is_lock) && !all("A", Key::is_lock));
     }
 
     #[test]

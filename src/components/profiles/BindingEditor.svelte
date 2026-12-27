@@ -1,7 +1,7 @@
 <script lang="ts">
   import ActionFields from './ActionFields.svelte';
   import { WHENS, type References } from '$lib/profiles/actions';
-  import { triggerFromEvent, type Binding } from '$lib/profiles/model';
+  import { keyFromEvent, triggerFromEvent, type Binding } from '$lib/profiles/model';
 
   interface Props {
     binding: Binding;
@@ -15,24 +15,33 @@
   let { binding = $bindable(), name, references, onremove }: Props = $props();
   let recording = $state(false);
   let trigger = $state<HTMLInputElement>();
+  /** The key that is down while recording: with the next one it makes a pair, such as `CAPS+T`. */
+  let held: { code: string; name: string } | null = null;
 
   function startRecording() {
     recording = true;
+    held = null;
     trigger?.focus();
   }
 
   function record(event: KeyboardEvent) {
     if (!recording) return;
     // Esc cancels and Tab moves on, as everywhere else; type "ESC" or "TAB" to use them.
-    if (event.key === 'Escape' || event.key === 'Tab') {
+    if (!held && (event.key === 'Escape' || event.key === 'Tab')) {
       recording = false;
       return;
     }
     event.preventDefault();
-    const keys = triggerFromEvent(event);
-    if (!keys) return;
-    binding.trigger = keys;
-    recording = false;
+    const name = keyFromEvent(event);
+    if (!name || event.code === held?.code) return;
+    binding.trigger = triggerFromEvent(event, held?.name) ?? '';
+    if (held) recording = false;
+    else held = { code: event.code, name };
+  }
+
+  /** Without another key it was all. */
+  function letGo(event: KeyboardEvent) {
+    if (event.code === held?.code) recording = false;
   }
 </script>
 
@@ -47,6 +56,7 @@
     bind:this={trigger}
     bind:value={binding.trigger}
     onkeydown={record}
+    onkeyup={letGo}
     onblur={() => (recording = false)}
   />
   <button class="btn btn-sm" aria-label="Record key {name}" onclick={startRecording}>Record</button>

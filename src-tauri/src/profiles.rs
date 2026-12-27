@@ -180,6 +180,27 @@ impl Gestures {
     }
 }
 
+/// The keys of a hotkey.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct Combo {
+    pub mods: Mods,
+    /// An ordinary key that is held like a modifier.
+    pub with: Option<Key>,
+    pub key: Key,
+}
+
+impl Combo {
+    pub fn plain(mods: Mods, key: Key) -> Self {
+        let with = None;
+        Self { mods, with, key }
+    }
+
+    /// The same for the key that is held like a modifier.
+    fn leader(self) -> Option<Self> {
+        self.with.map(|key| Self::plain(self.mods, key))
+    }
+}
+
 /// What decides which profile applies.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Front {
@@ -214,10 +235,25 @@ pub struct Compiled {
 struct Ready {
     name: String,
     apps: Vec<String>,
-    bindings: HashMap<(Mods, Key), Gestures>,
+    bindings: HashMap<Combo, Gestures>,
     lighting: Vec<Setting>,
     match_screen: bool,
     hotkey_light: Option<(Rgb, bool)>,
+}
+
+impl Ready {
+    /// Whether a key does something at once.
+    fn acts_at_once(&self, combo: Combo) -> bool {
+        self.bindings
+            .get(&combo)
+            .is_some_and(|gestures| gestures.press.is_some())
+    }
+
+    /// Whether a key is a modifier here, with these held already. More may follow.
+    fn leads(&self, mods: Mods, key: Key) -> bool {
+        let fits = |combo: &Combo| combo.with == Some(key) && combo.mods.with(mods) == combo.mods;
+        self.bindings.keys().any(fits)
+    }
 }
 
 impl Config {
@@ -307,9 +343,10 @@ impl Config {
 
 impl Profile {
     fn compile(&self, known: &Known) -> Result<Ready> {
-        let mut bindings: HashMap<(Mods, Key), Gestures> = HashMap::new();
+        let mut bindings: HashMap<Combo, Gestures> = HashMap::new();
+        let mut led = Vec::new();
         for binding in &self.bindings {
-            let trigger = parse_trigger(&binding.trigger)?;
+            let combo = parse_trigger(&binding.trigger)?;
             // Checked even when off, so turning it on cannot fail.
             let bound = known
                 .bind(binding.action, &binding.value)
@@ -317,7 +354,8 @@ impl Profile {
             if !binding.enabled {
                 continue;
             }
-            let gestures = bindings.entry(trigger).or_default();
+            led.extend(combo.leader().map(|leader| (leader, &binding.trigger)));
+            let gestures = bindings.entry(combo).or_default();
             if gestures.slot(binding.when).replace(bound).is_some() {
                 bail!("\"{}\" is bound twice", binding.trigger);
             }
@@ -327,6 +365,14 @@ impl Profile {
                     binding.trigger
                 );
             }
+        }
+        for (leader, trigger) in led {
+            let press = bindings.get(&leader).is_some_and(|g| g.press.is_some());
+            let held = trigger.rsplit_once('+').map_or("", |(held, _)| held);
+            ensure!(
+                !press,
+                "\"{held}\" cannot act at once and also be held for \"{trigger}\"; let it act when tapped or held"
+            );
         }
         let hotkey_light = self.hotkey_light.as_ref().map(|light| {
             let color = color::parse_hex(&light.color)
@@ -392,15 +438,34 @@ impl Compiled {
         own.or(default).map(|p| p.name.as_str())
     }
 
-    pub fn binding(&self, front: &Front, mods: Mods, key: Key) -> Option<&Gestures> {
-        if self.paused {
-            return None;
-        }
-        let (own, default) = self.matching(front);
-        [own, default]
-            .into_iter()
-            .flatten()
-            .find_map(|p| p.bindings.get(&(mods, key)))
+    pub fn binding(&self, front: &Front, combo: Combo) -> Option<&Gestures> {
+        self.active(front).find_map(|p| p.bindings.get(&combo))
+    }
+
+    /// Whether a key has to wait and see if it is held for others. In a profile where
+    /// it acts at once it does not, whatever the default one says.
+    pub fn leads(&self, front: &Front, mods: Mods, key: Key) -> bool {
+        let decided = self.active(front).find_map(|p| {
+            let at_once = p.acts_at_once(Combo::plain(mods, key));
+            let decides = at_once || p.leads(mods, key);
+            decides.then_some(!at_once)
+        });
+        decided == Some(true)
+    }
+
+    /// Whether one key does something while the other is held, with any modifiers.
+    pub fn pairs(&self, front: &Front, with: Key, key: Key) -> bool {
+        let both = |combo: &Combo| combo.with == Some(with) && combo.key == key;
+        self.active(front).any(|p| p.bindings.keys().any(both))
+    }
+
+    /// The profiles whose hotkeys work now, the one that goes first before the other.
+    fn active(&self, front: &Front) -> impl Iterator<Item = &Ready> {
+        let (own, default) = match self.paused {
+            true => (None, None),
+            false => self.matching(front),
+        };
+        own.into_iter().chain(default)
     }
 
     /// The keys with hotkeys now, to light them: their colour, and whether to
@@ -413,7 +478,7 @@ impl Compiled {
             .filter(|_| !self.paused)?;
         let mut keys: Vec<Key> = used()
             .flat_map(|p| p.bindings.keys())
-            .map(|k| k.1)
+            .map(|combo| combo.key)
             .collect();
         keys.sort_unstable();
         keys.dedup();
@@ -503,18 +568,34 @@ pub fn overlay(base: &mut Vec<Setting>, top: Vec<Setting>) {
     }
 }
 
-/// Parses a trigger such as `Ctrl+Shift+F1` or `KC_CAPS`.
-pub fn parse_trigger(text: &str) -> Result<(Mods, Key)> {
-    let mut parts: Vec<&str> = text.split('+').collect();
+/// Parses a trigger such as `Ctrl+Shift+F1`, `KC_CAPS` or `CAPS+T`.
+pub fn parse_trigger(text: &str) -> Result<Combo> {
+    let mut parts: Vec<&str> = text.split('+').map(str::trim).collect();
     let name = parts.pop().unwrap_or_default();
-    let key =
-        Key::parse(name).ok_or_else(|| anyhow!("unknown key \"{}\" in \"{text}\"", name.trim()))?;
-    let mods = parts.iter().try_fold(Mods::default(), |mods, part| {
-        Mods::parse(part)
-            .map(|m| mods.with(m))
-            .ok_or_else(|| anyhow!("unknown modifier \"{}\" in \"{text}\"", part.trim()))
-    })?;
-    Ok((mods, key))
+    let key = Key::parse(name).ok_or_else(|| anyhow!("unknown key \"{name}\" in \"{text}\""))?;
+    let mut combo = Combo::plain(Mods::default(), key);
+    for part in parts {
+        if let Some(modifier) = Mods::parse(part) {
+            combo.mods = combo.mods.with(modifier);
+            continue;
+        }
+        let held =
+            Key::parse(part).ok_or_else(|| anyhow!("unknown modifier \"{part}\" in \"{text}\""))?;
+        ensure!(
+            held.modifier().is_none(),
+            "\"{part}\" in \"{text}\" is written Ctrl, Shift, Alt or Win"
+        );
+        ensure!(held != key, "\"{text}\": a key cannot be held for itself");
+        ensure!(
+            combo.with.replace(held).is_none(),
+            "\"{text}\": only one key can be held besides Ctrl, Shift, Alt and Win"
+        );
+    }
+    ensure!(
+        combo.with.is_none() || key.modifier().is_none(),
+        "\"{text}\": \"{name}\" has to come before the last key"
+    );
+    Ok(combo)
 }
 
 /// Apps match by program name, ignoring case and `.exe`, so a profile works on every OS.
@@ -597,8 +678,9 @@ mod tests {
     #[test]
     fn parses_triggers() {
         let f1 = Key::parse("F1").unwrap();
-        assert_eq!(parse_trigger("F1").unwrap(), (Mods::default(), f1));
-        assert_eq!(parse_trigger("Ctrl + Shift+KC_F1").unwrap(), (Mods(3), f1));
+        let plain = |mods| Combo::plain(Mods(mods), f1);
+        assert_eq!(parse_trigger("F1").unwrap(), plain(0));
+        assert_eq!(parse_trigger("Ctrl + Shift+KC_F1").unwrap(), plain(3));
         assert_eq!(
             parse_trigger("Hyper+F1").unwrap_err().to_string(),
             "unknown modifier \"Hyper\" in \"Hyper+F1\""
@@ -607,10 +689,86 @@ mod tests {
     }
 
     #[test]
+    fn takes_an_ordinary_key_as_a_modifier() {
+        let key = |name| Key::parse(name).unwrap();
+        let combo = |mods, with, last| Combo {
+            mods: Mods(mods),
+            with: Some(key(with)),
+            key: key(last),
+        };
+        assert_eq!(parse_trigger("CAPS+T").unwrap(), combo(0, "CAPS", "T"));
+        assert_eq!(
+            parse_trigger("space + ctrl + kc_1").unwrap(),
+            combo(1, "SPC", "1")
+        );
+        let error = |text| parse_trigger(text).unwrap_err().to_string();
+        assert_eq!(
+            error("CAPS+SPACE+J"),
+            "\"CAPS+SPACE+J\": only one key can be held besides Ctrl, Shift, Alt and Win"
+        );
+        assert_eq!(error("A+A"), "\"A+A\": a key cannot be held for itself");
+        assert_eq!(
+            error("LCTL+T"),
+            "\"LCTL\" in \"LCTL+T\" is written Ctrl, Shift, Alt or Win"
+        );
+        assert_eq!(
+            error("CAPS+LSFT"),
+            "\"CAPS+LSFT\": \"LSFT\" has to come before the last key"
+        );
+    }
+
+    #[test]
+    fn a_key_that_acts_at_once_cannot_be_held_for_others() {
+        let compile = |first: &str, when| {
+            let first = Binding {
+                when,
+                ..binding(first, Action::Remap, "ESC")
+            };
+            let mut config = config();
+            let led = binding("Ctrl+CAPS+T", Action::Run, "calc");
+            config.profiles[0].bindings = vec![led, first];
+            config.compile().map_err(|error| format!("{error:#}"))
+        };
+        assert_eq!(
+            compile("ctrl+KC_CAPS", When::Press).unwrap_err(),
+            "profile \"Default\": \"Ctrl+CAPS\" cannot act at once and also be held for \
+             \"Ctrl+CAPS+T\"; let it act when tapped or held"
+        );
+        assert!(compile("Ctrl+CAPS", When::Tap).is_ok());
+        assert!(compile("CAPS", When::Press).is_ok(), "without Ctrl");
+    }
+
+    #[test]
+    fn the_profile_in_front_says_whether_a_key_is_held_for_others() {
+        let mut config = config();
+        config.profiles[0].bindings = vec![
+            binding("CAPS+T", Action::Run, "calc"),
+            binding("Ctrl+SPC+J", Action::Run, "calc"),
+        ];
+        config.profiles[1].bindings = vec![binding("CAPS", Action::Remap, "LCTL")];
+        let mut compiled = config.compile().unwrap();
+        let key = |name| Key::parse(name).unwrap();
+        let leads = |compiled: &Compiled, app: &str, mods, name| {
+            compiled.leads(&front(app), mods, key(name))
+        };
+        assert!(leads(&compiled, "other", Mods::default(), "CAPS"));
+        assert!(!leads(&compiled, "code", Mods::default(), "CAPS"));
+        assert!(!leads(&compiled, "other", Mods::CTRL, "CAPS"));
+        // Ctrl may still come after Space.
+        assert!(leads(&compiled, "other", Mods::default(), "SPC"));
+        assert!(leads(&compiled, "other", Mods::CTRL, "SPC"));
+        assert!(!leads(&compiled, "other", Mods::SHIFT, "SPC"));
+        assert!(compiled.pairs(&front("other"), key("SPC"), key("J")));
+        assert!(!compiled.pairs(&front("other"), key("SPC"), key("T")));
+        compiled.paused = true;
+        assert!(!leads(&compiled, "other", Mods::default(), "CAPS"));
+        assert!(!compiled.pairs(&front("other"), key("SPC"), key("J")));
+    }
+
+    #[test]
     fn picks_the_profile_of_the_app_in_front() {
         let compiled = config().compile().unwrap();
-        let ctrl_k = (Mods::CTRL, Key::parse("K").unwrap());
-        let f13 = Key::parse("F13").unwrap();
+        let combo = |text| parse_trigger(text).unwrap();
 
         let nobody = Front::default();
         assert_eq!(compiled.profile_name(&front("code")), Some("Code"));
@@ -618,23 +776,20 @@ mod tests {
         assert_eq!(compiled.profile_name(&nobody), Some("Default"));
 
         let code = front("CODE.EXE");
-        let in_code = |mods, key| compiled.binding(&code, mods, key).cloned();
+        let in_code = |text| compiled.binding(&code, combo(text)).cloned();
         assert_eq!(
-            in_code(ctrl_k.0, ctrl_k.1),
+            in_code("Ctrl+K"),
             Some(press(Bound::Macro(vec![Step::Text("hi".into())])))
         );
         assert_eq!(
-            in_code(Mods::default(), f13),
+            in_code("F13"),
             Some(press(Bound::Act(Act::Run("notepad".into()))))
         );
         assert_eq!(
-            compiled.binding(&nobody, ctrl_k.0, ctrl_k.1),
+            compiled.binding(&nobody, combo("Ctrl+K")),
             Some(&press(Bound::Remap(Key::parse("UP").unwrap())))
         );
-        assert_eq!(
-            compiled.binding(&nobody, Mods::default(), Key::parse("K").unwrap()),
-            None
-        );
+        assert_eq!(compiled.binding(&nobody, combo("K")), None);
         assert!(compiled.changes_keys());
     }
 
@@ -678,8 +833,8 @@ mod tests {
             config.compile().map_err(|error| format!("{error:#}"))
         };
         let both = compile(vec![bind(When::Tap, "ESC"), bind(When::Hold, "LCTL")]).unwrap();
-        let caps = Key::parse("CAPS").unwrap();
-        let gestures = both.binding(&Front::default(), Mods::default(), caps);
+        let caps = parse_trigger("CAPS").unwrap();
+        let gestures = both.binding(&Front::default(), caps);
         let key = |name| Some(Bound::Remap(Key::parse(name).unwrap()));
         assert_eq!(
             gestures,
@@ -913,8 +1068,8 @@ mod tests {
         let nobody = Front::default();
         assert!(compiled.lighting(&nobody).is_empty());
         assert!(!compiled.changes_keys());
-        let f13 = Key::parse("F13").unwrap();
-        assert_eq!(compiled.binding(&nobody, Mods::default(), f13), None);
+        let f13 = parse_trigger("F13").unwrap();
+        assert_eq!(compiled.binding(&nobody, f13), None);
     }
 
     #[test]
@@ -1014,10 +1169,10 @@ mod tests {
         let greet = binding("F5", Action::Play, "Greet");
         config.profiles[0].bindings.push(greet.clone());
         config.profiles[1].bindings.push(greet);
-        let f5 = Key::parse("F5").unwrap();
+        let f5 = parse_trigger("F5").unwrap();
         let played = |config: &Config| {
             let compiled = config.compile().unwrap();
-            let bound = compiled.binding(&Front::default(), Mods::default(), f5);
+            let bound = compiled.binding(&Front::default(), f5);
             bound.cloned()
         };
         let hello = Some(press(Bound::Macro(vec![Step::Text("hello".into())])));

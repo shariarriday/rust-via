@@ -1,45 +1,33 @@
-//! Windows: a low-level keyboard hook watches keys, SendInput presses them, and
-//! GDI samples the screen.
+//! Windows: a low-level keyboard hook watches keys (see `hook`), SendInput presses
+//! them, and GDI samples the screen.
 //!
 //! The hook sees every keyboard, so bindings also apply to a laptop's own keys.
 
-use std::cell::Cell;
-use std::sync::mpsc::Sender;
-use std::sync::{Arc, Mutex, OnceLock};
-use std::time::Instant;
-use std::{mem, ptr, thread};
+use std::{mem, ptr};
 
 use anyhow::{Result, bail};
-use windows_sys::Win32::Foundation::{LPARAM, LRESULT, RECT, WPARAM};
+use windows_sys::Win32::Foundation::{LPARAM, RECT};
 use windows_sys::Win32::Graphics::Gdi::{
     BI_RGB, BITMAPINFO, BITMAPINFOHEADER, CreateCompatibleDC, CreateDIBSection, DIB_RGB_COLORS,
     DeleteDC, DeleteObject, EnumDisplayMonitors, GdiFlush, GetDC, GetMonitorInfoW, HALFTONE,
     HBITMAP, HDC, HGDIOBJ, HMONITOR, MONITORINFO, MONITORINFOEXW, ReleaseDC, SRCCOPY, SelectObject,
     SetBrushOrgEx, SetStretchBltMode, StretchBlt,
 };
-use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
-    GetAsyncKeyState, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_EXTENDEDKEY,
-    KEYEVENTF_KEYUP, KEYEVENTF_SCANCODE, KEYEVENTF_UNICODE, SendInput,
-};
-use windows_sys::Win32::UI::WindowsAndMessaging::{
-    CallNextHookEx, GetMessageW, HC_ACTION, KBDLLHOOKSTRUCT, KillTimer, LLKHF_EXTENDED,
-    LLKHF_INJECTED, MSG, SetTimer, SetWindowsHookExW, WH_KEYBOARD_LL, WM_KEYDOWN, WM_SYSKEYDOWN,
-    WM_TIMER,
+    INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP,
+    KEYEVENTF_SCANCODE, KEYEVENTF_UNICODE, SendInput,
 };
 
-use super::{Area, Display, Problem};
+use super::{Area, Display};
 use crate::color::Rgb;
-use crate::device::Connection;
-use crate::engine::{Engine, Press};
+use crate::engine::Press;
 use crate::keys::Key;
-use crate::lock;
-use crate::worker::Task;
 
 mod activity;
 mod alerts;
 mod audio;
 mod desktop;
+mod hook;
 mod language;
 mod power;
 mod presence;
@@ -49,6 +37,7 @@ pub use activity::Watcher;
 pub use alerts::Alerts;
 pub use audio::Recording;
 pub use desktop::{Foreground, place_window, raise, start};
+pub use hook::watch_keys;
 pub use language::{Languages, caps_lock};
 pub use power::{Awake, power};
 pub use presence::{Presence, clock};
@@ -135,119 +124,6 @@ fn send(inputs: &[INPUT]) {
             mem::size_of::<INPUT>() as i32,
         )
     };
-}
-
-struct Hook {
-    engine: Arc<Mutex<Engine>>,
-    later: Sender<Task>,
-}
-
-static HOOK: OnceLock<Hook> = OnceLock::new();
-
-/// Watches every key press, carrying out what bound keys do.
-pub fn watch_keys(
-    engine: Arc<Mutex<Engine>>,
-    _keyboard: Arc<Connection>,
-    later: Sender<Task>,
-    problem: Problem,
-) -> Output {
-    if HOOK.set(Hook { engine, later }).is_ok() {
-        thread::spawn(move || {
-            // SAFETY: the hook procedure has the required signature; the hook
-            // only runs while this thread pumps messages, so it pumps forever.
-            unsafe {
-                let hook = SetWindowsHookExW(
-                    WH_KEYBOARD_LL,
-                    Some(on_key),
-                    GetModuleHandleW(ptr::null()),
-                    0,
-                );
-                if hook.is_null() {
-                    *lock(&problem) =
-                        Some("Key bindings are off: Windows refused to report key presses.".into());
-                    return;
-                }
-                let mut msg: MSG = mem::zeroed();
-                while GetMessageW(&mut msg, ptr::null_mut(), 0, 0) > 0 {
-                    if msg.message == WM_TIMER {
-                        on_time();
-                    }
-                }
-            }
-        });
-    }
-    Output
-}
-
-/// Whether Windows thinks a modifier key is down.
-fn is_down(key: Key) -> bool {
-    // Virtual keys of LCtrl, LShift, LAlt, LWin, RCtrl, RShift, RAlt and RWin.
-    const VK: [i32; 8] = [0xA2, 0xA0, 0xA4, 0x5B, 0xA3, 0xA1, 0xA5, 0x5C];
-    let vk = key.0.checked_sub(0xE0).and_then(|i| VK.get(usize::from(i)));
-    // SAFETY: a plain query; the high bit is set while the key is down.
-    vk.is_some_and(|&vk| unsafe { GetAsyncKeyState(vk) } < 0)
-}
-
-thread_local! {
-    /// The hook thread's only timer, once it has one.
-    static TIMER: Cell<usize> = const { Cell::new(0) };
-}
-
-/// Calls `on_time` when a key that is held has to be decided about. It runs on
-/// the hook's own thread, so it cannot get in the way of the next key.
-fn set_timer(deadline: Instant) {
-    let ms = deadline
-        .saturating_duration_since(Instant::now())
-        .as_millis() as u32;
-    // SAFETY: a timer without a window or a procedure: it only posts WM_TIMER to
-    // this thread. Passing its id again moves it.
-    TIMER.set(unsafe { SetTimer(ptr::null_mut(), TIMER.get(), ms + 1, None) });
-}
-
-fn on_time() {
-    let Some(hook) = HOOK.get() else { return };
-    let steps = lock(&hook.engine).on_time(Instant::now());
-    super::dispatch(steps, &mut Output, &hook.later);
-    match lock(&hook.engine).deadline() {
-        Some(deadline) => set_timer(deadline),
-        // SAFETY: stops this thread's own timer.
-        None => _ = unsafe { KillTimer(ptr::null_mut(), TIMER.take()) },
-    }
-}
-
-unsafe extern "system" fn on_key(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
-    if code == HC_ACTION as i32 {
-        // SAFETY: for HC_ACTION, `lparam` points at a KBDLLHOOKSTRUCT.
-        let info = unsafe { &*(lparam as *const KBDLLHOOKSTRUCT) };
-        // Typed by software, including this app: let it through untouched.
-        if info.flags & LLKHF_INJECTED == 0 {
-            let extended = if info.flags & LLKHF_EXTENDED != 0 {
-                0xE000
-            } else {
-                0
-            };
-            let down = matches!(wparam as u32, WM_KEYDOWN | WM_SYSKEYDOWN);
-            let key = Key::from_scan_code(info.scanCode as u16 | extended);
-            if let (Some(hook), Some(key)) = (HOOK.get(), key) {
-                let (steps, deadline) = {
-                    let mut engine = lock(&hook.engine);
-                    if down {
-                        engine.forget_released(is_down);
-                    }
-                    (engine.on_key(key, down, Instant::now()), engine.deadline())
-                };
-                if let Some(deadline) = deadline {
-                    set_timer(deadline);
-                }
-                if let Some(steps) = steps {
-                    super::dispatch(steps, &mut Output, &hook.later);
-                    return 1;
-                }
-            }
-        }
-    }
-    // SAFETY: passes the event on unchanged, as the hook chain requires.
-    unsafe { CallNextHookEx(ptr::null_mut(), code, wparam, lparam) }
 }
 
 /// `MONITORINFOF_PRIMARY`: the display holding the taskbar and the start of the desktop.

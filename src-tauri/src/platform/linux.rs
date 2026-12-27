@@ -49,12 +49,33 @@ fn on_wayland() -> bool {
     std::env::var_os("WAYLAND_DISPLAY").is_some()
 }
 
-/// The virtual keyboard, present while the real one is taken over.
-type Virtual = Arc<Mutex<Option<VirtualDevice>>>;
+/// The virtual keyboard.
+struct Virtual {
+    device: VirtualDevice,
+    ctrl: LeftCtrl,
+}
 
-/// Presses keys for the user.
+/// Whether the left Ctrl is down.
+#[derive(Default)]
+struct LeftCtrl(bool);
+
+impl LeftCtrl {
+    fn note(&mut self, events: &[InputEvent]) {
+        let ctrl = |event: &&InputEvent| event.code() == Key::LCTRL.evdev();
+        if let Some(last) = events.iter().rfind(ctrl) {
+            self.0 = last.value() != 0;
+        }
+    }
+
+    /// A Ctrl to tap: not the one that is held, which would be let go.
+    fn free(&self) -> Key {
+        if self.0 { Key::RCTRL } else { Key::LCTRL }
+    }
+}
+
+/// Presses keys for the user, while the real keyboard is taken over.
 #[derive(Clone)]
-pub struct Output(Virtual);
+pub struct Output(Arc<Mutex<Option<Virtual>>>);
 
 impl Output {
     pub fn key(&mut self, key: Key, press: Press) {
@@ -87,15 +108,19 @@ impl Output {
 
     /// Taps Ctrl, which desktops take as "not a lone Super or Alt press".
     pub fn mask(&mut self) {
-        self.emit(&[key_event(Key::LCTRL, 1)]);
-        self.emit(&[key_event(Key::LCTRL, 0)]);
+        let ctrl = lock(&self.0).as_ref().map(|keyboard| keyboard.ctrl.free());
+        if let Some(ctrl) = ctrl {
+            self.emit(&[key_event(ctrl, 1)]);
+            self.emit(&[key_event(ctrl, 0)]);
+        }
     }
 
     fn emit(&self, events: &[InputEvent]) {
         if !events.is_empty()
-            && let Some(device) = lock(&self.0).as_mut()
+            && let Some(keyboard) = lock(&self.0).as_mut()
         {
-            let _ = device.emit(events);
+            keyboard.ctrl.note(events);
+            let _ = keyboard.device.emit(events);
         }
     }
 }
@@ -200,17 +225,20 @@ fn take_over(
     }
 
     if watch == Watch::Change {
-        *lock(&out.0) = Some(grab(&mut devices)?);
+        let device = grab(&mut devices)?;
+        let ctrl = LeftCtrl::default();
+        *lock(&out.0) = Some(Virtual { device, ctrl });
     }
     lock(engine).forget_held();
 
     let stop = Arc::new(AtomicBool::new(false));
+    let turn = Arc::new(Mutex::new(()));
     let readers = devices
         .into_iter()
         .map(|device| {
-            let (stop, engine, later, out) =
-                (stop.clone(), engine.clone(), later.clone(), out.clone());
-            thread::spawn(move || read_keys(device, &stop, &engine, &later, out))
+            let (stop, turn) = (stop.clone(), turn.clone());
+            let (engine, later, out) = (engine.clone(), later.clone(), out.clone());
+            thread::spawn(move || read_keys(device, &stop, &turn, &engine, &later, out))
         })
         .collect();
     Ok(Some(Grab {
@@ -244,9 +272,12 @@ fn grab(devices: &mut [Device]) -> Result<VirtualDevice> {
     Ok(virtual_keyboard)
 }
 
+/// Reads one of the keyboard's devices. Whoever has the `turn` carries out what the engine
+/// decided before the next one asks it, so a key cannot come up before it went down.
 fn read_keys(
     mut device: Device,
     stop: &AtomicBool,
+    turn: &Mutex<()>,
     engine: &Mutex<Engine>,
     later: &Sender<Task>,
     mut out: Output,
@@ -263,6 +294,7 @@ fn read_keys(
         let wait = left.map_or(200, |left| left.as_millis().min(199) as i32 + 1);
         // SAFETY: `poll` points at one valid pollfd for the duration of the call.
         let ready = unsafe { libc::poll(&mut poll, 1, wait) } > 0;
+        let _turn = lock(turn);
         let decided = lock(engine).on_time(Instant::now());
         super::dispatch(decided, &mut out, later);
         if !ready {
@@ -292,4 +324,21 @@ fn read_keys(
     // The keyboard is gone or no longer watched: stop the other readers too.
     // Dropping `device` lets go of it.
     stop.store(true, Ordering::Relaxed);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn never_taps_a_ctrl_that_is_held() {
+        let mut ctrl = LeftCtrl::default();
+        assert_eq!(ctrl.free(), Key::LCTRL);
+        ctrl.note(&[key_event(Key::LCTRL, 1), key_event(Key::RCTRL, 0)]);
+        assert_eq!(ctrl.free(), Key::RCTRL);
+        ctrl.note(&[key_event(Key::LSHIFT, 0)]);
+        assert_eq!(ctrl.free(), Key::RCTRL);
+        ctrl.note(&[key_event(Key::LCTRL, 1), key_event(Key::LCTRL, 0)]);
+        assert_eq!(ctrl.free(), Key::LCTRL);
+    }
 }

@@ -41,6 +41,10 @@ pub use audio::Audio;
 
 #[cfg(any(windows, test))]
 mod hardware_monitor;
+#[cfg(any(windows, test))]
+mod line;
+#[cfg(any(windows, test))]
+mod store_apps;
 
 /// Why key bindings cannot work right now, for the UI.
 pub type Problem = Arc<Mutex<Option<String>>>;
@@ -261,7 +265,7 @@ pub fn perform(output: &mut Output, step: Step) {
         Step::Text(text) => output.text(&text),
         Step::Mask => output.mask(),
         Step::Wait(time) => thread::sleep(time),
-        Step::Fill(_) | Step::Act(_) | Step::Later(_) => {}
+        Step::Fill(_) | Step::Act(_) | Step::Later(_) | Step::Playing(_) => {}
     }
 }
 

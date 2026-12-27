@@ -4,6 +4,8 @@ import type { Page } from '@playwright/test';
 export const ANSWERS = {
   keyboard: { path: 'fake', vendorId: 0x342d, productId: 0xe51a, name: 'NUT65' },
   keyboards: [],
+  refused_keyboard: null,
+  restore_points: [],
   get_profiles: {
     paused: false,
     tapTime: 200,
@@ -58,6 +60,7 @@ export const ANSWERS = {
     frame: null,
     keys: null,
     singleKeys: true,
+    own: true,
     problem: null,
   },
   quiet_lights: {

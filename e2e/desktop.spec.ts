@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { withCore, type ANSWERS } from './fake-core';
+import { ANSWERS, withCore } from './fake-core';
 
 test('draws the hotkeys in the overlay window', async ({ page }) => {
   await withCore(page);
@@ -75,4 +75,57 @@ test('gives a key a hold action and saves it', async ({ page }) => {
     when: 'hold',
     enabled: true,
   });
+});
+
+test('goes back to a restore point without a keyboard', async ({ page }) => {
+  const { paused: _, ...profiles } = ANSWERS.get_profiles;
+  await withCore(page, {
+    keyboard: null,
+    restore_points: [{ id: 1_790_000_000_000, cause: 'factory-reset', keyboard: 'NUT65' }],
+    read_restore_point: {
+      name: 'NUT65',
+      vendorProductId: 0x342de51a,
+      layers: [['KC_A']],
+      desktop: {
+        profiles: { ...profiles, snippets: [{ typed: ';hi', text: 'Hello', enabled: true }] },
+        plugins: [],
+        quiet: ANSWERS.quiet_lights,
+      },
+    },
+  });
+  await page.goto('/');
+  await expect(page.getByText('Waiting for a keyboard.')).toBeVisible();
+  const tabs = page.getByRole('tab');
+  await expect(tabs).toHaveText(['Connect', 'Plugins', 'Hotkeys', 'Profiles', 'Settings']);
+  await page.getByRole('tab', { name: 'Settings' }).click();
+  const points = page.getByRole('region', { name: 'Restore points' });
+  await expect(points).toContainText('Before the factory reset · NUT65');
+  await points.getByRole('button', { name: 'Restore the copy' }).click();
+  const question = page.getByRole('dialog');
+  await expect(question).toContainText('no keyboard is connected: they are for NUT65');
+  await expect(question).toContainText('Its hotkeys can start: firefox.');
+  await question.getByRole('button', { name: 'Restore' }).click();
+  await expect(page.getByText('Backup restored.')).toBeVisible();
+  const saved = await page.evaluate(
+    () => (window as unknown as { saved: { snippets: object[] }[] }).saved,
+  );
+  expect(saved[0]?.snippets).toHaveLength(1);
+});
+
+test('says how to let the app open a keyboard on Linux', async ({ page }) => {
+  await withCore(page, {
+    keyboard: null,
+    refused_keyboard: {
+      keyboard: { ...ANSWERS.keyboard, path: '/dev/hidraw3' },
+      reason: 'failed to open device with path /dev/hidraw3: Permission denied (os error 13)',
+      system: 'linux',
+    },
+  });
+  await page.setViewportSize({ width: 720, height: 900 });
+  await page.goto('/');
+  await expect(page.getByText('Found your keyboard, but may not open it')).toBeVisible();
+  await expect(page.getByText('ATTRS{idProduct}=="e51a"').first()).toBeVisible();
+  // The long lines scroll by themselves, and not the page.
+  const wide = await page.evaluate(() => document.body.scrollWidth > window.innerWidth);
+  expect(wide).toBe(false);
 });

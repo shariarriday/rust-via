@@ -76,6 +76,9 @@
         <span class="name">{controller.productName}</span>
         {#if controller.isDemo}<span class="badge">Demo</span>{/if}
       </div>
+    {/if}
+    <!-- The lights need no definition of the keyboard. -->
+    {#if controller.ready || plugged}
       <button
         class="btn btn-sm lights"
         aria-pressed={plugins.lights.off}
@@ -85,6 +88,8 @@
         <Icon name="lighting" size={16} />
         <span class="label">RGB off</span>
       </button>
+    {/if}
+    {#if controller.ready}
       <button
         class="btn btn-ghost btn-sm"
         onclick={identify}

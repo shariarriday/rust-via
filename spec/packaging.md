@@ -108,7 +108,16 @@ The packages also recommend, and work without:
 | Profiles           | `%APPDATA%\io.github.rustvia\profiles.json`                                | `~/.config/io.github.rustvia/profiles.json` |
 | Set-aside profiles | `profiles.json.broken`, same folder                                        | same                                        |
 | Other settings     | `plugins.json`, `lights.json`, `keyboard.json`, `typing.json`, same folder | same, and `screen-token` on Wayland         |
+| Restore points     | `history\`, same folder: the last 20 copies of the setup                   | `history/`, same folder                     |
 | Word from scripts  | `%USERPROFILE%\.rust-via\`                                                 | `~/.rust-via/`                              |
 | External plugins   | `plugins\`, same folder                                                    | `plugins/`, same folder                     |
 | Added definitions  | The web view's local storage                                               | same                                        |
 | Start at login     | Registry run key, from the autostart plugin                                | `~/.config/autostart/` entry                |
+
+Nothing here leaves the computer. Profiles and restore points are plain JSON and hold everything typed
+into the app, including text shortcuts: mind that before passing them on.
+
+A keyboard without a rule on Linux is noticed by the app, which shows the lines to add for its ids
+(`src/lib/device/access.ts`, tested against the rules file). They go into a file of their own, because a
+file in `/etc/udev/rules.d/` replaces the packaged one of the same name. The app never runs anything as
+administrator.

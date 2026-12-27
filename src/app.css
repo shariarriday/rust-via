@@ -144,7 +144,9 @@ kbd {
 }
 
 :focus-visible {
-  outline: none;
+  /* High contrast modes drop shadows, and give this a colour instead. */
+  outline: 2px solid transparent;
+  outline-offset: 2px;
   box-shadow: var(--focus-ring);
 }
 

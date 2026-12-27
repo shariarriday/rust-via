@@ -11,7 +11,7 @@ import { ProfilesStore } from '$lib/state/profiles.svelte';
 import { ToastStore } from '$lib/state/toasts.svelte';
 import { FakeNative, newProfile } from '../../test/fake-native';
 
-async function setup(prepare: (native: FakeNative) => void = () => {}) {
+async function setup(prepare: (native: FakeNative) => void = () => {}, keyboard = true) {
   const native = new FakeNative();
   prepare(native);
   const toasts = new ToastStore();
@@ -20,7 +20,7 @@ async function setup(prepare: (native: FakeNative) => void = () => {}) {
     registry: new DefinitionRegistry(null, BUILTIN_DEFINITIONS),
     notify: toasts.push,
   });
-  await controller.connect(createDemoKeyboard(), { demo: true });
+  if (keyboard) await controller.connect(createDemoKeyboard(), { demo: true });
   const store = new ProfilesStore(native);
   await store.load();
   const plugins = new PluginsStore(native);
@@ -67,6 +67,36 @@ describe('ProfilesTab', () => {
     await waitFor(() => expect(toast()).toBe('Profiles saved.'));
     expect(native.profiles.profiles[0]?.lighting).toEqual(lighting);
     expect(native.profiles.scenes).toHaveLength(1);
+  });
+
+  it('does not blame a keyboard that is not there', async () => {
+    const lighting = [{ command: [3, 1], value: [40] }];
+    const { native, toast } = await setup((native) => {
+      native.profiles.profiles = [
+        newProfile('Default', { lighting }),
+        newProfile('Film', { apps: ['vlc'], matchScreen: true }),
+      ];
+    }, false);
+    expect(screen.queryByText(/has no colour to follow/)).not.toBeInTheDocument();
+    expect(screen.getByLabelText("Match the screen's colour")).toBeDisabled();
+    expect(screen.getByText('Connect a keyboard to turn this on.')).toBeInTheDocument();
+    expect(screen.getByText(/Lighting of its own/)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Use current lighting' })).toBeDisabled();
+
+    // What is set already can still be taken away.
+    await fireEvent.click(screen.getByRole('button', { name: 'Clear lighting' }));
+    await fireEvent.click(screen.getByRole('button', { name: /^Film/ }));
+    await fireEvent.click(screen.getByLabelText("Match the screen's colour"));
+    await fireEvent.click(saveButton());
+    await waitFor(() => expect(toast()).toBe('Profiles saved.'));
+    expect(native.profiles.profiles[0]?.lighting).toEqual([]);
+    expect(native.profiles.profiles[1]?.matchScreen).toBe(false);
+  });
+
+  it('does not take the lights being off for a look', async () => {
+    await setup((native) => void native.turnLightsOff(true));
+    expect(screen.getByRole('button', { name: 'Use current lighting' })).toBeDisabled();
+    expect(screen.getByText(/The lights are off/)).toBeInTheDocument();
   });
 
   it('pauses and resumes profiles', async () => {

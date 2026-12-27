@@ -1,8 +1,9 @@
 import type { SimulatedKeyboard } from '$lib/device/simulated-keyboard';
-import type { Native, NativeKeyboardInfo } from '$lib/native';
+import type { Cause, RestorePoint } from '$lib/backup/history';
 import type { LayerOverlaySettings, LayerOverlayStatus, ShownLayer } from '$lib/layers/model';
+import type { KeyboardRefusal, Native, NativeKeyboardInfo } from '$lib/native';
 import { DemoPlugins } from '$lib/plugins/demo';
-import type { PluginFolder } from '$lib/plugins/model';
+import type { LightsStatus, PluginFolder } from '$lib/plugins/model';
 import type { TypingCounts } from '$lib/typing/stats';
 import {
   DEFAULT_SCREEN,
@@ -48,6 +49,7 @@ export class FakeNative extends DemoPlugins implements Native {
   private lastRequest: Promise<unknown> = Promise.resolve();
   private readonly keyboardChanged = new Listeners<NativeKeyboardInfo | null>();
   private readonly keyboardsChanged = new Listeners<NativeKeyboardInfo[]>();
+  private readonly refused = new Listeners<KeyboardRefusal | null>();
   private readonly statusChanged = new Listeners<ProfilesStatus>();
   private readonly overlayShown = new Listeners<ShownLayer | null>();
   profiles: ProfilesConfig = {
@@ -81,6 +83,7 @@ export class FakeNative extends DemoPlugins implements Native {
 
   readonly onKeyboardChanged = this.keyboardChanged.add;
   readonly onKeyboardsChanged = this.keyboardsChanged.add;
+  readonly onKeyboardRefused = this.refused.add;
   readonly onProfilesStatus = this.statusChanged.add;
   readonly onOverlayShown = this.overlayShown.add;
   /** What was sent to the signals plugin. */
@@ -94,6 +97,12 @@ export class FakeNative extends DemoPlugins implements Native {
     { name: 'Speakers', current: true },
     { name: 'Headset', current: false },
   ];
+
+  refusal: KeyboardRefusal | null = null;
+  /** Whether the keys show the keyboard's own lighting, and not a profile's. */
+  ownLighting = true;
+  /** Copies of the setup, the latest first. */
+  readonly history: (RestorePoint & { readonly setup: unknown })[] = [];
 
   /** Plugs a keyboard in. The first one is used until another is chosen. */
   plug(keyboard: SimulatedKeyboard, name = keyboard.productName): NativeKeyboardInfo {
@@ -118,6 +127,16 @@ export class FakeNative extends DemoPlugins implements Native {
 
   async keyboards(): Promise<NativeKeyboardInfo[]> {
     return this.plugged.map(({ info }) => info);
+  }
+
+  async refusedKeyboard(): Promise<KeyboardRefusal | null> {
+    return this.refusal;
+  }
+
+  /** Finds a keyboard that may not be opened, or no longer. */
+  refuse(refusal: KeyboardRefusal | null): void {
+    this.refusal = refusal;
+    this.refused.emit(refusal);
   }
 
   async chooseKeyboard({ path }: NativeKeyboardInfo): Promise<void> {
@@ -159,6 +178,11 @@ export class FakeNative extends DemoPlugins implements Native {
   override async configurePlugin(id: string, settings: object): Promise<void> {
     this.failIfAsked();
     return super.configurePlugin(id, settings);
+  }
+
+  override async lightsStatus(): Promise<LightsStatus> {
+    const status = await super.lightsStatus();
+    return { ...status, own: status.own && this.ownLighting };
   }
 
   override async turnLightsOff(off: boolean): Promise<void> {
@@ -228,6 +252,30 @@ export class FakeNative extends DemoPlugins implements Native {
   override async screenDisplays(): Promise<DisplayInfo[]> {
     if (this.displaysError) throw this.displaysError;
     return structuredClone(this.displays);
+  }
+
+  async keepRestorePoint(cause: Cause, setup: object): Promise<void> {
+    this.failIfAsked();
+    const copy = JSON.parse(JSON.stringify(setup)) as { name?: string; layers?: unknown };
+    const last = this.history[0];
+    // As in the core: one that holds nothing new is not kept.
+    if (
+      last &&
+      JSON.stringify({ ...(last.setup as object), ...copy }) === JSON.stringify(last.setup)
+    )
+      return;
+    const id = Math.max(Date.now(), (last?.id ?? 0) + 1);
+    this.history.unshift({ id, cause, keyboard: copy.layers ? copy.name! : null, setup: copy });
+  }
+
+  async restorePoints(): Promise<RestorePoint[]> {
+    return this.history.map(({ id, cause, keyboard }) => ({ id, cause, keyboard }));
+  }
+
+  async readRestorePoint(id: number): Promise<unknown> {
+    const found = this.history.find((point) => point.id === id);
+    if (!found) throw 'this restore point is no longer there';
+    return structuredClone(found.setup);
   }
 
   private failIfAsked(): void {

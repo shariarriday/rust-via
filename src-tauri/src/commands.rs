@@ -9,7 +9,8 @@ use tauri::{AppHandle, Emitter, Manager, State};
 
 use crate::actions::{Act, Switch};
 use crate::background::{Background, Status};
-use crate::device::{Connection, DeviceInfo, Model, Via, keymap};
+use crate::device::{Connection, DeviceInfo, Model, Refusal, Via, keymap};
+use crate::history::{Cause, History, Point};
 use crate::layers::{self, Layers};
 use crate::lighting::{self, Lights, Quiet};
 use crate::platform::{self, Awake, Display, SoundOutput};
@@ -41,6 +42,12 @@ pub fn keyboard(connection: State<Arc<Connection>>) -> Option<DeviceInfo> {
 #[tauri::command]
 pub fn keyboards(connection: State<Arc<Connection>>) -> Vec<DeviceInfo> {
     connection.present()
+}
+
+/// Why no keyboard is in use, although one may be plugged in.
+#[tauri::command]
+pub fn refused_keyboard(connection: State<Arc<Connection>>) -> Option<Refusal> {
+    connection.refusal()
 }
 
 /// Chooses the keyboard to use, now and whenever several are plugged in.
@@ -219,6 +226,31 @@ pub fn plugins_folder(host: State<Arc<Host>>) -> plugins::Folder {
 #[tauri::command(async)]
 pub fn send_signal(words: Vec<String>) -> Answer<()> {
     answer(plugins::signals::send(&words))
+}
+
+// Restore points
+
+/// Keeps a dated copy of the whole setup, unless nothing changed since the last one.
+#[tauri::command(async)]
+pub fn keep_restore_point(
+    history: State<History>,
+    cause: Cause,
+    setup: Value,
+    spare: Option<u64>,
+) -> Answer<()> {
+    answer(history.keep(cause, &setup, spare))
+}
+
+/// The copies, the latest first.
+#[tauri::command(async)]
+pub fn restore_points(history: State<History>) -> Answer<Vec<Point>> {
+    answer(history.list())
+}
+
+/// What a copy holds.
+#[tauri::command(async)]
+pub fn read_restore_point(history: State<History>, id: u64) -> Answer<Value> {
+    answer(history.read(id))
 }
 
 // Things that can also be done from the tray or with a key

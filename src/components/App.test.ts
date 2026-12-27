@@ -5,6 +5,17 @@ import { SimulatedKeyboard } from '$lib/device/simulated-keyboard';
 import { FakeNative } from '../test/fake-native';
 import { nut65Keyboard } from '../test/fixtures';
 
+const MYSTERY = {
+  name: 'Mystery board',
+  vendorId: '0x0001',
+  productId: '0x0002',
+  matrix: { rows: 1, cols: 1 },
+  layouts: { keymap: [['0,0']] },
+  menus: [],
+};
+
+const tabNames = () => screen.getAllByRole('tab').map((tab) => tab.textContent?.trim());
+
 describe('App', () => {
   it('offers the demo when running in a plain browser', () => {
     render(App, { props: { native: null } });
@@ -55,7 +66,7 @@ describe('App', () => {
     render(App, { props: { native } });
     await fireEvent.click(await screen.findByRole('tab', { name: 'Profiles' }));
     await fireEvent.click(await screen.findByRole('button', { name: '+ firefox' }));
-    await fireEvent.click(screen.getByRole('tab', { name: 'Lighting' }));
+    await fireEvent.click(await screen.findByRole('tab', { name: 'Lighting' }));
     await fireEvent.click(screen.getByRole('tab', { name: 'Profiles' }));
     expect(screen.getByText('Unsaved changes')).toBeInTheDocument();
     expect(screen.getByLabelText('Name')).toHaveValue('firefox');
@@ -78,6 +89,28 @@ describe('App', () => {
     await waitFor(() => expect(brightness).toHaveValue('40'));
   });
 
+  it("does not take the lights being off for the keyboard's own lighting", async () => {
+    const native = new FakeNative();
+    const keyboard = nut65Keyboard();
+    keyboard.setCustomValue('3,1', [0]);
+    native.plug(keyboard);
+    await native.turnLightsOff(true);
+    native.status.resting = true;
+    render(App, { props: { native } });
+    await fireEvent.click(await screen.findByRole('tab', { name: 'Profiles' }));
+    const take = await screen.findByRole('button', { name: 'Use current lighting' });
+    expect(take).toBeDisabled();
+
+    // The core puts the lighting back, then says so.
+    keyboard.setCustomValue('3,1', [128]);
+    await native.turnLightsOff(false);
+    await waitFor(() => expect(take).toBeEnabled());
+    await waitFor(async () => {
+      await fireEvent.click(take);
+      expect(screen.getByText(/brightness 50%/)).toBeInTheDocument();
+    });
+  });
+
   it('follows the keyboard being unplugged and plugged back in', async () => {
     const native = new FakeNative();
     render(App, { props: { native } });
@@ -92,6 +125,78 @@ describe('App', () => {
     expect(screen.getByText(/Waiting for a keyboard/)).toBeInTheDocument();
 
     native.plug(keyboard);
+    expect(await screen.findByTestId('key-0-0')).toBeInTheDocument();
+  });
+
+  it('offers what needs no keyboard while there is none', async () => {
+    render(App, { props: { native: new FakeNative() } });
+    expect(await screen.findByText(/Waiting for a keyboard/)).toBeInTheDocument();
+    expect(tabNames()).toEqual(['Connect', 'Plugins', 'Hotkeys', 'Profiles', 'Settings']);
+    await fireEvent.click(screen.getByRole('tab', { name: 'Hotkeys' }));
+    await fireEvent.click(await screen.findByRole('button', { name: 'Add hotkey' }));
+    expect(screen.getByRole('button', { name: 'Save hotkeys' })).toBeEnabled();
+  });
+
+  it('stays in a tab while the keyboard comes and goes', async () => {
+    const native = new FakeNative();
+    const keyboard = nut65Keyboard();
+    native.plug(keyboard);
+    render(App, { props: { native } });
+    await screen.findByTestId('key-0-0');
+
+    // This one works without the keyboard.
+    await fireEvent.click(screen.getByRole('tab', { name: 'Profiles' }));
+    await fireEvent.click(await screen.findByRole('button', { name: '+ firefox' }));
+    native.unplug();
+    await waitFor(() => expect(tabNames()).toContain('Connect'));
+    expect(screen.getByLabelText('Name')).toHaveValue('firefox');
+    native.plug(keyboard);
+    await waitFor(() => expect(tabNames()).toContain('Lighting'));
+    expect(screen.getByRole('tab', { name: 'Profiles' })).toHaveAttribute('aria-selected', 'true');
+
+    // This one does not, and is back when the keyboard is.
+    await fireEvent.click(screen.getByRole('tab', { name: 'Lighting' }));
+    native.unplug();
+    expect(await screen.findByText(/Waiting for a keyboard/)).toBeInTheDocument();
+    native.plug(keyboard);
+    expect(await screen.findByLabelText('Brightness')).toBeInTheDocument();
+  });
+
+  it('keeps the settings of the demo to the demo', async () => {
+    const native = new FakeNative();
+    render(App, { props: { native } });
+    await fireEvent.click(await screen.findByRole('button', { name: 'Try the demo' }));
+    await screen.findByText('Demo');
+    await fireEvent.click(screen.getByRole('tab', { name: 'Plugins' }));
+    const music = async () => within(await screen.findByRole('region', { name: 'Music light' }));
+    await fireEvent.click((await music()).getByRole('switch'));
+    await fireEvent.change(await (await music()).findByLabelText('Style'), {
+      target: { value: 'pulse' },
+    });
+
+    await fireEvent.click(screen.getByRole('button', { name: 'Disconnect' }));
+    await waitFor(() => expect(tabNames()).toContain('Connect'));
+    const own = (await music()).getByRole('switch');
+    expect(own).not.toBeChecked();
+    await fireEvent.click(own);
+    expect(await (await music()).findByLabelText('Style')).toHaveValue('spectrum');
+  });
+
+  it('says why a keyboard cannot be used, until it can', async () => {
+    const native = new FakeNative();
+    const keyboard = { path: '/dev/hidraw3', vendorId: 0x342d, productId: 0xe51a, name: 'NUT65' };
+    native.refusal = { keyboard, reason: 'Permission denied (os error 13)', system: 'linux' };
+    render(App, { props: { native } });
+    const title = 'Found your keyboard, but may not open it';
+    expect(await screen.findByRole('heading', { name: title })).toBeInTheDocument();
+    expect(screen.getByText(/Permission denied/)).toBeInTheDocument();
+    expect(screen.queryByText(/Waiting for a keyboard/)).not.toBeInTheDocument();
+
+    native.refuse(null);
+    expect(await screen.findByText(/Waiting for a keyboard/)).toBeInTheDocument();
+    native.refuse({ keyboard, reason: 'Access is denied.', system: 'windows' });
+    expect(await screen.findByRole('heading', { name: title })).toBeInTheDocument();
+    native.plug(nut65Keyboard());
     expect(await screen.findByTestId('key-0-0')).toBeInTheDocument();
   });
 
@@ -148,18 +253,26 @@ describe('App', () => {
     render(App, { props: { native } });
     expect(await screen.findByText('Unknown keyboard')).toBeInTheDocument();
     expect(screen.getByText('Mystery')).toBeInTheDocument();
+    // The core can turn its lights off without one.
+    expect(screen.getByRole('button', { name: 'RGB off' })).toBeEnabled();
 
-    const definition = {
-      name: 'Mystery board',
-      vendorId: '0x0001',
-      productId: '0x0002',
-      matrix: { rows: 1, cols: 1 },
-      layouts: { keymap: [['0,0']] },
-      menus: [],
-    };
     await fireEvent.change(screen.getByLabelText(/Load VIA definition/), {
-      target: { files: [new File([JSON.stringify(definition)], 'mystery.json')] },
+      target: { files: [new File([JSON.stringify(MYSTERY)], 'mystery.json')] },
     });
     expect(await screen.findByTestId('key-0-0')).toBeInTheDocument();
+  });
+
+  it('connects an unknown keyboard when its definition is added in the settings', async () => {
+    const native = new FakeNative();
+    native.plug(new SimulatedKeyboard({ vendorId: 1, productId: 2, rows: 1, cols: 1 }), 'Mystery');
+    render(App, { props: { native } });
+    expect(await screen.findByText('Unknown keyboard')).toBeInTheDocument();
+    await fireEvent.click(screen.getByRole('tab', { name: 'Settings' }));
+    await fireEvent.change(screen.getByLabelText('VIA definition file'), {
+      target: { files: [new File([JSON.stringify(MYSTERY)], 'mystery.json')] },
+    });
+    expect(await screen.findByRole('tab', { name: 'Keymap' })).toBeInTheDocument();
+    expect(screen.getByText('Added the definition for Mystery board.')).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: 'Settings' })).toHaveAttribute('aria-selected', 'true');
   });
 });

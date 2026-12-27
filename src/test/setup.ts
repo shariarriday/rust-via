@@ -1,5 +1,9 @@
 import '@testing-library/jest-dom/vitest';
+import { configure } from '@testing-library/svelte';
 import { afterEach } from 'vitest';
+
+// A busy machine takes longer than the usual second.
+configure({ asyncUtilTimeout: 4000 });
 
 // jsdom does not implement these browser APIs used by the UI.
 

@@ -39,6 +39,21 @@ describe('tauriNative', () => {
     expect(tauri.invoke).toHaveBeenLastCalledWith('screen_displays');
   });
 
+  it('keeps restore points in the core', async () => {
+    const native = tauriNative()!;
+    await native.keepRestorePoint('daily', { layers: [] });
+    expect(tauri.invoke).toHaveBeenLastCalledWith('keep_restore_point', {
+      cause: 'daily',
+      setup: { layers: [] },
+    });
+    await native.restorePoints();
+    expect(tauri.invoke).toHaveBeenLastCalledWith('restore_points');
+    await native.readRestorePoint(12);
+    expect(tauri.invoke).toHaveBeenLastCalledWith('read_restore_point', { id: 12 });
+    await native.refusedKeyboard();
+    expect(tauri.invoke).toHaveBeenLastCalledWith('refused_keyboard');
+  });
+
   it('passes keyboard changes on', async () => {
     const stop = () => {};
     tauri.listen.mockImplementation(async (_event, handler) => {

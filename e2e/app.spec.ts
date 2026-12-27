@@ -22,6 +22,18 @@ test('shows the connect screen', async ({ page }) => {
   await expect(page.getByText('Running in a browser')).toBeVisible();
 });
 
+test('shows where the focus is in high contrast', async ({ page }) => {
+  await page.emulateMedia({ forcedColors: 'active' });
+  await page.goto('/');
+  await page.keyboard.press('Tab');
+  const button = page.getByRole('button', { name: 'Try the demo' });
+  await expect(button).toBeFocused();
+  // Shadows, which show it otherwise, are gone in this mode.
+  await expect(button).toHaveCSS('box-shadow', 'none');
+  await expect(button).toHaveCSS('outline-style', 'solid');
+  await expect(button).not.toHaveCSS('outline-color', 'rgba(0, 0, 0, 0)');
+});
+
 test('remaps a key in the demo', async ({ page }) => {
   const errors = await openDemo(page);
   const key = page.getByTestId('key-0-1');

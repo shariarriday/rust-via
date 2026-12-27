@@ -274,13 +274,19 @@
           />
           Match the screen's colour
         </label>
-        {#if !colourCommands}
+        {#if !controller.ready}
+          {#if !profile.matchScreen}
+            <p class="muted small">Connect a keyboard to turn this on.</p>
+          {/if}
+        {:else if !colourCommands}
           <p class="muted small">
             This keyboard's lighting has no colour to follow the screen with.
           </p>
         {/if}
         <p>
-          {#if profile.lighting.length}
+          {#if profile.lighting.length && !controller.ready}
+            Lighting of its own. Connect a keyboard to see what it is.
+          {:else if profile.lighting.length}
             {describeSettings(profile.lighting, lighting)}
           {:else if profile.matchScreen}
             <span class="muted">Otherwise the keyboard's own lighting.</span>
@@ -295,7 +301,7 @@
         <div class="row">
           <button
             class="btn btn-sm"
-            disabled={!lightingNow.length}
+            disabled={!lightingNow.length || plugins.lights.off}
             onclick={() => store.setLighting(lightingNow)}
           >
             Use current lighting
@@ -314,7 +320,15 @@
             </button>
           {/if}
         </div>
-        <p class="muted small">Set up the lighting in the Lighting tab, then use it here.</p>
+        <p class="muted small">
+          {#if !controller.ready}
+            Connect a keyboard to use its current lighting here.
+          {:else if plugins.lights.off}
+            The lights are off. Turn them back on to use how the keyboard looks.
+          {:else}
+            Set up the lighting in the Lighting tab, then use it here.
+          {/if}
+        </p>
       </section>
     {/if}
   </div>

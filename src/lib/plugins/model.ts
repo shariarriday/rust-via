@@ -30,6 +30,8 @@ export interface LightsStatus {
   readonly keys: Color | null;
   /** Whether single keys can be lit. */
   readonly singleKeys: boolean;
+  /** Whether the keys show the lighting saved on the keyboard. */
+  readonly own: boolean;
   readonly problem: string | null;
 }
 
@@ -40,6 +42,7 @@ export const NO_LIGHTS: LightsStatus = {
   frame: null,
   keys: null,
   singleKeys: false,
+  own: false,
   problem: null,
 };
 

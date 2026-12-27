@@ -21,6 +21,11 @@ definition. It is not affiliated with the VIA project.
   arithmetic, or reads it from the keyboard where the firmware allows that.
 - **Made to grow:** new light effects are plugins, in any language, and new keyboards are small
   drivers.
+- **A way back:** the app keeps dated copies of your setup, one before every reset or restore and one a
+  day when something changed. Go back to one under Settings, _Restore points_. They stay on this
+  computer.
+- **No keyboard needed:** hotkeys, profiles, plugins and settings can be changed without one connected,
+  and if a keyboard may not be opened, the app says why and what to do.
 - **Typing statistics,** if you want them: a heatmap of your keys, and which ones fire twice. The app can
   ignore those second presses until you have cleaned or replaced the switch.
 - **Always ready:** the app lives in the tray and starts at login, so all of this keeps working with

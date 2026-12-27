@@ -26,6 +26,8 @@ pub const REPORT_SIZE: usize = 32;
 /// VIA's commands for custom values, addressed by channel and id.
 pub const SET_VALUE: u8 = 0x07;
 pub const GET_VALUE: u8 = 0x08;
+/// VIA's question every keyboard answers.
+const GET_PROTOCOL_VERSION: u8 = 0x01;
 /// The reply to a command the firmware does not know.
 pub const UNHANDLED: u8 = 0xFF;
 const VIA_USAGE_PAGE: u16 = 0xFF60;
@@ -78,11 +80,17 @@ impl Keyboard {
         let device = api
             .open_path(&path)
             .with_context(|| format!("could not open {}", info.name))?;
-        Ok(Self {
+        let keyboard = Self {
             device,
             info,
             opened_at: Instant::now(),
-        })
+        };
+        // On Windows, a keyboard that another program keeps to itself still opens, and
+        // refuses only once it is talked to. One that just stays quiet is not refusing.
+        match keyboard.request(&[GET_PROTOCOL_VERSION]) {
+            Err(error) if error.is::<HidError>() => Err(error),
+            _ => Ok(keyboard),
+        }
     }
 }
 
@@ -157,6 +165,28 @@ impl DeviceInfo {
     }
 }
 
+/// Why no keyboard is in use, although there may be one.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Refusal {
+    /// The keyboard that cannot be opened; `None` when none can even be looked for.
+    keyboard: Option<DeviceInfo>,
+    /// In the system's own words.
+    reason: String,
+    /// What helps depends on the system: `linux` or `windows`.
+    system: &'static str,
+}
+
+impl Refusal {
+    fn new(keyboard: Option<DeviceInfo>, error: &anyhow::Error) -> Self {
+        let reason = error.root_cause().to_string();
+        Self {
+            keyboard,
+            reason: reason.trim_start_matches("hidapi error: ").to_owned(),
+            system: std::env::consts::OS,
+        }
+    }
+}
+
 /// The keyboard the app is connected to, shared by the UI and the background
 /// services. The lock also keeps their commands from interleaving.
 #[derive(Default)]
@@ -172,6 +202,7 @@ struct Known {
     present: Vec<DeviceInfo>,
     /// The keyboard to use when several are plugged in.
     preferred: Option<Model>,
+    refusal: Option<Refusal>,
 }
 
 impl Known {
@@ -194,6 +225,11 @@ impl Connection {
     /// Every VIA keyboard that is plugged in.
     pub fn present(&self) -> Vec<DeviceInfo> {
         lock(&self.known).present.clone()
+    }
+
+    /// Why no keyboard is in use, if one was found that cannot be.
+    pub fn refusal(&self) -> Option<Refusal> {
+        lock(&self.known).refusal.clone()
     }
 
     /// Chooses the keyboard to use when several are plugged in, from the next poll on.
@@ -234,53 +270,96 @@ impl Via for Connection {
     }
 }
 
+/// What is known about keyboards at some moment.
+#[derive(Clone, PartialEq)]
+pub struct Seen {
+    /// The one in use.
+    pub active: Option<DeviceInfo>,
+    /// All that are plugged in.
+    pub present: Vec<DeviceInfo>,
+    pub refusal: Option<Refusal>,
+}
+
 /// Keeps `connection` attached to a plugged-in keyboard: connects to the best
-/// one found and lets go when it is unplugged. Tells `on_change` the keyboard in use
-/// and all that are plugged in, whenever either changes.
-pub fn watch(
-    connection: Arc<Connection>,
-    on_change: impl Fn(Option<DeviceInfo>, Vec<DeviceInfo>) + Send + 'static,
-) {
+/// one found and lets go when it is unplugged. Tells `on_change` what is known whenever
+/// that changes.
+pub fn watch(connection: Arc<Connection>, on_change: impl Fn(Seen) + Send + 'static) {
     thread::spawn(move || {
-        let mut api = match HidApi::new() {
-            Ok(api) => api,
-            Err(error) => return eprintln!("HID is unavailable: {error}"),
-        };
+        let mut api = None;
         let mut announced = None;
+        let mut refused = None;
         loop {
-            let present = list(&mut api).unwrap_or_default();
-            if connection
-                .info()
-                .is_some_and(|info| !present.contains(&info))
-            {
-                connection.set(None);
-            }
-            let candidates = {
-                let mut known = lock(&connection.known);
-                known.present = present;
-                known.candidates()
+            let refusal = match look(&mut api, &connection) {
+                Ok(refusal) => refusal,
+                Err(error) => Some(Refusal::new(None, &error)),
             };
-            // Opening fails without permission (e.g. no udev rule on Linux), so
-            // try the next one, and all of them again later.
-            for info in candidates {
-                if connection.info().as_ref() == Some(&info) {
-                    break;
-                }
-                if let Ok(keyboard) = Keyboard::open(&api, info) {
-                    connection.set(Some(keyboard));
-                    break;
-                }
-            }
-            let now = Some((connection.info(), connection.present()));
+            // One that was just plugged in is often refused for a moment, until the system
+            // has settled who may use it.
+            lock(&connection.known).refusal = refusal.clone().filter(|_| refusal == refused);
+            refused = refusal;
+
+            let now = Some(Seen {
+                active: connection.info(),
+                present: connection.present(),
+                refusal: connection.refusal(),
+            });
             if now != announced {
                 announced = now.clone();
-                if let Some((active, present)) = now {
-                    on_change(active, present);
-                }
+                now.into_iter().for_each(&on_change);
             }
             thread::sleep(PLUG_POLL);
         }
     });
+}
+
+/// Looks for keyboards once, and connects to the best one. Returns why the best one
+/// cannot be used, when none can.
+fn look(api: &mut Option<HidApi>, connection: &Connection) -> Result<Option<Refusal>> {
+    let api = match api {
+        Some(api) => api,
+        None => api.insert(HidApi::new()?),
+    };
+    let found = list(api);
+    let present = found.as_deref().unwrap_or_default().to_vec();
+    if connection
+        .info()
+        .is_some_and(|info| !present.contains(&info))
+    {
+        connection.set(None);
+    }
+    let candidates = {
+        let mut known = lock(&connection.known);
+        known.present = present;
+        known.candidates()
+    };
+    found?;
+    let in_use = connection.info();
+    let (opened, refusal) = open_best(candidates, in_use, |info| Keyboard::open(api, info));
+    if opened.is_some() {
+        connection.set(opened);
+    }
+    Ok(refusal)
+}
+
+/// Opens the first keyboard that can be, unless that is the one in use. Opening can fail,
+/// for example without permission: then the next one is tried, and all of them again later.
+/// When none is left to use, tells why the first one cannot be opened.
+fn open_best<T>(
+    candidates: Vec<DeviceInfo>,
+    in_use: Option<DeviceInfo>,
+    open: impl Fn(DeviceInfo) -> Result<T>,
+) -> (Option<T>, Option<Refusal>) {
+    let mut refusal = None;
+    for info in candidates {
+        if in_use.as_ref() == Some(&info) {
+            return (None, None);
+        }
+        match open(info.clone()) {
+            Ok(keyboard) => return (Some(keyboard), None),
+            Err(error) => _ = refusal.get_or_insert_with(|| Refusal::new(Some(info), &error)),
+        }
+    }
+    (None, refusal)
 }
 
 /// A keyboard for tests.
@@ -444,14 +523,41 @@ mod tests {
         assert!(connection.request(&[0x01]).is_err());
     }
 
-    #[test]
-    fn tries_the_preferred_keyboard_first() {
-        let keyboard = |product_id: u16| DeviceInfo {
+    fn keyboard(product_id: u16) -> DeviceInfo {
+        DeviceInfo {
             path: product_id.to_string(),
             vendor_id: 1,
             product_id,
             name: String::new(),
+        }
+    }
+
+    #[test]
+    fn tells_why_no_keyboard_can_be_opened() {
+        let denied = |info: DeviceInfo| -> Result<u16> {
+            let message = format!("no access to {}", info.product_id);
+            Err(HidError::HidApiError { message }).context("could not open it")
         };
+        let all = || vec![keyboard(1), keyboard(2)];
+        let (opened, refusal) = open_best(all(), None, denied);
+        assert_eq!(opened, None);
+        let refusal = refusal.unwrap();
+        assert_eq!(refusal.keyboard, Some(keyboard(1)), "the one to use first");
+        assert_eq!(refusal.reason, "no access to 1");
+        assert_eq!(refusal.system, std::env::consts::OS);
+
+        // Another one works, or is in use already: nothing to complain about.
+        let second = |info: DeviceInfo| match info.product_id {
+            2 => Ok(2),
+            _ => denied(info),
+        };
+        assert_eq!(open_best(all(), None, second), (Some(2), None));
+        assert_eq!(open_best(all(), Some(keyboard(2)), denied), (None, None));
+        assert_eq!(open_best(Vec::new(), None, denied), (None, None));
+    }
+
+    #[test]
+    fn tries_the_preferred_keyboard_first() {
         let mut known = Known {
             present: vec![keyboard(1), keyboard(2), keyboard(3)],
             ..Known::default()

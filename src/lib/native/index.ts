@@ -1,5 +1,6 @@
 import { invoke, isTauri } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
+import type { HistoryBackend } from '$lib/backup/history';
 import type { LayerBackend, LayerOverlayStatus, ShownLayer } from '$lib/layers/model';
 import type { QuietSettings } from '$lib/lighting/quiet';
 import type { LightsStatus, PluginBackend, PluginFolder, PluginStatus } from '$lib/plugins/model';
@@ -14,6 +15,16 @@ export interface NativeKeyboardInfo {
   readonly name: string;
 }
 
+/** Why the desktop app uses no keyboard, although one may be plugged in. */
+export interface KeyboardRefusal {
+  /** The keyboard that cannot be opened; null when none can even be looked for. */
+  readonly keyboard: NativeKeyboardInfo | null;
+  /** In the system's own words. */
+  readonly reason: string;
+  /** `linux` or `windows`. */
+  readonly system: string;
+}
+
 /** The keyboards the desktop app reaches. */
 export interface KeyboardBackend {
   /** The keyboard the Rust core is connected to, if any. */
@@ -23,6 +34,9 @@ export interface KeyboardBackend {
   /** Every VIA keyboard that is plugged in. */
   keyboards(): Promise<NativeKeyboardInfo[]>;
   onKeyboardsChanged(listener: (all: NativeKeyboardInfo[]) => void): Promise<() => void>;
+  /** Why no keyboard is in use, if one was found that cannot be. */
+  refusedKeyboard(): Promise<KeyboardRefusal | null>;
+  onKeyboardRefused(listener: (refusal: KeyboardRefusal | null) => void): Promise<() => void>;
   /** Uses this keyboard, now and whenever several are plugged in. */
   chooseKeyboard(info: NativeKeyboardInfo): Promise<void>;
   /** Sends one VIA command and resolves with the keyboard's 32-byte reply. */
@@ -54,7 +68,13 @@ export interface ProfilesBackend {
  * plain browser (development and demo), where only the simulated keyboard works.
  */
 export interface Native
-  extends KeyboardBackend, ProfilesBackend, PluginBackend, TypingBackend, LayerBackend {}
+  extends
+    KeyboardBackend,
+    ProfilesBackend,
+    PluginBackend,
+    TypingBackend,
+    LayerBackend,
+    HistoryBackend {}
 
 /** Listens to an event of the core. */
 const on =
@@ -70,6 +90,8 @@ export function tauriNative(): Native | null {
     onKeyboardChanged: on<NativeKeyboardInfo | null>('keyboard-changed'),
     keyboards: () => invoke('keyboards'),
     onKeyboardsChanged: on<NativeKeyboardInfo[]>('keyboards-changed'),
+    refusedKeyboard: () => invoke('refused_keyboard'),
+    onKeyboardRefused: on<KeyboardRefusal | null>('keyboard-refused'),
     chooseKeyboard: ({ vendorId, productId }) =>
       invoke('choose_keyboard', { model: { vendorId, productId } }),
     viaRequest: async (command) =>
@@ -102,5 +124,9 @@ export function tauriNative(): Native | null {
     enableTypingStats: (enabled) => invoke('enable_typing_stats', { enabled }),
     fixDoublePresses: (fix) => invoke('fix_double_presses', { fix }),
     clearTypingStats: () => invoke('clear_typing_stats'),
+    keepRestorePoint: (cause, setup, spare) =>
+      invoke('keep_restore_point', { cause, setup, spare }),
+    restorePoints: () => invoke('restore_points'),
+    readRestorePoint: (id) => invoke('read_restore_point', { id }),
   };
 }

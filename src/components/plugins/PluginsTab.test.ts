@@ -51,6 +51,17 @@ describe('PluginsTab', () => {
     expect((await saved('music')).enabled).toBe(true);
   });
 
+  it('says when there is no keyboard to draw on, and works all the same', async () => {
+    const native = new FakeNative();
+    const { lightsStatus } = native;
+    native.lightsStatus = async () => ({ ...(await lightsStatus.call(native)), strip: 'idle' });
+    const { card, saved } = await setup(native);
+    const music = await card('Music light');
+    expect(screen.getByRole('status')).toHaveTextContent('No keyboard is connected');
+    await fireEvent.click(music.getByRole('switch'));
+    await waitFor(async () => expect((await saved('music')).enabled).toBe(true));
+  });
+
   it('applies settings by itself and explains refused ones', async () => {
     const { native, card, saved } = await setup();
     const music = await card('Music light');

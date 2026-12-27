@@ -281,9 +281,9 @@ export class DemoPlugins implements PluginBackend {
     if (this.off) return { ...NO_LIGHTS, off: true, strip: 'ready' };
     for (const plugin of this.list.filter(({ enabled }) => enabled)) {
       const frame = DRAWINGS[plugin.id]?.(plugin, performance.now());
-      if (frame) return { ...NO_LIGHTS, strip: 'showing', owner: plugin.id, frame };
+      if (frame) return { ...NO_LIGHTS, own: true, strip: 'showing', owner: plugin.id, frame };
     }
-    return { ...NO_LIGHTS, strip: 'ready' };
+    return { ...NO_LIGHTS, own: true, strip: 'ready' };
   }
 
   async turnLightsOff(off: boolean): Promise<void> {

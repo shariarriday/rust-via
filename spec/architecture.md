@@ -52,6 +52,7 @@ flowchart LR
 | `macros.rs`     | Parses macro text into steps                                                                                                                                                                 |
 | `screen.rs`     | Screen colour: its settings, and turning screen samples into an eased keyboard colour                                                                                                        |
 | `color.rs`      | Colour conversions, and the difference between screens and LEDs                                                                                                                              |
+| `history.rs`    | Restore points: the last 20 copies of the setup, which the UI collects and puts back                                                                                                         |
 | `store.rs`      | Reads and atomically writes the settings files                                                                                                                                               |
 | `platform/`     | The same small API for Windows and Linux: key watching and typing, the app in front, screen sampling, sound, sensors, what is under way                                                      |
 | `tray.rs`       | Tray icon and menu                                                                                                                                                                           |
@@ -80,7 +81,8 @@ the keyboard. `Lights` settles the wishes into one `Scene`, and a single painter
 
 1. **RGB off:** effect 0 for the keys and an empty bar. Remembered across restarts in `lights.json`.
    It is set, never saved, so the keyboard's own lighting survives; meanwhile the Lighting tab is
-   locked, because saving an edit would save "off" along with it.
+   locked, because saving an edit would save "off" along with it. So are backups, restore points and
+   the factory reset in the Settings tab.
 2. **Lights out** (`quiet.rs`): the same while the computer is locked, its screen is off or nobody has
    used it for some minutes, if the user wants that. At night, brightness and drawings are dimmed to a
    percentage. Both are off to begin with, are kept in `lights.json`, and are never saved on the
@@ -92,6 +94,11 @@ the keyboard. `Lights` settles the wishes into one `Scene`, and a single painter
 
 The painter sends only changes, renews a drawing every two seconds because the firmware lets go of
 it after six, and starts afresh when another keyboard is connected.
+
+Whatever is shown, the keyboard tells it as its lighting when asked. `own` in the lights' status says
+whether that is what is saved on the keyboard: nothing is off, dimmed or shown by a profile, a scene
+or a plugin, and the painter is done putting it back. Backups and restore points hold lighting only
+then.
 
 ### Supporting another keyboard
 
@@ -131,6 +138,14 @@ With several keyboards plugged in, the header lets the user choose one; the choi
 across I/O. `Connection` holds its lock for a whole request and reply, so the UI's requests and the
 background's lighting changes never interleave.
 
+### A keyboard that cannot be opened
+
+`device::watch` tries again every second. When no keyboard can be used, the reason for the best one is
+kept, once it has come twice in a row: just after plugging one in, Linux may still be settling who may
+use it. On Windows, a keyboard that another program keeps to itself opens all the same and refuses only
+once it is talked to, so opening one includes asking for its protocol version. This is not yet checked
+with such a program.
+
 ### Commands and events
 
 The UI reaches the core through Tauri commands (`src/lib/native/index.ts`):
@@ -139,6 +154,7 @@ The UI reaches the core through Tauri commands (`src/lib/native/index.ts`):
 | ----------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
 | `keyboard`, `keyboards`                                     | The keyboard in use (`path`, `vendorId`, `productId`, `name`) or `null`; all plugged in   |
 | `choose_keyboard`                                           | Uses another plugged-in model, and remembers it                                           |
+| `refused_keyboard`                                          | Why no keyboard is in use, if one was found that cannot be opened; else `null`            |
 | `via_request`                                               | Sends one 32-byte VIA report and returns the 32-byte reply                                |
 | `get_profiles`, `save_profiles`                             | The profiles settings (`Config`); saving fails with a readable reason when one is invalid |
 | `profiles_status`, `pause_profiles`                         | The current `Status`; pauses or resumes profiles and plugins, also in the tray            |
@@ -155,12 +171,17 @@ The UI reaches the core through Tauri commands (`src/lib/native/index.ts`):
 | `layer_overlay`, `configure_layer_overlay`                  | Whether and how the connected keyboard shows its layers, and why it cannot                |
 | `shown_layer`                                               | The layer in the overlay's window, or `null` for the hotkeys                              |
 | `typing_stats`, `enable_typing_stats`, `clear_typing_stats` | Counts of key presses; turns counting on; forgets them                                    |
+| `keep_restore_point`                                        | Keeps a copy of the whole setup, unless nothing changed since the last one                |
+| `restore_points`, `read_restore_point`                      | The copies, the latest first; what one of them holds                                      |
 | `fix_double_presses`                                        | Holds back the second press of keys that fire twice, or lets it through again             |
 
 The core emits events:
 
 - `keyboard-changed` carries the keyboard in use or `null`, and `keyboards-changed` all of them. The
   first may repeat the keyboard already in use.
+- `keyboard-refused` carries why no keyboard is in use, or `null`: `keyboard`, the one that cannot be
+  opened, or `null` when none can even be looked for; `reason`, in the system's own words; and
+  `system`, `linux` or `windows`.
 - `overlay-shown` goes to the overlay's window each time what it shows changes. It carries the `layer` to
   show and the `base` layer below it, or `null` for the hotkeys.
 - `lights-off` carries whether RGB is off, whoever changed it.
@@ -198,7 +219,9 @@ The UI is layered so everything above the device can run against a simulated key
 
 ```text
 components/          tabs and widgets
-lib/state            KeyboardController, LiveLighting, ProfilesStore, PluginsStore, toasts, confirmations
+lib/state            KeyboardController, LiveLighting, ProfilesStore, PluginsStore, RestorePointsStore,
+                     toasts, confirmations
+lib/backup           backup files: what they hold, collecting it, and what restoring one would do
 lib/lighting         what each LED shows: QMK's effects, the preview, the light bar
 lib/device           KeyboardModel: what is special about a model; SimulatedKeyboard
 lib/services         KeyboardService: reads and writes keymap, macros, menu values
@@ -207,14 +230,16 @@ lib/hid              CommandChannel: one request at a time, reply matching, time
 RawHidDevice         NativeKeyboard (via the core) | SimulatedKeyboard (demo, tests)
 ```
 
-- `App.svelte` follows `keyboard-changed` and connects automatically.
+- `App.svelte` follows `keyboard-changed` and connects automatically. In the desktop app it always shows
+  the workspace; without a keyboard, the connect screen is one of its tabs.
 - **Two pages:** `index.html` is the app, `overlay.html` the overlay's window.
-- **Core interfaces:** `KeyboardBackend`, `ProfilesBackend`, `PluginBackend`, `TypingBackend` and
-  `LayerBackend` (`lib/native`, `lib/plugins/model.ts`, `lib/typing/stats.ts`, `lib/layers/model.ts`)
-  say what the UI needs from the core. `tauriNative` implements them all;
+- **Core interfaces:** `KeyboardBackend`, `ProfilesBackend`, `PluginBackend`, `TypingBackend`,
+  `LayerBackend` and `HistoryBackend` (`lib/native`, `lib/plugins/model.ts`, `lib/typing/stats.ts`,
+  `lib/layers/model.ts`, `lib/backup/history.ts`) say what the UI needs from the core. `tauriNative`
+  implements them all;
   `DemoPlugins` stands in for plugins in the demo, and `FakeNative` for everything in tests.
 - The profiles store lives as long as the app, so unsaved profile edits survive switching tabs.
 - While profiles rest, the app reads the lighting values again, so the Lighting tab shows the
-  keyboard's own values.
+  keyboard's own values. It does the same when the lights come back on after _RGB off_.
 - In a plain browser there is no core: the UI offers the demo keyboard and says that the desktop
   app is needed for a real one.

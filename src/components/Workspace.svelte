@@ -1,4 +1,5 @@
 <script lang="ts">
+  import type { Snippet } from 'svelte';
   import Icon, { type IconName } from './common/Icon.svelte';
   import HotkeysTab from './hotkeys/HotkeysTab.svelte';
   import KeymapTab from './keymap/KeymapTab.svelte';
@@ -14,6 +15,7 @@
   import type { KeyboardController } from '$lib/state/keyboard-controller.svelte';
   import type { PluginsStore } from '$lib/state/plugins.svelte';
   import type { ProfilesStore } from '$lib/state/profiles.svelte';
+  import type { RestorePointsStore } from '$lib/state/restore-points.svelte';
   import type { ToastStore } from '$lib/state/toasts.svelte';
 
   interface Props {
@@ -26,14 +28,36 @@
     plugins: PluginsStore;
     /** The desktop app's core. */
     native: Native | null;
+    restorePoints: RestorePointsStore | null;
+    /** Takes the place of the tabs that need a keyboard while there is none. */
+    connect: Snippet;
   }
 
-  let { controller, toasts, confirm, registry, profiles, plugins, native }: Props = $props();
+  let {
+    controller,
+    toasts,
+    confirm,
+    registry,
+    profiles,
+    plugins,
+    native,
+    restorePoints,
+    connect,
+  }: Props = $props();
 
   type TabId =
-    'keymap' | 'lighting' | 'plugins' | 'macros' | 'hotkeys' | 'profiles' | 'tester' | 'settings';
+    | 'connect'
+    | 'keymap'
+    | 'lighting'
+    | 'plugins'
+    | 'macros'
+    | 'hotkeys'
+    | 'profiles'
+    | 'tester'
+    | 'settings';
 
   const ICONS: Record<TabId, IconName> = {
+    connect: 'plug',
     keymap: 'keyboard',
     lighting: 'lighting',
     plugins: 'plugins',
@@ -44,25 +68,28 @@
     settings: 'settings',
   };
 
+  const { ready } = $derived(controller);
   const tabs = $derived(
     [
-      { id: 'keymap', label: 'Keymap', visible: true },
+      { id: 'connect', label: 'Connect', visible: !ready },
+      { id: 'keymap', label: 'Keymap', visible: ready },
       {
         id: 'lighting',
         label: 'Lighting',
-        visible: (controller.definition?.menus.length ?? 0) > 0,
+        visible: ready && (controller.definition?.menus.length ?? 0) > 0,
       },
       { id: 'plugins', label: 'Plugins', visible: true },
-      { id: 'macros', label: 'Macros', visible: (controller.info?.macroCount ?? 0) > 0 },
+      { id: 'macros', label: 'Macros', visible: ready && (controller.info?.macroCount ?? 0) > 0 },
       { id: 'hotkeys', label: 'Hotkeys', visible: profiles !== null },
       { id: 'profiles', label: 'Profiles', visible: profiles !== null },
-      { id: 'tester', label: 'Key tester', visible: true },
+      { id: 'tester', label: 'Key tester', visible: ready },
       { id: 'settings', label: 'Settings', visible: true },
     ].filter((tab) => tab.visible) as { id: TabId; label: string }[],
   );
 
+  // Kept while the keyboard is away, so its tab is back when the keyboard is.
   let active = $state<TabId>('keymap');
-  const current = $derived(tabs.some((tab) => tab.id === active) ? active : 'keymap');
+  const current = $derived(tabs.some((tab) => tab.id === active) ? active : tabs[0]!.id);
 
   function onKeydown(event: KeyboardEvent, index: number) {
     const offset = event.key === 'ArrowRight' ? 1 : event.key === 'ArrowLeft' ? -1 : 0;
@@ -95,12 +122,17 @@
 </div>
 
 <div id="panel-{current}" role="tabpanel" aria-labelledby="tab-{current}" class="panel">
-  {#if current === 'keymap'}
+  {#if current === 'connect'}
+    {@render connect()}
+  {:else if current === 'keymap'}
     <KeymapTab {controller} {profiles} {plugins} {toasts} {native} />
   {:else if current === 'lighting'}
     <LightingTab {controller} {plugins} {profiles} {toasts} />
   {:else if current === 'plugins'}
-    <PluginsTab store={plugins} {toasts} demo={controller.isDemo} />
+    <!-- Leaving the demo changes the store: edits of its settings must not end up in the other. -->
+    {#key plugins}
+      <PluginsTab store={plugins} {toasts} demo={controller.isDemo} />
+    {/key}
   {:else if current === 'macros'}
     <MacrosTab {controller} {toasts} {confirm} />
   {:else if current === 'hotkeys' && profiles}
@@ -110,7 +142,16 @@
   {:else if current === 'tester'}
     <KeyTesterTab {controller} typing={native} />
   {:else}
-    <SettingsTab {controller} {toasts} {confirm} {registry} {native} {profiles} {plugins} />
+    <SettingsTab
+      {controller}
+      {toasts}
+      {confirm}
+      {registry}
+      {native}
+      {profiles}
+      {plugins}
+      {restorePoints}
+    />
   {/if}
 </div>
 

@@ -101,7 +101,8 @@ export class KeyboardService {
     return encodeMacroBuffer(macros, this.client.protocolVersion).length;
   }
 
-  async writeMacros(macros: readonly (readonly MacroAction[])[], info: DeviceInfo): Promise<void> {
+  /** @throws {MacroError} when the keyboard has no room for them. */
+  encodeMacros(macros: readonly (readonly MacroAction[])[], info: DeviceInfo): number[] {
     const padded = Array.from({ length: info.macroCount }, (_, i) => macros[i] ?? []);
     const bytes = encodeMacroBuffer(padded, info.protocolVersion);
     if (bytes.length > info.macroBufferSize) {
@@ -109,7 +110,11 @@ export class KeyboardService {
         `The macros need ${bytes.length} bytes but the keyboard only has room for ${info.macroBufferSize}.`,
       );
     }
-    await this.client.writeMacroBuffer(bytes, info.macroBufferSize);
+    return bytes;
+  }
+
+  async writeMacros(macros: readonly (readonly MacroAction[])[], info: DeviceInfo): Promise<void> {
+    await this.client.writeMacroBuffer(this.encodeMacros(macros, info), info.macroBufferSize);
   }
 
   controls(): MenuControl[] {

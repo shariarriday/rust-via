@@ -9,13 +9,22 @@ keyboard's VIA definition, so another VIA keyboard needs only its definition. Co
 
 - **Automatic:** the desktop app connects as soon as a VIA keyboard is plugged in, and follows it
   being unplugged and plugged back in.
+- **Without a keyboard,** the desktop app still shows its tabs: _Hotkeys_, _Profiles_, _Plugins_ and
+  _Settings_ work as usual, except for what needs a keyboard, which says so. The first tab, _Connect_,
+  holds the connect screen in the place of the tabs that edit the keyboard. A tab in use stays in use
+  when the keyboard comes and goes; one that needs the keyboard is back when the keyboard is.
 - **Waiting:** with no keyboard the connect screen says it is waiting, and suggests using the USB
   cable, since VIA does not work over Bluetooth or 2.4 GHz.
+- **No access:** when a VIA keyboard is plugged in but cannot be opened, the connect screen shows the
+  system's own reason and what to do: on Linux the udev rule for this keyboard, ready to copy, and where
+  it goes; on Windows, to close the program that may be using it. The app connects as soon as it can.
 - **Definitions:** a known keyboard uses its built-in definition. For an unknown one the screen asks
-  for its VIA definition JSON; once added in Settings, the definition is kept in local storage.
+  for its VIA definition JSON; once added there or in Settings, the definition is kept in local storage.
+  One for another keyboard is refused on the connect screen, and not kept.
 - **Demo:** a simulated NUT65-like keyboard lets anyone try every tab without hardware. In a plain
   browser, where there is no Rust core, only the demo works.
-- **Header:** shows the keyboard, and has buttons to turn every light off or back on (_RGB off_), to
+- **Header:** shows the keyboard, and has buttons to turn every light off or back on (_RGB off_, also
+  for a keyboard without a definition), to
   blink its lighting (VIA device indication) and to disconnect. With several keyboards plugged in, a
   menu there switches between them; the choice is remembered.
 
@@ -116,7 +125,7 @@ another window is in front.
 - **Lights out:** off while the computer is locked, its screen is off or nobody uses it, and dimmer
   between two times of day. See [architecture.md](architecture.md#lights).
 - **RGB off:** while every light is off, the controls are locked, since saving an edit would save
-  "off" on the keyboard along with it.
+  "off" on the keyboard along with it. For the same reason, profiles cannot take the current lighting.
 
 ### Plugins
 
@@ -179,9 +188,34 @@ Only in the desktop app. See [profiles.md](profiles.md#hotkeys-tab).
   keys or macros it could not apply, and plugins that are not installed here. Because hotkeys can start
   programs, the question before a restore names every program the file's hotkeys can start.
 
+  Without a keyboard, a backup holds the `desktop` part alone. A file with both parts restores only that
+  part when no keyboard, or another model, is connected, and the question says so. Files that do not fit
+  or are damaged are refused before anything is asked or changed.
+
+  While _RGB off_ is on, backups, restore points and the factory reset are locked: the keyboard tells
+  "off" as its lighting then. When a profile or a plugin shows instead of the keyboard's own lighting, as
+  can happen on desktops that do not tell which window is in front, the lighting is left out of the
+  backup, and the app says so.
+
+- **Restore points** (desktop app only): dated copies of the setup, to go back to after a mistake.
+  - One is kept before a keymap reset, a factory reset and any restore, and once a day when something
+    changed. If none can be kept, the app asks before going on without.
+  - The last 20 are kept, and the one that is being restored. A copy that adds nothing to the last one is
+    not kept.
+  - The keymap and macros are read from the keyboard for each, as another program may have changed them.
+    The NUT65 light bar's own mode and brightness are not in them, nor in backups.
+  - Each holds what a backup file holds, and goes back the same way, with the same question. Without a
+    keyboard, or with the demo's, it holds this computer's part only.
+  - The daily copy waits until the keyboard shows its own lighting, which it does while this window is
+    in front. After half an hour it does without, for desktops that do not tell which window is in front.
+    A copy before a reset does not wait, and the question says when the lighting is left out.
+  - They stay on this computer, in [`history`](packaging.md#files-on-the-users-machine), and contain
+    your text shortcuts as you wrote them. The files are backup files: _Restore backup_ reads them, too.
+
 - **Layout options:** for keyboards with physical variants, written to the keyboard.
 - **Keyboard definitions:** add a VIA definition JSON, for a new keyboard or a firmware variant,
-  or remove one you added. Built-in definitions cannot be removed.
+  or remove one you added. Built-in definitions cannot be removed. A keyboard that waits for the one
+  added is connected at once.
 - **Danger zone:** _Reset keymap_, which restores the firmware's default keymap, and _Factory
   reset_, VIA's EEPROM reset. Both ask first.
 
@@ -189,6 +223,9 @@ Only in the desktop app. See [profiles.md](profiles.md#hotkeys-tab).
 
 - **One command at a time:** `CommandChannel` sends one command at a time, with a timeout, so a
   keyboard that stops answering gives a clear error instead of hanging the UI.
-- **Unplugging:** the controller cancels pending saves and returns to the connect screen.
+- **Unplugging:** the controller cancels pending saves. The desktop app stays in the tab in use when that
+  needs no keyboard, and shows the _Connect_ tab otherwise.
+- **High contrast:** the focus ring is a shadow, which high contrast modes drop, so there is an outline as
+  well, invisible elsewhere.
 - **Messages and confirmations:** errors and confirmations appear as toasts. Destructive actions
   use a confirmation dialog.

@@ -1,4 +1,6 @@
 <script lang="ts">
+  import AccessHelp from './AccessHelp.svelte';
+  import FileButton from './common/FileButton.svelte';
   import Icon from './common/Icon.svelte';
   import LightStrip from './lighting/LightStrip.svelte';
   import KeyboardView from './keyboard/KeyboardView.svelte';
@@ -9,7 +11,7 @@
   import { modelOf } from '$lib/device/models';
   import { barColors, keyColors, type LightingState } from '$lib/lighting/preview';
   import { effectNamed } from '$lib/lighting/qmk/effects';
-  import type { NativeKeyboardInfo } from '$lib/native';
+  import type { KeyboardRefusal, NativeKeyboardInfo } from '$lib/native';
   import type { KeyboardController } from '$lib/state/keyboard-controller.svelte';
   import { errorMessage } from '$lib/utils/async';
   import { readJsonFile } from '$lib/utils/files';
@@ -21,10 +23,12 @@
     desktop: boolean;
     /** The keyboard plugged in right now, if any. */
     plugged: NativeKeyboardInfo | null;
+    /** Why a keyboard that is there cannot be used, if so. */
+    refusal?: KeyboardRefusal | null;
     onconnect: (info: NativeKeyboardInfo) => void;
   }
 
-  let { controller, desktop, plugged, onconnect }: Props = $props();
+  let { controller, desktop, plugged, refusal = null, onconnect }: Props = $props();
   let definitionError = $state('');
 
   const connection = $derived(controller.connection);
@@ -55,11 +59,7 @@
     void controller.connect(createDemoKeyboard(), { demo: true });
   }
 
-  async function loadDefinition(event: Event) {
-    const input = event.currentTarget as HTMLInputElement;
-    const file = input.files?.[0];
-    input.value = '';
-    if (!file) return;
+  async function loadDefinition(file: File) {
     definitionError = '';
     try {
       await controller.provideDefinition(await readJsonFile(file));
@@ -85,13 +85,11 @@
           <p>
             <strong>{connection.productName || 'This keyboard'}</strong>
             (<code>{formatHex(connection.vendorId)}:{formatHex(connection.productId)}</code>) has no
-            built-in definition. Load its VIA definition JSON to continue.
+            built-in definition. Load its VIA definition JSON to change what is on the keyboard.
+            {#if desktop}Hotkeys, profiles and plugins work without it.{/if}
           </p>
           <div class="row">
-            <label class="btn btn-primary file-button">
-              Load VIA definition…
-              <input type="file" accept=".json,application/json" onchange={loadDefinition} />
-            </label>
+            <FileButton primary onfile={loadDefinition}>Load VIA definition…</FileButton>
             <button class="btn btn-ghost" onclick={() => controller.disconnect()}>Cancel</button>
           </div>
           {#if definitionError}<p class="error-text" role="alert">{definitionError}</p>{/if}
@@ -128,9 +126,14 @@
             </p>
           </div>
         {:else if !plugged && connection.status !== 'connecting'}
-          <p class="muted waiting" role="status">
-            Waiting for a keyboard. Plug it in with a USB cable.
-          </p>
+          {#if refusal}
+            <AccessHelp {refusal} />
+          {:else}
+            <p class="muted waiting" role="status">
+              Waiting for a keyboard. Plug it in with a USB cable. Hotkeys, profiles and plugins can
+              be set up without it.
+            </p>
+          {/if}
         {/if}
       {/if}
     </div>
@@ -161,8 +164,8 @@
       <div>
         <h2>Keyboard not found?</h2>
         <p class="muted">
-          It must run VIA-compatible firmware. On Linux, install the udev rule from the README so
-          the app may open it, then replug the keyboard.
+          It must run VIA-compatible firmware. When the keyboard is there but may not be opened,
+          this page says so, and what to do.
         </p>
       </div>
     </div>
@@ -227,18 +230,6 @@
     border-radius: var(--radius-sm);
     border: 1px solid var(--border);
     background: var(--surface);
-  }
-
-  .file-button {
-    position: relative;
-    overflow: hidden;
-  }
-
-  .file-button input {
-    position: absolute;
-    inset: 0;
-    opacity: 0;
-    cursor: pointer;
   }
 
   .showcase {

@@ -4,6 +4,7 @@ import { collectControls } from '$lib/definition/menus';
 import { DefinitionRegistry } from '$lib/definition/registry';
 import { createDemoKeyboard } from '$lib/device/demo';
 import { SimulatedKeyboard } from '$lib/device/simulated-keyboard';
+import { ViaClient } from '$lib/via/client';
 import { Command } from '$lib/via/constants';
 import { MemoryStorage, nut65Keyboard, TEST_PID, TEST_VID } from '../../test/fixtures';
 import { ConfirmStore } from './confirm.svelte';
@@ -46,7 +47,7 @@ describe('KeyboardController', () => {
   });
 
   it('asks for a definition for unknown keyboards', async () => {
-    const { controller } = setup();
+    const { controller, registry } = setup();
     const device = new SimulatedKeyboard({
       vendorId: TEST_VID,
       productId: TEST_PID,
@@ -62,10 +63,21 @@ describe('KeyboardController', () => {
     await expect(
       controller.provideDefinition({ ...optionKeyboard, productId: '0x9999' }),
     ).rejects.toThrow(/not for the connected keyboard/);
+    expect(registry.find(TEST_VID, 0x9999)).toBeNull();
     await controller.provideDefinition(optionKeyboard);
     expect(controller.connection.status).toBe('ready');
     expect(controller.definitionSource).toBe('user');
     expect(controller.layoutOptions).toEqual([0, 0]);
+  });
+
+  it('does not let a definition for another keyboard take the place of a built-in one', async () => {
+    const { controller, registry } = setup();
+    await controller.connect(
+      new SimulatedKeyboard({ vendorId: TEST_VID, productId: TEST_PID, rows: 1, cols: 3 }),
+    );
+    const nut65 = { ...optionKeyboard, vendorId: '0x342D', productId: '0xE51A' };
+    await expect(controller.provideDefinition(nut65)).rejects.toThrow(/not for the connected/);
+    expect(registry.find(0x342d, 0xe51a)?.source).toBe('builtin');
   });
 
   it('reports connection errors with advice', async () => {
@@ -109,6 +121,15 @@ describe('KeyboardController', () => {
     await controller.setKeycode(0, 0, 0, 0x04);
     await controller.resetKeymap();
     expect(controller.keymap[0]?.[0]?.[0]).toBe(original);
+  });
+
+  it('says so when the keyboard does not come back after a factory reset', async () => {
+    const { controller } = setup();
+    await controller.connect(createDemoKeyboard());
+    vi.spyOn(ViaClient, 'connect').mockRejectedValueOnce(new Error('no answer'));
+    await controller.resetEeprom();
+    expect(controller.connection).toEqual({ status: 'error', message: 'no answer' });
+    expect(controller.definition).toBeNull();
   });
 
   it('applies lighting changes immediately and saves them after a pause', async () => {

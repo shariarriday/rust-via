@@ -66,15 +66,18 @@ The status table below is the source of truth for what is done.
 | 36  | Computer actions on any key, from the Keymap tab                 | Done. See [configurator.md](configurator.md#keymap). Tried with a simulated keyboard only.                                                                                                                                   |
 | 37  | The Fn layer on the screen                                       | Done. See [profiles.md](profiles.md#layers). Tried with a simulated keyboard only; the window itself was not tried with it.                                                                                                  |
 | 38  | Layer names, and a check for mistakes in the keymap              | Done. See [configurator.md](configurator.md#keymap-check).                                                                                                                                                                   |
+| 39  | Working without a keyboard                                       | Done. See [configurator.md](configurator.md).                                                                                                                                                                                |
+| 40  | Restore points                                                   | Done. See [configurator.md](configurator.md#settings). Tried with a simulated keyboard only.                                                                                                                                 |
+| 41  | Saying why a keyboard cannot be opened                           | Done. See [configurator.md](configurator.md). Not tried: a keyboard that another program holds on Windows.                                                                                                                   |
 
 ### Verified so far
 
 All of this runs in Docker and on CI:
 
-- 444 UI unit and component tests, at about 95% statement coverage;
-- 16 Playwright end-to-end tests;
+- 494 UI unit and component tests, at about 95% statement coverage;
+- 19 Playwright end-to-end tests;
 - a standalone C test for the optional firmware extension;
-- 184 Rust unit tests;
+- 194 Rust unit tests;
 - clippy with warnings as errors for Linux and Windows;
 - Linux deb and rpm packages build.
 

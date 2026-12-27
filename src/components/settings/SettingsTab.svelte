@@ -1,22 +1,21 @@
 <script lang="ts">
   import { untrack } from 'svelte';
+  import FileButton from '../common/FileButton.svelte';
+  import BackupCard from './BackupCard.svelte';
+  import RestorePointsCard from './RestorePointsCard.svelte';
+  import { Task } from './task.svelte';
+  import type { Cause } from '$lib/backup/history';
+  import { showsOwnLighting } from '$lib/backup/setup';
   import type { DefinitionRegistry } from '$lib/definition/registry';
-  import {
-    collectDesktop,
-    programsIn,
-    readDesktop,
-    restoreDesktop,
-    type DesktopBackup,
-  } from '$lib/backup/desktop';
   import type { Native } from '$lib/native';
   import type { PluginsStore } from '$lib/state/plugins.svelte';
   import type { ProfilesStore } from '$lib/state/profiles.svelte';
   import type { ConfirmStore } from '$lib/state/confirm.svelte';
   import type { KeyboardController } from '$lib/state/keyboard-controller.svelte';
+  import type { RestorePointsStore } from '$lib/state/restore-points.svelte';
   import type { ToastStore } from '$lib/state/toasts.svelte';
-  import { UnsupportedCommandError } from '$lib/hid/errors';
   import { errorMessage } from '$lib/utils/async';
-  import { backupFilename, downloadJson, readJsonFile } from '$lib/utils/files';
+  import { readJsonFile } from '$lib/utils/files';
   import { formatHex } from '$lib/utils/hex';
 
   interface Props {
@@ -28,6 +27,8 @@
     native?: Native | null;
     profiles?: ProfilesStore | null;
     plugins?: PluginsStore | null;
+    /** Copies of the setup, which only the desktop app keeps. */
+    restorePoints?: RestorePointsStore | null;
   }
 
   let {
@@ -38,94 +39,48 @@
     native = null,
     profiles = null,
     plugins = null,
+    restorePoints = null,
   }: Props = $props();
 
-  let busy = $state(false);
+  const task = untrack(() => new Task(toasts));
   let definitions = $state.raw(untrack(() => registry.list()));
 
   const definition = $derived(controller.definition);
   const info = $derived(controller.info);
 
-  async function run(label: string, task: () => Promise<void>) {
-    busy = true;
-    try {
-      await task();
-    } catch (error) {
-      const message =
-        error instanceof UnsupportedCommandError
-          ? 'the keyboard firmware does not support this.'
-          : errorMessage(error);
-      toasts.push('error', `${label} failed: ${message}`);
-    } finally {
-      busy = false;
-    }
-  }
+  const context = $derived({
+    controller,
+    native,
+    profiles,
+    plugins,
+    restorePoints,
+    toasts,
+    confirm,
+  });
+  /** The keyboard tells effect 0 as its lighting then, and saving would save that along. */
+  const locked = $derived(controller.ready && (plugins?.lights.off ?? false));
+  const keepsCopies = $derived(restorePoints !== null && !controller.isDemo);
 
-  async function exportBackup() {
-    if (!definition) return;
-    try {
-      const desktop = native && { desktop: await collectDesktop(native) };
-      downloadJson(backupFilename(definition.name), { ...controller.exportBackup(), ...desktop });
-    } catch (error) {
-      toasts.push('error', `Export failed: ${errorMessage(error)}`);
-    }
-  }
-
-  /** What restoring replaces, for the user to agree to. */
-  function describeRestore(file: string, desktop: DesktopBackup | null): string {
-    const what = desktop
-      ? 'The keymap, macros and lighting on the keyboard, and the profiles, hotkeys and plugin settings on this computer,'
-      : 'The keymap, macros and lighting on the keyboard';
-    const programs = desktop ? programsIn(desktop) : [];
-    const starts = programs.length ? ` Its hotkeys can start: ${programs.join(', ')}.` : '';
-    return `${what} will be replaced with the contents of “${file}”.${starts}`;
-  }
-
-  async function restore(json: unknown, desktop: DesktopBackup | null) {
-    const warnings = await controller.importBackup(json);
-    if (native && desktop) {
-      warnings.push(...(await restoreDesktop(native, desktop)));
-      await Promise.all([profiles?.reload(), plugins?.refresh()]);
-    }
-    toasts.push('success', 'Backup restored.');
-    for (const warning of warnings) toasts.push('info', warning);
-  }
-
-  async function importBackup(event: Event) {
-    const input = event.currentTarget as HTMLInputElement;
-    const file = input.files?.[0];
-    input.value = '';
-    if (!file) return;
-    await run('Restore', async () => {
-      const json = await readJsonFile(file);
-      const desktop = native && readDesktop(json);
-      const ok = await confirm.ask({
-        title: 'Restore this backup?',
-        message: describeRestore(file.name, desktop),
-        confirmLabel: 'Restore',
-      });
-      if (ok) await restore(json, desktop);
-    });
-  }
+  /** Resets something on the keyboard, after keeping a copy where there are any. */
+  const reset = (label: string, cause: Cause, change: () => Promise<void>) =>
+    task.run(label, () => (restorePoints ? restorePoints.before(cause, change) : change()));
 
   async function chooseLayoutOption(group: number, choice: number) {
     const next = [...controller.layoutOptions];
     next[group] = choice;
-    await run('Changing the layout', () => controller.setLayoutOptions(next));
+    await task.run('Changing the layout', () => controller.setLayoutOptions(next));
   }
 
-  async function addDefinition(event: Event) {
-    const input = event.currentTarget as HTMLInputElement;
-    const file = input.files?.[0];
-    input.value = '';
-    if (!file) return;
+  async function addDefinition(file: File) {
     try {
-      const added = registry.add(await readJsonFile(file));
+      const json = await readJsonFile(file);
+      const added = registry.add(json);
       definitions = registry.list();
-      toasts.push(
-        'success',
-        `Added the definition for ${added.name}. Reconnect the keyboard to use it.`,
-      );
+      // The keyboard may be waiting for just this one.
+      const waiting = controller.isWaitingFor(added);
+      const next = waiting ? '' : ' Reconnect the keyboard to use it.';
+      toasts.push('success', `Added the definition for ${added.name}.${next}`);
+      if (waiting) await controller.provideDefinition(json);
     } catch (error) {
       toasts.push('error', `Could not load the definition: ${errorMessage(error)}`);
     }
@@ -136,15 +91,20 @@
     definitions = registry.list();
   }
 
+  const wayBack = (lighting = true) =>
+    keepsCopies
+      ? `A copy of how it is now is kept under Restore points first${lighting ? '' : ', but without the lighting, because something else shows at the moment'}.`
+      : 'Consider exporting a backup first.';
+
   async function resetKeymap() {
     const ok = await confirm.ask({
       title: 'Reset the keymap?',
-      message: 'Every layer goes back to the firmware default. Macros and lighting are kept.',
+      message: `Every layer goes back to the firmware default. Macros and lighting are kept. ${wayBack()}`,
       confirmLabel: 'Reset keymap',
       danger: true,
     });
     if (ok) {
-      await run('Reset keymap', async () => {
+      await reset('Reset keymap', 'keymap-reset', async () => {
         await controller.resetKeymap();
         toasts.push('success', 'Keymap reset to the default.');
       });
@@ -152,15 +112,15 @@
   }
 
   async function factoryReset() {
+    const lighting = await showsOwnLighting(context).catch(() => true);
     const ok = await confirm.ask({
       title: 'Factory reset?',
-      message:
-        'This erases the keymap, macros and lighting stored on the keyboard and restores the firmware defaults. Consider exporting a backup first.',
+      message: `This erases the keymap, macros and lighting stored on the keyboard and restores the firmware defaults. ${wayBack(lighting)}`,
       confirmLabel: 'Factory reset',
       danger: true,
     });
     if (ok) {
-      await run('Factory reset', async () => {
+      await reset('Factory reset', 'factory-reset', async () => {
         await controller.resetEeprom();
         toasts.push('success', 'The keyboard was reset to its defaults.');
       });
@@ -169,6 +129,13 @@
 </script>
 
 <div class="settings">
+  {#if !controller.ready}
+    <p class="card muted">
+      No keyboard is connected, so its own settings are not shown here. Everything below stays on
+      this computer.
+    </p>
+  {/if}
+
   {#if definition && info}
     <section class="card">
       <h2>Keyboard</h2>
@@ -202,30 +169,6 @@
       {/if}
     </section>
 
-    <section class="card">
-      <h2>Backup</h2>
-      <p class="muted">
-        Save the keymap, macros and lighting to a file{native
-          ? ', with your profiles, hotkeys and plugin settings,'
-          : ''} or restore them from one. Backups use QMK keycode names, so they stay readable.
-      </p>
-      <div class="row">
-        <button class="btn btn-primary" onclick={exportBackup} disabled={busy}>
-          Export backup
-        </button>
-        <label class="btn file-button" class:disabled={busy}>
-          Restore backup…
-          <input
-            type="file"
-            accept=".json,application/json"
-            onchange={importBackup}
-            disabled={busy}
-            aria-label="Restore backup file"
-          />
-        </label>
-      </div>
-    </section>
-
     {#if definition.layoutOptions.length > 0}
       <section class="card">
         <h2>Layout options</h2>
@@ -235,7 +178,7 @@
             <span>{option.label}</span>
             <select
               value={controller.layoutOptions[group] ?? 0}
-              disabled={busy}
+              disabled={task.busy}
               onchange={(event) => chooseLayoutOption(group, Number(event.currentTarget.value))}
             >
               {#each option.choices as choice, index (index)}
@@ -248,11 +191,14 @@
     {/if}
   {/if}
 
+  {#if controller.ready || native}<BackupCard {context} {task} {locked} />{/if}
+  {#if restorePoints}<RestorePointsCard store={restorePoints} {context} {task} {locked} />{/if}
+
   <section class="card">
     <h2>Keyboard definitions</h2>
     <p class="muted">
       The NUT65 definition is built in. Load a VIA definition JSON to support a firmware variant or
-      another VIA keyboard; it is stored in this browser.
+      another VIA keyboard; it is stored {native ? 'on this computer' : 'in this browser'}.
     </p>
     <ul class="definitions">
       {#each definitions as entry (`${entry.source}-${entry.definition.vendorId}-${entry.definition.productId}`)}
@@ -276,15 +222,7 @@
         </li>
       {/each}
     </ul>
-    <label class="btn file-button">
-      Load VIA definition…
-      <input
-        type="file"
-        accept=".json,application/json"
-        onchange={addDefinition}
-        aria-label="VIA definition file"
-      />
-    </label>
+    <FileButton onfile={addDefinition} label="VIA definition file">Load VIA definition…</FileButton>
   </section>
 
   {#if definition && info}
@@ -295,16 +233,24 @@
           <strong>Reset keymap</strong>
           <p class="muted">Restore the firmware's default keymap on every layer.</p>
         </div>
-        <button class="btn btn-danger" onclick={resetKeymap} disabled={busy}>Reset keymap</button>
+        <button class="btn btn-danger" onclick={resetKeymap} disabled={task.busy}>
+          Reset keymap
+        </button>
       </div>
       <div class="danger-row">
         <div>
           <strong>Factory reset</strong>
           <p class="muted">
-            Erase everything VIA stores on the keyboard. Only works if the firmware allows it.
+            {#if locked}
+              The lights are off. Turn them back on first.
+            {:else}
+              Erase everything VIA stores on the keyboard. Only works if the firmware allows it.
+            {/if}
           </p>
         </div>
-        <button class="btn btn-danger" onclick={factoryReset} disabled={busy}>Factory reset</button>
+        <button class="btn btn-danger" onclick={factoryReset} disabled={task.busy || locked}>
+          Factory reset
+        </button>
       </div>
       <p class="muted small">
         To flash new firmware, assign <code>QK_BOOT</code> (Special → Boot) to a key and press it to enter
@@ -320,8 +266,12 @@
     gap: 1rem;
   }
 
-  .settings .card + .card {
+  .settings > :global(.card + .card) {
     margin-top: 0;
+  }
+
+  .settings > p {
+    margin: 0;
   }
 
   .facts {
@@ -347,29 +297,6 @@
   .warnings summary {
     cursor: pointer;
     color: var(--muted);
-  }
-
-  .row {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.5rem;
-  }
-
-  .file-button {
-    position: relative;
-    overflow: hidden;
-  }
-
-  .file-button input {
-    position: absolute;
-    inset: 0;
-    opacity: 0;
-    cursor: pointer;
-  }
-
-  .file-button.disabled {
-    opacity: 0.5;
-    pointer-events: none;
   }
 
   .option {

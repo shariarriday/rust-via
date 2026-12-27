@@ -29,6 +29,11 @@
   </div>
   {#if demo}
     <p class="muted">The demo makes everything up. The desktop app uses your computer's own.</p>
+  {:else if store.lights.strip === 'idle'}
+    <p role="status">
+      No keyboard is connected, so plugins have nothing to draw on. You can set them up all the
+      same.
+    </p>
   {:else if store.lights.off}
     <p role="status">The lights are off, so plugins have nothing to draw on.</p>
   {:else if store.lights.strip === 'unsupported'}

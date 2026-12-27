@@ -7,6 +7,7 @@ mod color;
 mod commands;
 mod device;
 mod engine;
+mod history;
 mod keys;
 mod layers;
 mod lighting;
@@ -27,6 +28,7 @@ use tauri::{AppHandle, Emitter, Manager, RunEvent, WindowEvent};
 
 use background::Background;
 use device::{Connection, Model};
+use history::History;
 use layers::Layers;
 use lighting::Lights;
 use plugins::{Context, Host};
@@ -69,9 +71,10 @@ fn start(app: &AppHandle, connection: Arc<Connection>) -> anyhow::Result<()> {
     let (preferred, _) = store::load_or_default::<Option<Model>>(&path(commands::KEYBOARD_FILE)?);
     connection.prefer(preferred);
     let window = app.clone();
-    device::watch(connection.clone(), move |active, present| {
-        let _ = window.emit("keyboards-changed", present);
-        let _ = window.emit("keyboard-changed", active);
+    device::watch(connection.clone(), move |seen| {
+        let _ = window.emit("keyboards-changed", seen.present);
+        let _ = window.emit("keyboard-refused", seen.refusal);
+        let _ = window.emit("keyboard-changed", seen.active);
     });
 
     let lights = Lights::start(path("lights.json")?, connection.clone());
@@ -114,6 +117,7 @@ fn start(app: &AppHandle, connection: Arc<Connection>) -> anyhow::Result<()> {
     ));
     app.manage(lights);
     app.manage(commands::KeepAwake::default());
+    app.manage(History::new(path("history")?));
     app.manage(background);
     app.manage(host);
     tray::create(app)?;
@@ -165,6 +169,7 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             commands::keyboard,
             commands::keyboards,
+            commands::refused_keyboard,
             commands::choose_keyboard,
             commands::via_request,
             commands::get_profiles,
@@ -192,6 +197,9 @@ fn main() {
             commands::order_plugins,
             commands::plugins_folder,
             commands::send_signal,
+            commands::keep_restore_point,
+            commands::restore_points,
+            commands::read_restore_point,
         ])
         .on_window_event(|window, event| {
             // Closing the window keeps the app running in the tray; Quit there exits.

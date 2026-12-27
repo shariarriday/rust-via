@@ -1,7 +1,13 @@
-import { parseBackup, createBackup, type LayoutBackupFile } from '$lib/backup/backup';
+import {
+  parseBackup,
+  createBackup,
+  type BackupContents,
+  type LayoutBackupFile,
+} from '$lib/backup/backup';
 import type { DefinitionRegistry, DefinitionSource } from '$lib/definition/registry';
 import { collectControls, type MenuControl } from '$lib/definition/menus';
 import { packLayoutOptions, unpackLayoutOptions } from '$lib/definition/layout-options';
+import { parseDefinition } from '$lib/definition/parse';
 import type { KeyboardDefinition } from '$lib/definition/types';
 import { BAR_COMMAND, encodeBar, type LightBar } from '$lib/device/light-bar';
 import type { KeyboardModel } from '$lib/device/model';
@@ -125,20 +131,25 @@ export class KeyboardController {
     }
   }
 
-  /** Adds a VIA definition for the waiting device and continues connecting. */
-  async provideDefinition(json: unknown): Promise<void> {
-    const definition = this.deps.registry.add(json);
+  /** Whether a keyboard waits for this definition. */
+  isWaitingFor({ vendorId, productId }: KeyboardDefinition): boolean {
     const state = this.connection;
-    if (state.status !== 'needs-definition' || !this.device) return;
-    if (definition.vendorId !== state.vendorId || definition.productId !== state.productId) {
+    return (
+      state.status === 'needs-definition' &&
+      state.vendorId === vendorId &&
+      state.productId === productId
+    );
+  }
+
+  /** Adds the VIA definition the waiting device needs, and continues connecting. */
+  async provideDefinition(json: unknown): Promise<void> {
+    const definition = parseDefinition(json);
+    // Before it is kept: it would take the place of a built-in one from then on.
+    if (!this.isWaitingFor(definition)) {
       throw new Error(`That definition is for ${definition.name}, not for the connected keyboard.`);
     }
-    try {
-      await this.load(definition, 'user');
-    } catch (error) {
-      await this.teardown();
-      this.connection = { status: 'error', message: connectErrorMessage(error) };
-    }
+    this.deps.registry.add(json);
+    await this.loadOrLetGo(definition, 'user');
   }
 
   async disconnect(): Promise<void> {
@@ -413,7 +424,7 @@ export class KeyboardController {
   async resetEeprom(): Promise<void> {
     const service = this.requireService();
     await service.client.resetEeprom();
-    await this.load(service.definition, this.definitionSource ?? 'builtin');
+    await this.loadOrLetGo(service.definition, this.definitionSource ?? 'builtin');
   }
 
   /**
@@ -439,13 +450,26 @@ export class KeyboardController {
 
   // ---- backup ---------------------------------------------------------------
 
-  exportBackup(): LayoutBackupFile {
+  /**
+   * What is on the keyboard now. Another program may have changed it, which the UI shows
+   * only after connecting again: replacing it here could undo unsaved edits.
+   */
+  async readKeys(): Promise<{ keymap: Keymap; macros: MacroAction[][] }> {
+    const service = this.requireService();
+    const info = this.requireInfo();
+    const keymap = await service.readKeymap(info.layerCount);
+    const macros = await service.readMacros(info);
+    if (this.service !== service) throw new Error('The keyboard was replaced meanwhile.');
+    return { keymap, macros };
+  }
+
+  exportBackup({ keymap, macros } = this.keys): LayoutBackupFile {
     const definition = this.requireDefinition();
     return createBackup({
       definition,
       codec: this.requireCodec(),
-      keymap: $state.snapshot(this.keymap),
-      macros: this.macros,
+      keymap,
+      macros,
       layoutOptions:
         definition.layoutOptions.length > 0
           ? packLayoutOptions(this.layoutOptions, definition.layoutOptions)
@@ -454,17 +478,30 @@ export class KeyboardController {
     });
   }
 
+  private get keys() {
+    return { keymap: $state.snapshot(this.keymap), macros: this.macros };
+  }
+
+  /** @throws {BackupError} when the backup does not fit this keyboard. */
+  readBackup(json: unknown): { contents: BackupContents; warnings: string[] } {
+    const info = this.requireInfo();
+    const backup = parseBackup(json, {
+      definition: this.requireDefinition(),
+      codec: this.requireCodec(),
+      layerCount: info.layerCount,
+      macroCount: info.macroCount,
+    });
+    const { macros } = backup.contents;
+    if (macros && info.macroCount > 0) this.requireService().encodeMacros(macros, info);
+    return backup;
+  }
+
   /** Validates a backup and writes it to the keyboard. Returns warnings. */
   async importBackup(json: unknown): Promise<string[]> {
     const service = this.requireService();
     const info = this.requireInfo();
     const definition = this.requireDefinition();
-    const { contents, warnings } = parseBackup(json, {
-      definition,
-      codec: this.requireCodec(),
-      layerCount: info.layerCount,
-      macroCount: info.macroCount,
-    });
+    const { contents, warnings } = this.readBackup(json);
 
     this.forgetEdits();
     await service.writeLayers(contents.layers, $state.snapshot(this.keymap));
@@ -530,6 +567,20 @@ export class KeyboardController {
     this.unsupportedMenuIds = menu.unsupported;
     this.layoutOptions = unpackLayoutOptions(info.layoutOptions ?? 0, definition.layoutOptions);
     this.connection = { status: 'ready' };
+  }
+
+  /** Reads the keyboard, or lets go of it and says why. */
+  private async loadOrLetGo(
+    definition: KeyboardDefinition,
+    source: DefinitionSource,
+  ): Promise<void> {
+    try {
+      await this.load(definition, source);
+    } catch (error) {
+      await this.teardown();
+      this.resetState();
+      this.connection = { status: 'error', message: connectErrorMessage(error) };
+    }
   }
 
   private async teardown(): Promise<void> {

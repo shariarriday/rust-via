@@ -107,6 +107,9 @@ pub struct Status {
     pub keys: Option<Rgb>,
     /// Whether single keys can be lit.
     pub single_keys: bool,
+    /// Whether the keys show the lighting saved on the keyboard. Only then is what the
+    /// keyboard tells about its lighting the user's own choice.
+    pub own: bool,
     pub problem: Option<String>,
 }
 
@@ -179,6 +182,11 @@ impl Wanted {
 }
 
 impl Scene {
+    /// Whether it leaves the keyboard's lighting settings as they are.
+    fn is_own(&self) -> bool {
+        !self.off && self.profile.is_empty() && self.keys.is_none() && self.dimmed.is_none()
+    }
+
     /// The settings that make the keys look like this.
     fn settings(&self, backlight: Option<Backlight>) -> Vec<Setting> {
         let Some(backlight) = backlight else {
@@ -237,7 +245,10 @@ impl Lights {
     }
 
     pub fn status(&self) -> Status {
-        lock(&self.status).clone()
+        let mut status = lock(&self.status).clone();
+        // Anything else that is wanted may be on its way to the keyboard already.
+        status.own &= lock(&self.wanted).scene().is_own();
+        status
     }
 
     pub fn is_off(&self) -> bool {
@@ -334,10 +345,15 @@ impl Lights {
             let wanted = lock(&self.wanted);
             (wanted.scene(), wanted.off)
         };
+        if !scene.is_own() {
+            // From the first change on, not only once all are made.
+            lock(&self.status).own = false;
+        }
         let painted = keyboard
             .with(|via, info, opened| painter.paint(via, info, opened, &scene, Instant::now()))
             .ok()
             .flatten();
+        let own = scene.is_own() && painted.as_ref().is_some_and(|p| p.problem.is_none());
         let painted = painted.unwrap_or_default();
         let (owner, frame) = scene.strip.clone().unzip();
         *lock(&self.status) = Status {
@@ -347,6 +363,7 @@ impl Lights {
             frame,
             keys: scene.keys,
             single_keys: painted.single_keys,
+            own,
             problem: painted.problem,
         };
         scene
@@ -411,6 +428,34 @@ mod tests {
         .scene();
         assert!(scene.settings(Some(Backlight::RGB_MATRIX)).is_empty());
         assert!(scene.strip.is_some());
+    }
+
+    #[test]
+    fn knows_when_the_keyboard_shows_its_own_lighting() {
+        let own = |wanted: Wanted| wanted.scene().is_own();
+        assert!(own(Wanted::default()));
+        assert!(!own(wanted()), "a profile and a plugin show");
+        let resting = || Wanted {
+            resting: true,
+            ..wanted()
+        };
+        assert!(own(resting()), "only the light bar is drawn on");
+        assert!(!own(Wanted {
+            off: true,
+            ..resting()
+        }));
+        assert!(!own(Wanted {
+            unseen: true,
+            ..resting()
+        }));
+        assert!(!own(Wanted {
+            dimmed: Some(50),
+            ..Wanted::default()
+        }));
+        // Not known without a keyboard.
+        let lights = Lights::start(PathBuf::new(), Arc::default());
+        assert!(!lights.status().own);
+        lights.stop(&Connection::default());
     }
 
     #[test]

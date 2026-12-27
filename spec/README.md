@@ -78,15 +78,17 @@ The status table below is the source of truth for what is done.
 | 48  | The App card, the problem report and quitting                    | Done. See [configurator.md](configurator.md#settings). Tried in unit tests and in the browser only.                                                                                                                          |
 | 49  | Sharing a profile                                                | Done. See [profiles.md](profiles.md#sharing-a-profile). Tried in unit tests, with files made to do harm, and in the browser.                                                                                                 |
 | 50  | Hotkeys worth a look, and finding one by its keys                | Done. See [profiles.md](profiles.md). What Windows keeps to itself was not tried live.                                                                                                                                       |
+| 51  | Changing the selected text                                       | Done. See [profiles.md](profiles.md#changing-the-selected-text). Tried with a stand-in for apps, and the clipboard itself in containers (X11, Sway, Wine); not in real apps.                                                 |
+| 52  | Any character on Linux, through the borrowed clipboard           | Done. See [profiles.md](profiles.md#borrowing-the-clipboard). Not tried on GNOME and KDE.                                                                                                                                    |
 
 ### Verified so far
 
 All of this runs in Docker and on CI:
 
-- 639 UI unit and component tests, at about 95% statement coverage;
-- 24 Playwright end-to-end tests;
+- 645 UI unit and component tests, at about 95% statement coverage;
+- 25 Playwright end-to-end tests;
 - a standalone C test for the optional firmware extension;
-- 294 Rust unit tests;
+- 316 Rust unit tests;
 - clippy with warnings as errors for Linux and Windows;
 - Linux deb and rpm packages build.
 

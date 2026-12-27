@@ -36,19 +36,20 @@ export const ACTIONS: readonly {
   { value: 'output', label: 'Switch sound output' },
   { value: 'window', label: 'Move the window' },
   { value: 'system', label: 'Lock, sleep, screen off' },
+  { value: 'text', label: 'Change the selected text' },
   { value: 'toggle', label: 'Turn on or off' },
   { value: 'profile', label: 'Stay with a profile' },
   { value: 'scene', label: 'Show a lighting scene' },
   { value: 'overlay', label: 'Show my hotkeys' },
 ];
 
-/** What can happen by itself: some actions follow a key. */
-export const RULE_ACTIONS = ACTIONS.filter(({ value }) => value !== 'remap' && value !== 'overlay');
+const without = (...left: Action[]) => ACTIONS.filter(({ value }) => !left.includes(value));
+
+/** What can happen by itself: some actions follow a key, or change what the user selected. */
+export const RULE_ACTIONS = without('remap', 'overlay', 'text');
 
 /** What a macro can do besides typing. It cannot play another one. */
-export const MACRO_ACTIONS = RULE_ACTIONS.filter(
-  ({ value }) => value !== 'macro' && value !== 'play',
-);
+export const MACRO_ACTIONS = without('remap', 'overlay', 'macro', 'play');
 
 /** The end of a value that says which way to turn something, as in `rgb on`. */
 export type Turn = '' | ' on' | ' off';
@@ -102,6 +103,16 @@ const SYSTEM: readonly Choice[] = [
   { value: 'screen-off', label: 'Turn the screen off' },
 ];
 
+/** As in src-tauri/src/text.rs. */
+const TEXTS: readonly Choice[] = [
+  { value: 'plain', label: 'Paste without formatting' },
+  { value: 'upper', label: 'UPPER CASE' },
+  { value: 'lower', label: 'lower case' },
+  { value: 'words', label: 'Capitalise Words' },
+  { value: 'sentence', label: 'Sentence case' },
+  { value: 'join', label: 'Trim and join lines' },
+];
+
 const NEXT: Choice = { value: 'next', label: 'The next one' };
 
 const byName = ({ name }: { readonly name: string }): Choice => ({ value: name, label: name });
@@ -128,6 +139,8 @@ export function choicesOf(action: Action, to: References): readonly Choice[] | n
       return PLACES;
     case 'system':
       return SYSTEM;
+    case 'text':
+      return TEXTS;
     case 'toggle':
       return [
         { value: 'rgb', label: 'All lights' },
@@ -187,6 +200,7 @@ export function describeBinding({ action, value }: Binding, to: References): str
     case 'play':
     case 'window':
     case 'system':
+    case 'text':
       return chosen;
   }
 }

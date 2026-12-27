@@ -209,8 +209,9 @@ impl Rules {
     /// Whether any of them types, for which Linux needs a virtual keyboard.
     #[cfg(any(target_os = "linux", test))]
     pub fn press_keys(&self) -> bool {
-        let types = |step: &Step| matches!(step, Step::Key(..) | Step::Text(_) | Step::Fill(_));
-        self.0.iter().any(|(_, steps)| steps.iter().any(types))
+        self.0
+            .iter()
+            .any(|(_, steps)| steps.iter().any(Step::types))
     }
 }
 
@@ -218,6 +219,10 @@ impl Rules {
 fn check(trigger: &Trigger, steps: &[Step]) -> Result<()> {
     for step in steps {
         let Step::Act(act) = step else { continue };
+        ensure!(
+            !matches!(act, Act::Text(_)),
+            "only a hotkey can change the selected text: nobody selects any for an automation"
+        );
         ensure!(
             !act.flips(),
             "say which way to turn it, on or off: nobody looks how it is then"

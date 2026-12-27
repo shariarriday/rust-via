@@ -404,7 +404,11 @@ impl Known<'_> {
     /// What a key does with this action and value.
     fn bind(&self, action: Action, value: &str) -> Result<Bound> {
         if let Some(act) = Act::parse(action, value, &self.names)? {
-            return Ok(Bound::Act(act));
+            return Ok(match act.types() {
+                // Without the modifiers of the shortcut, like any macro.
+                true => Bound::Macro(vec![Step::Act(act)]),
+                false => Bound::Act(act),
+            });
         }
         Ok(match action {
             Action::Remap => {
@@ -1012,6 +1016,12 @@ mod tests {
         config.macros[0].text = "{do volume mute}".into();
         let error = compile(&config, play.clone()).unwrap_err();
         assert!(error.contains("say which way"), "{error}");
+        config.macros[0].text = "{do text upper}".into();
+        assert!(config.steps(Action::Play, "Bye").is_ok(), "for a script");
+        for rule in [play.clone(), locked(Action::Text, "upper")] {
+            let error = compile(&config, rule).unwrap_err();
+            assert!(error.contains("nobody selects any"), "{error}");
+        }
         config.macros[0].text = "hi".into();
         config.profiles.truncate(1);
         config.profiles[0].bindings.clear();

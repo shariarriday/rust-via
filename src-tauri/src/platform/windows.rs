@@ -3,6 +3,7 @@
 //!
 //! The hook sees every keyboard, so bindings also apply to a laptop's own keys.
 
+use std::ops::Range;
 use std::{mem, ptr};
 
 use anyhow::{Result, bail};
@@ -21,11 +22,12 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
 use super::{Area, Display};
 use crate::color::Rgb;
 use crate::engine::Press;
-use crate::keys::Key;
+use crate::keys::{self, Key};
 
 mod activity;
 mod alerts;
 mod audio;
+mod clipboard;
 mod desktop;
 mod hook;
 mod language;
@@ -36,7 +38,8 @@ mod sound;
 pub use activity::Watcher;
 pub use alerts::Alerts;
 pub use audio::Recording;
-pub use desktop::{Foreground, place_window, raise, start};
+pub use clipboard::{Clipboard, Contents};
+pub use desktop::{Foreground, app_in_front, place_window, raise, start};
 pub use hook::watch_keys;
 pub use language::{Languages, caps_lock};
 pub use power::{Awake, power};
@@ -51,6 +54,11 @@ pub fn on_wayland() -> bool {
     false
 }
 
+/// `SendInput` types any character.
+pub fn untypable(_: &str) -> Option<Range<usize>> {
+    None
+}
+
 /// Presses keys for the user.
 #[derive(Clone)]
 pub struct Output;
@@ -58,6 +66,26 @@ pub struct Output;
 impl Output {
     pub fn key(&mut self, key: Key, press: Press) {
         send(&[scan_input(key.scan_code(), press == Press::Up)]);
+    }
+
+    /// Whether keys pressed now would arrive anywhere.
+    pub fn check(&self) -> Result<()> {
+        Ok(())
+    }
+
+    /// Presses keys together, letters by what they type: a Dvorak keyboard has V elsewhere.
+    pub fn chord(&mut self, keys: &[Key]) {
+        let input = |key: Key, up| match keys::typed(key, false) {
+            Some(letter) if letter.is_ascii_lowercase() => {
+                let flags = if up { KEYEVENTF_KEYUP } else { 0 };
+                vk_input(letter.to_ascii_uppercase() as u16, flags)
+            }
+            _ => scan_input(key.scan_code(), up),
+        };
+        let downs = keys.iter().map(|&key| input(key, false));
+        let ups = keys.iter().rev().map(|&key| input(key, true));
+        // All in one go, so that no other key comes in between.
+        send(&downs.chain(ups).collect::<Vec<_>>());
     }
 
     pub fn text(&mut self, text: &str) {

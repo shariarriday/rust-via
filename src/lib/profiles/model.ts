@@ -18,6 +18,7 @@ export type Action =
   | 'output'
   | 'window'
   | 'system'
+  | 'text'
   | 'toggle'
   | 'profile'
   | 'scene'

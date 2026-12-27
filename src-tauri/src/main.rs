@@ -14,6 +14,7 @@ mod layers;
 mod lighting;
 mod macros;
 mod overlay;
+mod paste;
 mod platform;
 mod plugins;
 mod profiles;
@@ -23,6 +24,7 @@ mod rules;
 mod screen;
 mod snippets;
 mod store;
+mod text;
 mod tray;
 mod typing;
 mod worker;
@@ -262,6 +264,7 @@ fn main() {
     app.run(move |app, event| {
         if let RunEvent::Exit = event {
             app.state::<Arc<Lights>>().stop(&for_exit);
+            app.state::<Arc<Background>>().give_back_clipboard();
             let _ = app.state::<Arc<TypingStats>>().save();
         }
     });

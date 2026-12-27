@@ -278,7 +278,7 @@ impl<F: FnMut(Step, Report) -> Result<()>> Hands<F> {
     /// The last failure counts until something else works. Keys and waits always do,
     /// which says nothing.
     fn forget_failure(&self, steps: &[Step], asker: &Asker) {
-        let can_fail = |step: &Step| matches!(step, Step::Act(_) | Step::Fill(_));
+        let can_fail = |step: &Step| step.takes_time() && !matches!(step, Step::Wait(_));
         if steps.iter().any(can_fail) {
             *lock(self.news.failure(asker)) = None;
         }
@@ -427,6 +427,14 @@ mod tests {
         assert_eq!(desk.run(Asker::Key, &["bad", "good"])[0], bad);
         assert_eq!(desk.run(Asker::Key, &[])[0], bad, "only typing");
         assert_eq!(desk.run(Asker::Key, &["good"]), [None, None]);
+        // There, some characters are pasted, which can fail. So it says something when it works.
+        #[cfg(target_os = "linux")]
+        {
+            desk.run(Asker::Key, &["bad"]);
+            desk.send(Asker::Key, "é");
+            assert_eq!(desk.typed(), "é");
+            assert_eq!(desk.worker.problems()[0], None);
+        }
         let script = desk.run(Asker::Script, &["good", "bad"]);
         assert!(script[0].as_ref().unwrap().starts_with("What a script"));
     }

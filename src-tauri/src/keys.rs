@@ -39,9 +39,10 @@ impl Mods {
 }
 
 impl Key {
-    #[cfg(target_os = "linux")]
+    pub const C: Key = Key(0x06);
+    pub const V: Key = Key(0x19);
+    pub const INSERT: Key = Key(0x49);
     pub const LCTRL: Key = Key(0xE0);
-    #[cfg(target_os = "linux")]
     pub const LSHIFT: Key = Key(0xE1);
     #[cfg(target_os = "linux")]
     pub const RCTRL: Key = Key(0xE4);
@@ -295,6 +296,9 @@ mod tests {
         assert_eq!(Key::parse(" enter "), Some(Key(0x28)));
         assert_eq!(Key::parse("kc_a"), Some(Key(0x04)));
         assert_eq!(Key::parse("NOPE"), None);
+        let named = ["C", "V", "INS", "LCTL", "LSFT"].map(|name| Key::parse(name).unwrap());
+        let known = [Key::C, Key::V, Key::INSERT, Key::LCTRL, Key::LSHIFT];
+        assert_eq!(named, known);
     }
 
     #[test]

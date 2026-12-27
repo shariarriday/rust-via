@@ -58,6 +58,9 @@ describe('what a hotkey does to the computer', () => {
     ['macro', '{do open cmd}{500}del *{KC_ENT}'],
     ['macro', '{do open cmd}{800}{C,A,L,C,ENT}'],
     ['macro', '{do open cmd}{800}{KC_LCTL,KC_V}'],
+    // It pastes what is on the clipboard.
+    ['macro', '{KC_LGUI,KC_R}{500}{do text plain}'],
+    ['macro', '{do open cmd}{800}{do text plain}'],
     // A program of its own, which starts.
     ['toggle', 'plugin:clock'],
     ['toggle', ' plugin:clock on '],
@@ -77,6 +80,8 @@ describe('what a hotkey does to the computer', () => {
     ['open', 'https://example.com/a?b=c'],
     ['remap', 'KC_ESC'],
     ['volume', '+5'],
+    ['text', 'plain'],
+    ['macro', '{do text upper}!'],
     ['toggle', 'plugin:timer on'],
     ['toggle', 'rgb'],
   ] as const)('is no command: %s %s', (action, value) => {

@@ -34,6 +34,9 @@ definition. It is not affiliated with the VIA project.
   and if a keyboard may not be opened, the app says why and what to do.
 - **Typing statistics,** if you want them: a heatmap of your keys, and which ones fire twice. The app can
   ignore those second presses until you have cleaned or replaced the switch.
+- **Changes the selected text:** a key turns it into upper, lower, title or sentence case, joins its lines, or
+  pastes without formatting. Your clipboard is put back afterwards.
+- **Writes any character on Linux too:** macros and text shortcuts can contain `é`, `→` or an emoji.
 - **Share a profile:** export one to a file for somebody else. Importing one shows everything it would run,
   open or type before you agree, and its commands come in switched off.
 - **Finds and checks hotkeys:** press a key to see what it does in every profile, or that it is free. The

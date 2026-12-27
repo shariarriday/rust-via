@@ -1,7 +1,8 @@
 //! What differs between operating systems. Each OS module offers:
 //!
-//! - keys: `watch_keys` and `Output`, which presses them for the user;
-//! - windows: `Foreground`, `raise`, `start` and `place_window`;
+//! - keys: `watch_keys` and `Output`, which presses them for the user; `untypable`, for
+//!   what it cannot type; and the `Clipboard`, with all its `Contents`;
+//! - windows: `Foreground`, `app_in_front`, `raise`, `start` and `place_window`;
 //! - the screen: `monitors` and `Capture`;
 //! - sound: `Recording`, `set_volume`, `loudness`, `VolumeWatcher`, `sound_outputs`,
 //!   `use_sound_output`, `microphone` and `turn_microphone`;
@@ -17,7 +18,7 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use anyhow::{Context as _, Error, Result, anyhow, ensure};
+use anyhow::{Context as _, Error, Result, anyhow};
 use serde::Serialize;
 
 use crate::actions::{self, Act, Move, Part};
@@ -139,6 +140,19 @@ impl Clock {
     /// Minutes since midnight.
     pub fn minute_of_day(self) -> u16 {
         u16::from(self.hour) * 60 + u16::from(self.minute)
+    }
+
+    /// Text that is only known now; `None` for what no clock tells.
+    pub fn fill(self, fill: Fill) -> Option<String> {
+        let (year, month, day) = (self.year, self.month, self.day);
+        Some(match fill {
+            Fill::Date => format!("{year}-{month:02}-{day:02}"),
+            Fill::Time => format!("{:02}:{:02}", self.hour, self.minute),
+            Fill::Year => format!("{year}"),
+            Fill::Month => format!("{month:02}"),
+            Fill::Day => format!("{day:02}"),
+            Fill::Clipboard => return None,
+        })
     }
 }
 
@@ -267,35 +281,6 @@ pub fn perform(output: &mut Output, step: Step) {
         Step::Mask => output.mask(),
         Step::Wait(time) => thread::sleep(time),
         Step::Fill(_) | Step::Act(_) | Step::Later(_) | Step::Playing(_) => {}
-    }
-}
-
-/// Text that is only known now.
-pub fn filled(fill: Fill) -> Result<String> {
-    // Longer texts are pasted, not typed.
-    const LONGEST: usize = 10_000;
-    if fill == Fill::Clipboard {
-        let text = arboard::Clipboard::new()
-            .and_then(|mut clipboard| clipboard.get_text())
-            .context("there is no text in the clipboard")?;
-        ensure!(
-            text.len() <= LONGEST,
-            "the text in the clipboard is too long to type"
-        );
-        // Enter once for each line.
-        return Ok(text.replace("\r\n", "\n"));
-    }
-    Ok(at(clock(), fill))
-}
-
-fn at(now: Clock, fill: Fill) -> String {
-    let (year, month, day) = (now.year, now.month, now.day);
-    match fill {
-        Fill::Time => format!("{:02}:{:02}", now.hour, now.minute),
-        Fill::Year => format!("{year}"),
-        Fill::Month => format!("{month:02}"),
-        Fill::Day => format!("{day:02}"),
-        Fill::Date | Fill::Clipboard => format!("{year}-{month:02}-{day:02}"),
     }
 }
 
@@ -493,12 +478,25 @@ mod tests {
             hour: 9,
             minute: 5,
         };
-        assert_eq!(at(now, Fill::Date), "2026-03-07");
-        assert_eq!(at(now, Fill::Time), "09:05");
-        let day = [Fill::Day, Fill::Month, Fill::Year].map(|fill| at(now, fill));
+        let at = |fill| now.fill(fill).unwrap();
+        assert_eq!(at(Fill::Date), "2026-03-07");
+        assert_eq!(at(Fill::Time), "09:05");
+        let day = [Fill::Day, Fill::Month, Fill::Year].map(at);
         assert_eq!(day.join("."), "07.03.2026");
         assert!(clock().year >= 2026);
         assert!(minute_of_day() < 24 * 60);
+    }
+
+    #[test]
+    #[ignore = "uses the clipboard of the computer; run it by hand with --ignored"]
+    fn puts_everything_back_into_the_clipboard() {
+        let mut clipboard = Clipboard::default();
+        let before = clipboard.keep().unwrap();
+        clipboard.put("é→👍").unwrap();
+        assert_eq!(clipboard.text().unwrap().as_deref(), Some("é→👍"));
+        clipboard.put_back(&before).unwrap();
+        let after = clipboard.keep().unwrap();
+        assert!(before.iter().all(|form| after.contains(form)));
     }
 
     #[test]

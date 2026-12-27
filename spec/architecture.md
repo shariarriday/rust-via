@@ -53,13 +53,15 @@ flowchart LR
 | `engine.rs`        | Pure logic: given the app in front and a key event, pass the key or return the steps to perform                                                                                            |
 | `worker.rs`        | Carries out what takes time, for keys and scripts on one thread and for automations on another, and remembers what failed                                                                  |
 | `keys.rs`          | Keys as QMK basic keycodes, with evdev and Windows scan codes; modifiers                                                                                                                   |
+| `paste.rs`         | Puts text into the app in front: types it or, through the borrowed clipboard, pastes it; the shortcuts of terminals                                                                        |
+| `text.rs`          | What can be done to selected text: other cases, and lines made into one. Pure logic                                                                                                        |
 | `macros.rs`        | Parses macro text into steps, and the actions in it                                                                                                                                        |
 | `screen.rs`        | Screen colour: its settings, and turning screen samples into an eased keyboard colour                                                                                                      |
 | `color.rs`         | Colour conversions, and the difference between screens and LEDs                                                                                                                            |
 | `history.rs`       | Restore points: the last 20 copies of the setup, which the UI collects and puts back                                                                                                       |
 | `report.rs`        | The problem report: what it says, and what it leaves out                                                                                                                                   |
 | `store.rs`         | Reads and atomically writes the settings files                                                                                                                                             |
-| `platform/`        | The same small API for Windows and Linux: key watching and typing, the app in front, screen sampling, sound, sensors, what is under way                                                    |
+| `platform/`        | The same small API for Windows and Linux: key watching and typing, the clipboard, the app in front, screen sampling, sound, sensors, what is under way                                     |
 | `tray.rs`          | Tray icon and menu                                                                                                                                                                         |
 
 ### Interfaces

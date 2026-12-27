@@ -12,10 +12,10 @@ use windows_sys::Win32::System::Threading::{
 };
 use windows_sys::Win32::UI::Shell::ShellExecuteW;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    EnumWindows, FindWindowExW, GW_OWNER, GetForegroundWindow, GetWindow, GetWindowRect,
-    GetWindowTextLengthW, GetWindowTextW, GetWindowThreadProcessId, IsIconic, IsWindowVisible,
-    IsZoomed, SW_MAXIMIZE, SW_MINIMIZE, SW_RESTORE, SW_SHOWNORMAL, SWP_NOACTIVATE, SWP_NOZORDER,
-    SetForegroundWindow, SetWindowPos, ShowWindow,
+    EnumWindows, FindWindowExW, GW_OWNER, GetClassNameW, GetForegroundWindow, GetWindow,
+    GetWindowRect, GetWindowTextLengthW, GetWindowTextW, GetWindowThreadProcessId, IsIconic,
+    IsWindowVisible, IsZoomed, SW_MAXIMIZE, SW_MINIMIZE, SW_RESTORE, SW_SHOWNORMAL, SWP_NOACTIVATE,
+    SWP_NOZORDER, SetForegroundWindow, SetWindowPos, ShowWindow,
 };
 use windows_sys::w;
 
@@ -41,6 +41,22 @@ impl Foreground {
     /// Windows always tells.
     pub fn problem(&self) -> Option<String> {
         None
+    }
+}
+
+/// The app in front right now. In the old console that is the console, as it is what keys
+/// go to, and not the program that runs in it.
+pub fn app_in_front() -> Option<String> {
+    let mut class = [0u16; 32];
+    // SAFETY: plain queries; the buffer and its length match.
+    let (window, len) = unsafe {
+        let window = GetForegroundWindow();
+        let len = GetClassNameW(window, class.as_mut_ptr(), class.len() as i32);
+        (window, len.max(0) as usize)
+    };
+    match String::from_utf16_lossy(&class[..len]).as_str() {
+        "ConsoleWindowClass" => Some("conhost.exe".into()),
+        _ => program(window),
     }
 }
 

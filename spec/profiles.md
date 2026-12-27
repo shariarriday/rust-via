@@ -12,6 +12,7 @@ run in the Rust core, in the background, while the window is closed.
 | Labels                           | `src-tauri/src/label.rs`, `src-tauri/src/overlay.rs`                                                           |
 | Key names                        | `src-tauri/src/keys.rs`                                                                                        |
 | Macro text                       | `src-tauri/src/macros.rs`                                                                                      |
+| Typing, pasting, changing text   | `src-tauri/src/paste.rs`, `src-tauri/src/text.rs`, `src-tauri/src/platform/*/clipboard*`                       |
 | Automations                      | `src-tauri/src/rules.rs`                                                                                       |
 | What takes time, and what failed | `src-tauri/src/worker.rs`                                                                                      |
 | Lighting                         | `src-tauri/src/lighting/`                                                                                      |
@@ -256,6 +257,7 @@ A trigger is a key, optionally with modifiers: `CAPS`, `F13`, `Ctrl+Shift+F1`, `
 | `volume`  | `30`, `+5`, `-5`, `mute`, `mute on` or `mute off`                                                                                                               | Sets, raises or lowers the computer's volume in percent, or mutes it and back                                                             |
 | `output`  | A device's name, or `next`                                                                                                                                      | Plays sound through that device, or the next one. Calls keep the device chosen for them                                                   |
 | `system`  | `lock`, `sleep` or `screen-off`                                                                                                                                 | Locks the computer, sends it to sleep, or turns the screen off until a key or the mouse is used                                           |
+| `text`    | `plain`, `upper`, `lower`, `words`, `sentence` or `join`                                                                                                        | [Changes the selected text](#changing-the-selected-text); `plain` pastes without formatting                                               |
 | `window`  | `left`, `right`, `top`, `bottom`, `top-left`, `top-right`, `bottom-left`, `bottom-right`, `maximize`, `maximize on`, `maximize off`, `minimize`, `next-display` | Moves the window in front. A half or quarter leaves room for the taskbar; `maximize` again puts it back                                   |
 | `toggle`  | `rgb`, `microphone`, `awake` or `plugin:<id>`, and [which way](#on-off-or-the-other-way)                                                                        | Turns [every light](architecture.md#lights), the computer's microphone, staying awake or a [plugin](plugins.md) off or back on            |
 | `scene`   | The name of a scene and [which way](#on-off-or-the-other-way), `next` or `none`                                                                                 | Shows a [lighting scene](#lighting-scenes) until pressed again                                                                            |
@@ -347,7 +349,69 @@ does: in hotkeys, the library, text shortcuts, automations and `rust-via --do`.
 How text is typed depends on the platform:
 
 - **Windows:** text is typed as Unicode characters, with `\n` and `\t` sent as Enter and Tab.
-- **Linux:** text is typed as a US layout would; characters outside ASCII are skipped.
+- **Linux:** text is typed as a US layout would, with `\n` and `\t` as Enter and Tab. Where it has characters
+  that no key types, such as `é` or an emoji, that part is [pasted](#borrowing-the-clipboard) in one go: from
+  the first word with such a character to the last such character. Line breaks in that part are pasted, too, so
+  use `{KC_ENT}` where Enter should send something. When pasting is not possible, that part is left out, the
+  rest is typed, and the failure says so.
+
+## Changing the selected text
+
+The action `text` does something to what is selected in the app in front, and puts it in its place:
+
+| Value      | Shown as                 | Effect                                                                                                                           |
+| ---------- | ------------------------ | -------------------------------------------------------------------------------------------------------------------------------- |
+| `plain`    | Paste without formatting | Pastes the text in the clipboard as plain text. Nothing has to be selected                                                       |
+| `upper`    | UPPER CASE               | All capitals; `ß` becomes `SS`                                                                                                   |
+| `lower`    | lower case               | No capitals; a Greek sigma at the end of a word becomes `ς`                                                                      |
+| `words`    | Capitalise Words         | Each word begins with a capital, also after a hyphen but not after an apostrophe; the rest is lower case                         |
+| `sentence` | Sentence case            | The text, each line and each sentence begin with a capital; the rest is lower case: names, German nouns and the English `I`, too |
+| `join`     | Trim and join lines      | One line: every line without the spaces around it, empty ones left out. A line break at the very end stays                       |
+
+- **How it works:** the app is told to copy and, once the changed text is in the clipboard, to paste. So it
+  works wherever Ctrl+C and Ctrl+V do, and the text loses its formatting. The modifiers of the shortcut are let
+  go meanwhile, as [for a macro](#how-keys-are-handled).
+- **Nothing selected:** nothing changes, and a [label](#labels) says _No text is selected_. That takes a
+  second, since an app may be slow to copy. What one copies even later stays in the clipboard.
+- **Editors that copy the whole line** when nothing is selected: VS Code and its relatives say so in the
+  clipboard, so nothing changes there either. Some others do not: there the line is changed and put at the
+  cursor.
+- **Terminals** copy and paste with other shortcuts, and Ctrl+C would stop what runs there. `paste.rs` knows
+  the common ones by their program: Ctrl+Shift+C and Ctrl+Shift+V for most, Ctrl+Insert and Shift+Insert for the
+  old Windows console, PuTTY and Git Bash. `xterm` and `urxvt` paste something else than the clipboard, so there
+  the action fails and says so. Where it is not clear what is in front, copying takes Ctrl+Insert, which most apps
+  know and which stops nothing: for programs that run others, as Terminator is a Python script, and where the
+  desktop does not tell which app it is (see [Wayland](#wayland)). The terminal inside another program, such as
+  an editor, is not recognised and gets Ctrl+C.
+- **Not for automations,** neither directly nor in a macro: nobody selects anything for them.
+- **Turkish** has rules of its own for `i`, which are not followed.
+
+### Borrowing the clipboard
+
+Whatever is pasted goes through the clipboard, which afterwards holds what it held before:
+
+- **Everything is kept:** formatted text, pictures and files, in each form the program offered. What only points
+  to that program is not, such as Word's links between documents. On Linux, a picture is kept as PNG where
+  the program offers that.
+- **Left alone:** when something in it could not be put back, the clipboard is not touched and the action fails.
+  That goes for files inside an archive or a mail on Windows, a single form over 15 MB on Linux, and whatever
+  takes the other program longer than two seconds to hand out.
+- **When it is put back:** half a second after the app was told to paste. Nothing tells when it has read the
+  clipboard, as programs that keep a history of it read it, too. An app that takes longer pastes what was there
+  before. The next keys and the next paste only wait for 200 ms, or what the user types on would come first.
+- **Until it works:** other programs can keep the clipboard to themselves for a while. Then it is tried again for
+  five seconds, and the failure is shown. Quitting waits for it, but not longer than two seconds.
+- **Something new wins:** what the user or a program copies in that half second stays.
+- **Histories:** the pasted text and what is put back are marked, so that the clipboard history and cloud of
+  Windows, and most such programs on Linux, leave the first out and the second is not there twice. What the app
+  copies when text is changed is not marked, as the app does that itself.
+- **A program that hangs** while it has the clipboard makes the action fail on Windows, instead of closing the
+  clipboard to everyone.
+- **On Linux** the program that copied something hands it out. After this, that is rust-via, so it is gone when
+  rust-via quits, unless the desktop keeps it, as most do. GNOME on Wayland shares its clipboard with programs in
+  the background only through X11.
+- **The place of keys:** on Linux, C and V are pressed where a US layout has them. On a layout that has them
+  elsewhere, such as Dvorak, pasting does not work. Windows finds them on any.
 
 ## Text shortcuts
 
@@ -404,6 +468,7 @@ like a hotkey; for several things at once it plays a macro.
 - **One after the other:** automations are carried out in the order they are set off, so that what two of
   them type does not get mixed up. When one waits for more than five seconds, and holds no key down, the
   others go on meanwhile. They never hold up hotkeys, scripts and text shortcuts.
+- **No selected text:** the action `text` is refused, as nobody selects anything for an automation.
 - **Which way:** an automation has to say [on or off](#on-off-or-the-other-way), also in a macro it
   plays. Doing the opposite would be wrong half of the time.
 - **Not locked out:** locking the computer and sending it to sleep are refused when the trigger is
@@ -526,7 +591,8 @@ _Profile: Work_, _Staying awake_, _Plugin Music light: on_.
 
 - **It tells what came of it,** not what was asked for: the core looks at the volume, the output in use and
   so on after the action.
-- **Nothing for what shows itself,** such as opening an app, moving a window or typing.
+- **Nothing for what shows itself,** such as opening an app, moving a window or typing. Changing the selected
+  text has one only when no text is selected.
 - **Failures always show,** in the words of the Profiles tab, and for five seconds, as they are sentences.
   When a macro does several things, a failure is not covered by what comes after it.
 - **One at a time:** a later label takes the place of the one before at once, so five steps of the volume
@@ -755,6 +821,7 @@ Errors name the place at fault, so they can be shown as they are:
 | `profile "Code": binding "F1": the volume can be 0 to 100, +5, -5 or mute`    | A `volume` that means nothing                |
 | `profile "Code": binding "F1": there is no lighting scene called "Calm"`      | `scene` with an unknown name                 |
 | `profile "Code": binding "F1": a macro cannot play another one`               | `{do play …}` in a macro                     |
+| `profile "Code": binding "F1": cannot change text to "bold"`                  | A `text` that means nothing                  |
 | `automation "at 09:00": choose at least one day`                              | A time without days                          |
 | `automation "when the computer is locked": say which way to turn it, …`       | A value that does the opposite when repeated |
 | `text shortcut ";mails" cannot be typed, because ";mail" comes first`         | One text shortcut inside another             |

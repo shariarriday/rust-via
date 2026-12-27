@@ -78,6 +78,14 @@ impl Foreground {
     }
 }
 
+/// The app in front right now, where a desktop answers at once.
+pub fn app_in_front() -> Option<String> {
+    match on_wayland() {
+        true => wlr::Wlr::connect().ok()?.app(),
+        false => x11::X11::connect().ok()?.app(),
+    }
+}
+
 pub fn raise(app: &str) -> Result<bool> {
     connect().map_or(Ok(false), |mut desktop| desktop.raise(app))
 }

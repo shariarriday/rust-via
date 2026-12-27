@@ -83,7 +83,10 @@ export function canRun(binding: Binding, to: Pick<References, 'macros' | 'plugin
   const opened = acts.filter(({ action }) => action === 'open');
   if (acts.some((act) => act.action === 'run' || startsPlugin(act, to))) return true;
   if (opened.some(({ value }) => !KNOWN_PLACE.test(value))) return true;
-  const { presses, writes } = keysIn(typedIn(macroText(binding, macros) ?? ''));
-  // One press can be many keys, `{C,A,L,C,ENT}`, which write as well.
+  const typed = keysIn(typedIn(macroText(binding, macros) ?? ''));
+  const { presses } = typed;
+  // Changing text pastes it, or what was on the clipboard.
+  const writes = typed.writes || acts.some(({ action }) => action === 'text');
+  // One press can be many keys, `{C,A,L,C,ENT}`.
   return presses > 1 || (presses > 0 && writes) || (opened.length > 0 && (presses > 0 || writes));
 }

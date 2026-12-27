@@ -471,6 +471,11 @@ pub fn came_of(app: &AppHandle, act: &Act) -> anyhow::Result<Option<Now>> {
         }
         Act::Scene(_) => Some(Now::Scene(lock(&engine()).scene().map(str::to_owned))),
         Act::Profile(_) => Some(Now::Profile(lock(&engine()).pinned().map(str::to_owned))),
+        // What changed shows itself.
+        Act::Text(_) => {
+            let found_none = app.state::<Arc<Background>>().found_no_text();
+            found_none.then_some(Now::NoText)
+        }
         // Whoever moves a window or opens an app sees that.
         _ => None,
     })

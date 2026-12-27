@@ -2,12 +2,13 @@
 //! and carries out what bound keys do.
 
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime};
 
-use anyhow::{Context as _, Result};
+use anyhow::{Context as _, Error, Result};
 use serde::Serialize;
 use tauri::{AppHandle, Emitter};
 use tauri_plugin_autostart::ManagerExt;
@@ -19,6 +20,7 @@ use crate::engine::{Engine, Step};
 use crate::label::Told;
 use crate::lighting::{Lights, Look, Marks};
 use crate::lock;
+use crate::paste::{Lender, Writer};
 use crate::platform::{self, Capture, Foreground, Presence, Problem};
 use crate::profiles::{Config, Setting, app_id, overlay};
 use crate::profiles_file::ProfilesFile;
@@ -69,6 +71,9 @@ pub struct Background {
     keys_problem: Problem,
     /// Carries out what takes time.
     worker: Worker,
+    /// No text was selected the last time some was to be changed.
+    found_no_text: Arc<AtomicBool>,
+    clipboard: Lender,
 }
 
 impl Background {
@@ -91,20 +96,26 @@ impl Background {
         lock(&engine).set_profiles(loaded.compiled);
         let keys_problem = Problem::default();
         let (later, todo) = mpsc::channel();
-        let mut output = platform::watch_keys(
+        let output = platform::watch_keys(
             engine.clone(),
             keyboard.clone(),
             later.clone(),
             keys_problem.clone(),
         );
+        let mut writer = Writer::new(output, engine.clone());
+        let found_no_text = writer.found_none.clone();
+        let clipboard = writer.clipboard.clone();
         let perform = move |step, report: Report| {
+            let late = move |error: &Error| report.failed(error);
             match step {
+                Step::Act(Act::Text(change)) => writer.change(change, late)?,
                 Step::Act(wanted) => {
-                    let rest = platform::act(wanted, move |error| report.failed(error))?;
+                    let rest = platform::act(wanted, late)?;
                     rest.map_or(Ok(()), &act)?;
                 }
-                Step::Fill(fill) => output.text(&platform::filled(fill)?),
-                step => platform::perform(&mut output, step),
+                Step::Text(text) => writer.write(&text, late)?,
+                Step::Fill(fill) => writer.fill(fill, late)?,
+                step => platform::perform(&mut writer.output, step),
             }
             Ok(())
         };
@@ -122,6 +133,8 @@ impl Background {
             lights,
             keys_problem,
             worker: Worker::start(later, todo, perform, tell),
+            found_no_text,
+            clipboard,
         });
         let watcher = this.clone();
         thread::spawn(move || {
@@ -197,6 +210,15 @@ impl Background {
     pub fn dismiss_notice(&self) {
         lock(&self.file).dismiss_notice();
         self.update_status(|status| status.notice = None);
+    }
+
+    /// Puts back what was in the clipboard before something was pasted, as the app quits.
+    pub fn give_back_clipboard(&self) {
+        self.clipboard.close();
+    }
+
+    pub fn found_no_text(&self) -> bool {
+        self.found_no_text.load(Ordering::Relaxed)
     }
 
     /// Does what a script asks for, as a hotkey would: an action and its value.
@@ -449,6 +471,8 @@ mod tests {
                 },
                 |_| {},
             ),
+            found_no_text: Arc::default(),
+            clipboard: Lender::default(),
         };
         let mut config = background.config();
         config.rules = serde_json::from_str(

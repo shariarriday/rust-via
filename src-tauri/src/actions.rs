@@ -4,6 +4,8 @@
 use anyhow::{Result, anyhow, ensure};
 use serde::{Deserialize, Serialize};
 
+use crate::text::Change;
+
 /// The kinds of action, as the settings file names them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -26,6 +28,8 @@ pub enum Action {
     Window,
     /// `lock`, `sleep` or `screen-off`.
     System,
+    /// Changes the selected text (`value` is a `Change`).
+    Text,
     /// Turns a feature of this app on or off (`value` is a `Switch`, and which way: see `Turn`).
     Toggle,
     /// Stays with a profile until pressed again (`value` is a `Wish`).
@@ -60,6 +64,7 @@ pub enum Act {
     Output(String),
     Window(Move),
     System(Power),
+    Text(Change),
     Toggle(Switch, Turn),
     Profile(Wish),
     Scene(Wish),
@@ -96,6 +101,9 @@ impl Act {
             Action::Window => Self::Window(
                 Move::parse(value).ok_or_else(|| anyhow!("cannot move a window to \"{value}\""))?,
             ),
+            Action::Text => Self::Text(
+                Change::parse(value).ok_or_else(|| anyhow!("cannot change text to \"{value}\""))?,
+            ),
             Action::Toggle => {
                 let (what, turn) = Turn::split(value);
                 let what = Switch::parse(what)
@@ -125,6 +133,11 @@ impl Act {
                 | Self::Profile(Wish::One(_, Turn::Flip))
                 | Self::Scene(Wish::One(_, Turn::Flip))
         )
+    }
+
+    /// Whether it presses keys: those that copy and paste.
+    pub fn types(&self) -> bool {
+        matches!(self, Self::Text(_))
     }
 
     /// Whether another app may come to the front because of it.
@@ -380,6 +393,10 @@ mod tests {
         );
         assert!(error(Action::Volume, "loud").contains("+5"));
         assert!(error(Action::System, "explode").contains("lock, sleep"));
+        assert_eq!(
+            error(Action::Text, "bold"),
+            "cannot change text to \"bold\""
+        );
         assert_eq!(error(Action::Output, ""), "choose where sound should play");
         assert_eq!(
             error(Action::Scene, "Calm on"),

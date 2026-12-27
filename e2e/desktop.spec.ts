@@ -122,6 +122,46 @@ test('gives a key a hold action and saves it', async ({ page }) => {
   });
 });
 
+test('changes the selected text with a key and in a macro', async ({ page }) => {
+  await withCore(page);
+  await page.goto('/');
+  await page.getByRole('tab', { name: 'Hotkeys' }).click();
+  await page.getByRole('button', { name: 'Add hotkey' }).click();
+  await page.getByLabel('Key or shortcut').last().fill('Ctrl+Alt+U');
+  await page.getByLabel('Action', { exact: true }).last().selectOption('Change the selected text');
+  await expect(page.getByLabel('Action value').last()).toHaveValue('plain');
+  await page.getByLabel('Action value').last().selectOption('UPPER CASE');
+
+  const library = page.getByRole('region', { name: 'Macro library' });
+  await library.getByRole('button', { name: 'New macro' }).click();
+  await library.getByRole('button', { name: 'Add action to Macro 1' }).click();
+  await library.getByLabel('Action', { exact: true }).selectOption('Change the selected text');
+  await library.getByLabel('Action value').selectOption('Trim and join lines');
+  await library.getByRole('button', { name: 'Insert' }).click();
+  await expect(library.getByLabel('What Macro 1 types')).toHaveValue('{do text join}');
+
+  // Nobody selects anything for what happens by itself.
+  const automations = page.getByRole('region', { name: 'Automations' });
+  await automations.getByRole('button', { name: 'New automation' }).click();
+  const offered = automations.getByLabel('Action', { exact: true }).getByRole('option');
+  await expect(offered.filter({ hasText: 'Set the volume' })).toHaveCount(1);
+  await expect(offered.filter({ hasText: 'Change the selected text' })).toHaveCount(0);
+  await automations.getByRole('button', { name: /^Remove/ }).click();
+
+  await page.getByRole('button', { name: 'Save hotkeys' }).click();
+  await expect(page.getByText('Hotkeys saved.')).toBeVisible();
+  const saved = await page.evaluate(
+    () => (window as unknown as { saved: (typeof ANSWERS.get_profiles)[] }).saved,
+  );
+  expect(saved[0]?.profiles[0]?.bindings.at(-1)).toEqual({
+    trigger: 'Ctrl+Alt+U',
+    action: 'text',
+    value: 'upper',
+    when: 'press',
+    enabled: true,
+  });
+});
+
 test('goes back to a restore point without a keyboard', async ({ page }) => {
   const { paused: _, ...profiles } = ANSWERS.get_profiles;
   await withCore(page, {

@@ -11,6 +11,7 @@ use crate::actions::Act;
 use crate::color::Rgb;
 use crate::keys::{Key, Mods};
 use crate::macros::Fill;
+use crate::platform;
 use crate::profiles::{Bound, Combo, Compiled, Front, Gestures, Setting};
 use crate::rules::Rules;
 use crate::screen::ScreenSettings;
@@ -45,6 +46,26 @@ pub enum Step {
     Later(Vec<Step>),
     /// Does nothing. As long as it exists, the engine knows that its macro still plays.
     Playing(Arc<()>),
+}
+
+impl Step {
+    /// Whether it presses keys, which must not come with the modifiers of a shortcut.
+    pub fn types(&self) -> bool {
+        match self {
+            Self::Key(..) | Self::Text(_) | Self::Fill(_) => true,
+            Self::Act(act) => act.types(),
+            _ => false,
+        }
+    }
+
+    /// Whether it is for the worker.
+    pub fn takes_time(&self) -> bool {
+        match self {
+            Self::Wait(_) | Self::Fill(_) | Self::Act(_) => true,
+            Self::Text(text) => platform::untypable(text).is_some(),
+            _ => false,
+        }
+    }
 }
 
 /// What watching the keys is for.
@@ -155,6 +176,11 @@ impl Engine {
         }
         self.front.app = app;
         self.typed.forget();
+    }
+
+    /// The app in front, unless it is this one or nobody can tell.
+    pub fn app_in_front(&self) -> Option<&str> {
+        self.front.app.as_deref().filter(|_| !self.resting)
     }
 
     pub fn set_resting(&mut self, resting: bool) {
@@ -645,11 +671,9 @@ impl Engine {
             return self.pass(key, now).unwrap_or_else(itself);
         };
         self.typed.forget();
-        let types = |step: &Step| matches!(step, Step::Key(..) | Step::Text(_) | Step::Fill(_));
-        let takes_time = |step: &Step| matches!(step, Step::Wait(_) | Step::Fill(_) | Step::Act(_));
         let mut steps = match bound {
             Bound::Remap(_) => self.lift(),
-            Bound::Macro(steps) if steps.iter().any(types) => self.lift(),
+            Bound::Macro(steps) if steps.iter().any(Step::types) => self.lift(),
             // A swallowed key leaves Win or Alt pressed and released alone.
             _ => self.mask().into_iter().collect(),
         };
@@ -670,9 +694,13 @@ impl Engine {
                 steps.push(Step::Later(vec![Step::Act(act.clone())]));
                 Held::Swallowed
             }
-            Bound::Macro(all) if all.iter().any(takes_time) => {
+            Bound::Macro(all) if all.iter().any(Step::takes_time) => {
                 let playing = lifted.then(|| Step::Playing(self.playing.clone()));
-                steps.push(Step::Later(all.iter().cloned().chain(playing).collect()));
+                // The worker may be busy, and by then something else would be there to erase.
+                let erases = |step: &&Step| matches!(step, Step::Key(Key::BACKSPACE, _));
+                let (now, later) = all.split_at(all.iter().take_while(erases).count());
+                steps.extend_from_slice(now);
+                steps.push(Step::Later(later.iter().cloned().chain(playing).collect()));
                 Held::Swallowed
             }
             Bound::Macro(all) => {
@@ -812,6 +840,7 @@ mod tests {
     use crate::actions::{Action, Switch, Turn, Volume};
     use crate::profiles::{Binding, Config, Profile, When};
     use crate::snippets::Snippet;
+    use crate::text::Change;
 
     fn k(name: &str) -> Key {
         Key::parse(name).unwrap()
@@ -1041,15 +1070,19 @@ mod tests {
             engine.on_key(k("LSFT"), false, now());
             steps
         };
-        // Shift is let go first, and the time is looked up by the worker.
+        // Shift is let go first, and the time is looked up by the worker. That one may be
+        // busy while the user types on, so what was typed is taken away at once.
         let later = vec![
-            down("BSPC"),
-            up("BSPC"),
             Step::Text("at ".into()),
             Step::Fill(Fill::Time),
             Step::Playing(Arc::default()),
         ];
-        let expected = Some(vec![up("LSFT"), Step::Later(later)]);
+        let expected = Some(vec![
+            up("LSFT"),
+            down("BSPC"),
+            up("BSPC"),
+            Step::Later(later),
+        ]);
         assert_eq!(type_it(&mut engine), expected);
         assert_eq!(type_it(&mut engine), expected, "again");
         engine.set_resting(true);
@@ -1218,6 +1251,32 @@ mod tests {
     }
 
     #[test]
+    fn changes_text_without_the_shortcut_modifiers() {
+        let mut engine = engine(&[("Ctrl+U", Action::Text, "upper")], &[]);
+        engine.on_key(k("LCTL"), true, now());
+        let changed = Step::Act(Act::Text(Change::Upper));
+        let later = Step::Later(vec![changed, Step::Playing(Arc::default())]);
+        let steps = engine.on_key(k("U"), true, now());
+        // It presses Ctrl+C itself, and Ctrl comes back once it is done.
+        assert_eq!(steps, Some(vec![up("LCTL"), later]));
+        assert_eq!(engine.on_time(now()), []);
+        drop(steps);
+        assert_eq!(engine.on_time(now()), [down("LCTL")]);
+    }
+
+    /// Windows types any character. Elsewhere some have to be pasted, which takes time.
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn leaves_what_no_key_types_to_the_worker() {
+        let mut engine = engine(&[("F1", Action::Macro, "Grüße")], &[]);
+        let steps = vec![Step::Text("Grüße".into())];
+        assert_eq!(
+            engine.on_key(k("F1"), true, now()),
+            Some(vec![Step::Later(steps)])
+        );
+    }
+
+    #[test]
     fn follows_the_app_in_front() {
         let mut engine = engine(
             &[("F1", Action::Run, "help")],
@@ -1225,6 +1284,7 @@ mod tests {
         );
         engine.set_app(Some("Game.exe".into()));
         assert_eq!(engine.profile_name(), Some("Game"));
+        assert_eq!(engine.app_in_front(), Some("Game.exe"));
         assert_eq!(
             engine.on_key(k("F1"), true, now()),
             Some(vec![Step::Key(k("F2"), Press::Down)])

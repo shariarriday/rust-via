@@ -45,6 +45,8 @@ pub enum Now {
     Scene(Option<String>),
     /// The profile the user stays with.
     Profile(Option<String>),
+    /// None was selected, so none was changed.
+    NoText,
 }
 
 impl fmt::Display for Now {
@@ -64,6 +66,7 @@ impl fmt::Display for Now {
             Self::Scene(None) => write!(f, "No scene"),
             Self::Profile(Some(name)) => write!(f, "Profile: {name}"),
             Self::Profile(None) => write!(f, "Profile: follows the app in front"),
+            Self::NoText => write!(f, "No text is selected"),
         }
     }
 }
@@ -226,6 +229,7 @@ mod tests {
             (Now::Plugin("Volume".into(), true), "Plugin Volume: on"),
             (Now::Scene(Some("Film night".into())), "Scene: Film night"),
             (Now::Profile(Some("Work".into())), "Profile: Work"),
+            (Now::NoText, "No text is selected"),
         ] {
             assert_eq!(now.to_string(), words);
         }

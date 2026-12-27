@@ -50,6 +50,7 @@ describe('hotkey actions', () => {
       'next',
       'left',
       'lock',
+      'plain',
       'rgb',
       'none',
       'next',
@@ -83,10 +84,10 @@ describe('hotkey actions', () => {
     expect(choicesOf('profile', { ...to, profiles })).toEqual([{ value: 'none', label: 'none' }]);
   });
 
-  it('leaves out what needs a key, and macros in macros', () => {
+  it('leaves out what needs a key or a selection, and macros in macros', () => {
     const left = (some: typeof ACTIONS) =>
       ACTIONS.filter((action) => !some.includes(action)).map(({ value }) => value);
-    expect(left(RULE_ACTIONS)).toEqual(['remap', 'overlay']);
+    expect(left(RULE_ACTIONS)).toEqual(['remap', 'text', 'overlay']);
     expect(left(MACRO_ACTIONS)).toEqual(['remap', 'macro', 'play', 'overlay']);
   });
 
@@ -105,6 +106,8 @@ describe('hotkey actions', () => {
     ['window', 'left', 'Left half'],
     ['window', 'maximize on', 'Maximise'],
     ['system', 'lock', 'Lock the computer'],
+    ['text', 'plain', 'Paste without formatting'],
+    ['text', 'words', 'Capitalise Words'],
     ['toggle', 'plugin:timer', 'Focus timer on or off'],
     ['profile', 'Games', 'Stay with Games'],
     ['toggle', 'plugin:timer on', 'Focus timer on'],

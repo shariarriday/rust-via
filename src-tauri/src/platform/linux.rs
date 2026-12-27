@@ -1,6 +1,7 @@
 //! Linux: the keyboard's keys are taken over with evdev and passed on, changed
 //! or not, through a uinput virtual keyboard.
 
+use std::ops::Range;
 use std::os::fd::AsRawFd;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Sender;
@@ -8,7 +9,7 @@ use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-use anyhow::{Result, bail};
+use anyhow::{Result, bail, ensure};
 use evdev::uinput::VirtualDevice;
 use evdev::{AttributeSet, Device, EventType, InputEvent, KeyCode};
 
@@ -22,6 +23,7 @@ use crate::worker::Task;
 mod activity;
 mod alerts;
 mod audio;
+mod clipboard;
 mod desktop;
 mod ending;
 mod idle;
@@ -34,7 +36,8 @@ mod sound;
 pub use activity::Watcher;
 pub use alerts::Alerts;
 pub use audio::Recording;
-pub use desktop::{Foreground, place_window, raise, start};
+pub use clipboard::{Clipboard, Contents};
+pub use desktop::{Foreground, app_in_front, place_window, raise, start};
 pub use ending::on_ending;
 pub use language::{Languages, caps_lock};
 pub use power::{Awake, power};
@@ -89,22 +92,30 @@ impl Output {
         self.emit(&[key_event(key, value)]);
     }
 
+    /// Whether keys pressed now would arrive anywhere.
+    pub fn check(&self) -> Result<()> {
+        ensure!(
+            lock(&self.0).is_some(),
+            "rust-via can press keys only while it has taken over the keyboard, for which it needs a hotkey"
+        );
+        Ok(())
+    }
+
+    /// Presses keys together.
+    pub fn chord(&mut self, keys: &[Key]) {
+        let downs: Vec<_> = keys.iter().map(|&key| key_event(key, 1)).collect();
+        let ups: Vec<_> = keys.iter().rev().map(|&key| key_event(key, 0)).collect();
+        self.emit(&downs);
+        self.emit(&ups);
+    }
+
     /// Types ASCII text as a US layout would; other characters are skipped.
     pub fn text(&mut self, text: &str) {
         for (key, shift) in text.chars().filter_map(keys::ascii) {
-            let shift = shift.then_some(Key::LSHIFT);
-            let downs: Vec<_> = shift
-                .into_iter()
-                .chain([key])
-                .map(|k| key_event(k, 1))
-                .collect();
-            let ups: Vec<_> = [key]
-                .into_iter()
-                .chain(shift)
-                .map(|k| key_event(k, 0))
-                .collect();
-            self.emit(&downs);
-            self.emit(&ups);
+            match shift {
+                true => self.chord(&[Key::LSHIFT, key]),
+                false => self.chord(&[key]),
+            }
         }
     }
 
@@ -125,6 +136,18 @@ impl Output {
             let _ = keyboard.device.emit(events);
         }
     }
+}
+
+/// The part of a text to paste, as no key of a US layout types all of it: from the first
+/// word with such a character to the last such character. An accent may be a character of
+/// its own, and must not come apart from its letter.
+pub fn untypable(text: &str) -> Option<Range<usize>> {
+    let strange = |c: char| !c.is_control() && keys::ascii(c).is_none();
+    let first = text.find(strange)?;
+    let last = text.rfind(strange)?;
+    let word = text[..first].rfind(char::is_whitespace);
+    let begin = word.map_or(0, |space| text.ceil_char_boundary(space + 1));
+    Some(begin..text.ceil_char_boundary(last + 1))
 }
 
 fn key_event(key: Key, value: i32) -> InputEvent {
@@ -331,6 +354,35 @@ fn read_keys(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::paste::Writer;
+    use crate::text::Change;
+
+    #[test]
+    fn pastes_only_what_no_key_types() {
+        for (text, pasted) in [
+            ("Hello\n\tworld", None),
+            ("bell \u{7} and \r\n", None),
+            ("", None),
+            ("é", Some("é")),
+            ("Un café, s'il vous plaît.\n", Some("café, s'il vous plaî")),
+            ("a b\u{3000}→", Some("b\u{3000}→")),
+            ("now: e\u{301}", Some("e\u{301}")),
+            ("👍🏽 ok", Some("👍🏽")),
+        ] {
+            let part = untypable(text).map(|part| &text[part]);
+            assert_eq!(part, pasted, "{text:?}");
+        }
+    }
+
+    #[test]
+    fn says_when_it_cannot_type_something() {
+        let mut writer = Writer::new(Output(Arc::default()), Arc::default());
+        assert!(writer.write("Hello", |_| {}).is_ok());
+        let error = format!("{:#}", writer.write("Grüße", |_| {}).unwrap_err());
+        assert!(error.contains("were left out"), "{error}");
+        assert!(error.contains("taken over the keyboard"), "{error}");
+        assert!(writer.change(Change::Upper, |_| {}).is_err());
+    }
 
     #[test]
     fn never_taps_a_ctrl_that_is_held() {

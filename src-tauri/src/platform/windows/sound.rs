@@ -55,6 +55,18 @@ pub fn set_volume(volume: Volume) -> Result<()> {
     Ok(())
 }
 
+/// How loud the computer is now.
+pub fn loudness() -> Result<Loudness> {
+    let output = volume_of(eRender).context("there is no sound output")?;
+    // SAFETY: plain COM calls.
+    unsafe {
+        Ok(Loudness {
+            percent: (output.GetMasterVolumeLevelScalar()? * 100.0).round() as u8,
+            muted: output.GetMute()?.as_bool(),
+        })
+    }
+}
+
 /// Tells how loud the computer is.
 pub struct VolumeWatcher;
 
@@ -64,14 +76,7 @@ impl VolumeWatcher {
     }
 
     pub fn read(&mut self) -> Result<Loudness> {
-        let output = volume_of(eRender).context("there is no sound output")?;
-        // SAFETY: plain COM calls.
-        unsafe {
-            Ok(Loudness {
-                percent: (output.GetMasterVolumeLevelScalar()? * 100.0).round() as u8,
-                muted: output.GetMute()?.as_bool(),
-            })
-        }
+        loudness()
     }
 }
 

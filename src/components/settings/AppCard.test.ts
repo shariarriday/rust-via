@@ -1,0 +1,125 @@
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import App from '../../App.svelte';
+import { createDemoKeyboard } from '$lib/device/demo';
+import { FakeNative } from '../../test/fake-native';
+
+const tabNames = () => screen.getAllByRole('tab').map((tab) => tab.textContent?.trim());
+
+describe('the app itself', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('tells once how it starts and quits', async () => {
+    const native = new FakeNative();
+    const { unmount } = render(App, { props: { native } });
+    const card = await screen.findByRole('region', { name: 'How the app starts and quits' });
+    expect(card).toHaveTextContent('keeps running in the background');
+    const login = within(card).getByRole('switch', { name: 'Start at login' });
+    expect(login).toBeChecked();
+    await fireEvent.click(login);
+    await waitFor(() => expect(native.startsAtLogin).toBe(false));
+
+    // The one in the settings is the same, and so is the one in the tray.
+    await fireEvent.click(screen.getByRole('tab', { name: 'Settings' }));
+    const app = await screen.findByRole('region', { name: 'App' });
+    const other = within(app).getByRole('switch', { name: 'Start at login' });
+    expect(other).not.toBeChecked();
+    await native.startAtLogin(true);
+    await waitFor(() => expect(other).toBeChecked());
+    expect(login).toBeChecked();
+    native.rejectSave = 'the registry is locked';
+    await fireEvent.click(other);
+    expect(await screen.findByText(/the registry is locked/)).toBeInTheDocument();
+    expect(other).toBeChecked();
+
+    await fireEvent.click(within(card).getByRole('button', { name: 'Got it' }));
+    expect(card).not.toBeInTheDocument();
+    unmount();
+    render(App, { props: { native } });
+    await fireEvent.click(screen.getByRole('tab', { name: 'Settings' }));
+    expect(await screen.findByText('Version 1.2.3')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Got it' })).not.toBeInTheDocument();
+  });
+
+  it('asks before quitting loses edits, also from the tray', async () => {
+    const native = new FakeNative();
+    render(App, { props: { native } });
+    await fireEvent.click(await screen.findByRole('tab', { name: 'Hotkeys' }));
+    await fireEvent.click(await screen.findByRole('button', { name: 'Add hotkey' }));
+    await waitFor(() => expect(native.unsaved).toBe(true));
+    // Both tabs show hotkeys.
+    expect(tabNames()).toContain('Profiles (unsaved changes)');
+
+    native.quitFromTray();
+    const question = await screen.findByRole('dialog');
+    expect(question).toHaveTextContent('Quit without saving?');
+    expect(native.heard).toBe(1);
+    await fireEvent.click(within(question).getByRole('button', { name: 'Cancel' }));
+    expect(native.running).toBe(true);
+
+    await fireEvent.click(screen.getByRole('tab', { name: 'Settings' }));
+    const quit = await screen.findByRole('button', { name: 'Quit' });
+    await fireEvent.click(quit);
+    expect(await screen.findByRole('dialog')).toHaveTextContent('loses those changes');
+    await fireEvent.click(screen.getByRole('button', { name: 'Quit without saving' }));
+    await waitFor(() => expect(native.running).toBe(false));
+  });
+
+  it('asks before quitting loses macros of the keyboard', async () => {
+    const native = new FakeNative();
+    native.plug(createDemoKeyboard());
+    render(App, { props: { native } });
+    await fireEvent.click(await screen.findByRole('tab', { name: 'Macros' }));
+    await fireEvent.input(await screen.findByLabelText('Macro 0 text'), {
+      target: { value: 'Not saved' },
+    });
+    await waitFor(() => expect(tabNames()).toContain('Macros (unsaved changes)'));
+    expect(native.unsaved).toBe(true);
+    native.quitFromTray();
+    expect(await screen.findByRole('dialog')).toHaveTextContent('Quit without saving?');
+  });
+
+  it('quits at once when everything is saved', async () => {
+    const native = new FakeNative();
+    render(App, { props: { native } });
+    await fireEvent.click(await screen.findByRole('tab', { name: 'Settings' }));
+    await fireEvent.click(await screen.findByRole('button', { name: 'Quit' }));
+    await waitFor(() => expect(native.running).toBe(false));
+    expect(native.unsaved).toBe(false);
+  });
+
+  it('shows a problem report before it is copied', async () => {
+    const writeText = vi.fn(async (_text: string) => {});
+    vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } });
+    const native = new FakeNative();
+    render(App, { props: { native } });
+    await fireEvent.click(await screen.findByRole('tab', { name: 'Settings' }));
+    await fireEvent.click(await screen.findByRole('button', { name: 'Copy a problem report…' }));
+    expect(await screen.findByLabelText('Problem report')).toHaveValue(native.report);
+    expect(writeText).not.toHaveBeenCalled();
+    await fireEvent.click(screen.getByRole('button', { name: 'Copy' }));
+    expect(writeText).toHaveBeenCalledWith(native.report);
+    expect(await screen.findByText('Copied.')).toBeInTheDocument();
+    // Another report, which is not on the clipboard.
+    native.report = 'rust-via 1.2.3\nProblems: some';
+    await fireEvent.click(screen.getByRole('button', { name: 'Copy a problem report…' }));
+    await waitFor(() => expect(screen.queryByText('Copied.')).not.toBeInTheDocument());
+  });
+
+  it('has hotkeys say what they did, unless that is turned off', async () => {
+    const native = new FakeNative();
+    native.labelStatus = { on: true, takesFocus: true };
+    render(App, { props: { native } });
+    await fireEvent.click(await screen.findByRole('tab', { name: 'Hotkeys' }));
+    const label = 'Say on the screen what a hotkey did';
+    const box = await screen.findByRole('switch', { name: label });
+    expect(box).toBeChecked();
+    expect(screen.getByText(/may take the keys away/)).toBeInTheDocument();
+    await fireEvent.click(box);
+    await waitFor(() => expect(native.labelStatus.on).toBe(false));
+    native.rejectSave = 'the disk is full';
+    await fireEvent.click(box);
+    expect(await screen.findByText(/the disk is full/)).toBeInTheDocument();
+    expect(box).not.toBeChecked();
+  });
+});

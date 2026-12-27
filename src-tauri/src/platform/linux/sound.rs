@@ -7,18 +7,29 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 
-use anyhow::{Context, Result, ensure};
+use anyhow::{Context, Result, bail, ensure};
 
 use crate::actions::{Turn, Volume};
 use crate::platform::{Loudness, Microphone, SoundOutput, background_command};
 
+/// How many seconds the sound server has to answer. Whoever waits must not hang with it.
+const PATIENCE: &str = "3";
+
 fn pactl(args: &[&str]) -> Result<String> {
-    let answer = background_command("pactl")
+    let answer = background_command("timeout")
+        .args([PATIENCE, "pactl"])
         .args(args)
         // Its answers are translated otherwise.
         .env("LC_ALL", "C")
         .output()
-        .context("cannot reach the sound settings; install pactl (pulseaudio-utils)")?;
+        .context("cannot run timeout (coreutils)")?;
+    match answer.status.code() {
+        Some(124) => bail!("the sound server does not answer"),
+        Some(127) => {
+            bail!("cannot reach the sound settings; install pactl (pulseaudio-utils)")
+        }
+        _ => {}
+    }
     let problem = String::from_utf8_lossy(&answer.stderr);
     ensure!(answer.status.success(), "pactl: {}", problem.trim());
     Ok(String::from_utf8_lossy(&answer.stdout).into_owned())
@@ -42,6 +53,14 @@ pub fn set_volume(volume: Volume) -> Result<()> {
         pactl(&["set-sink-mute", OUTPUT, "0"])?;
     }
     Ok(())
+}
+
+/// How loud the computer is now.
+pub fn loudness() -> Result<Loudness> {
+    Ok(Loudness {
+        percent: percent(&pactl(&["get-sink-volume", OUTPUT])?).unwrap_or(0),
+        muted: pactl(&["get-sink-mute", OUTPUT])?.trim().ends_with("yes"),
+    })
 }
 
 /// Tells how loud the computer is. `pactl` says when anything changes, so it is
@@ -86,10 +105,7 @@ impl VolumeWatcher {
         if let (Some(last), false) = (self.last, self.changed.swap(false, Ordering::Relaxed)) {
             return Ok(last);
         }
-        let now = Loudness {
-            percent: percent(&pactl(&["get-sink-volume", OUTPUT])?).unwrap_or(0),
-            muted: pactl(&["get-sink-mute", OUTPUT])?.trim().ends_with("yes"),
-        };
+        let now = loudness()?;
         self.last = Some(now);
         Ok(now)
     }

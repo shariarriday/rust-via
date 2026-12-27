@@ -171,9 +171,9 @@ impl DeviceInfo {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Refusal {
     /// The keyboard that cannot be opened; `None` when none can even be looked for.
-    keyboard: Option<DeviceInfo>,
+    pub keyboard: Option<DeviceInfo>,
     /// In the system's own words.
-    reason: String,
+    pub reason: String,
     /// What helps depends on the system: `linux` or `windows`.
     system: &'static str,
 }

@@ -1,5 +1,5 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import App from '../App.svelte';
 import { SimulatedKeyboard } from '$lib/device/simulated-keyboard';
 import { FakeNative } from '../test/fake-native';
@@ -17,6 +17,8 @@ const MYSTERY = {
 const tabNames = () => screen.getAllByRole('tab').map((tab) => tab.textContent?.trim());
 
 describe('App', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
   it('offers the demo when running in a plain browser', () => {
     render(App, { props: { native: null } });
     expect(screen.getByText('Running in a browser')).toBeInTheDocument();
@@ -67,9 +69,13 @@ describe('App', () => {
     await fireEvent.click(await screen.findByRole('tab', { name: 'Profiles' }));
     await fireEvent.click(await screen.findByRole('button', { name: '+ firefox' }));
     await fireEvent.click(await screen.findByRole('tab', { name: 'Lighting' }));
-    await fireEvent.click(screen.getByRole('tab', { name: 'Profiles' }));
+    // The tab says so meanwhile. The other one shows nothing of it.
+    expect(screen.getByRole('tab', { name: 'Hotkeys' })).toBeInTheDocument();
+    await fireEvent.click(screen.getByRole('tab', { name: 'Profiles (unsaved changes)' }));
     expect(screen.getByText('Unsaved changes')).toBeInTheDocument();
     expect(screen.getByLabelText('Name')).toHaveValue('firefox');
+    await fireEvent.click(screen.getByRole('button', { name: 'Save profiles' }));
+    expect(await screen.findByRole('tab', { name: 'Profiles' })).toBeInTheDocument();
   });
 
   it("reads the keyboard's own lighting again when profiles rest", async () => {
@@ -166,7 +172,7 @@ describe('App', () => {
     expect(screen.getByLabelText('Name')).toHaveValue('firefox');
     native.plug(keyboard);
     await waitFor(() => expect(tabNames()).toContain('Lighting'));
-    expect(screen.getByRole('tab', { name: 'Profiles' })).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByRole('tab', { name: /^Profiles/ })).toHaveAttribute('aria-selected', 'true');
 
     // This one does not, and is back when the keyboard is.
     await fireEvent.click(screen.getByRole('tab', { name: 'Lighting' }));
@@ -262,13 +268,23 @@ describe('App', () => {
   });
 
   it('asks for a definition when the keyboard is unknown', async () => {
+    const writeText = vi.fn(async (_text: string) => {});
+    vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } });
     const native = new FakeNative();
     native.plug(new SimulatedKeyboard({ vendorId: 1, productId: 2, rows: 1, cols: 1 }), 'Mystery');
     render(App, { props: { native } });
     expect(await screen.findByText('Unknown keyboard')).toBeInTheDocument();
     expect(screen.getByText('Mystery')).toBeInTheDocument();
+    expect(screen.getByText(/download page of the keyboard's maker/)).toBeInTheDocument();
     // The core can turn its lights off without one.
     expect(screen.getByRole('button', { name: 'RGB off' })).toBeEnabled();
+
+    // Where to get one, and how to tell the right one.
+    await fireEvent.click(screen.getByRole('button', { name: "Open VIA's collection" }));
+    expect(native.pages).toEqual(['definitions']);
+    await fireEvent.click(screen.getByRole('button', { name: 'Copy the numbers' }));
+    expect(writeText).toHaveBeenCalledWith('Vendor ID 0x0001, product ID 0x0002');
+    expect(await screen.findByText('Copied.')).toBeInTheDocument();
 
     await fireEvent.change(screen.getByLabelText(/Load VIA definition/), {
       target: { files: [new File([JSON.stringify(MYSTERY)], 'mystery.json')] },

@@ -31,6 +31,20 @@ describe('ProfilesStore', () => {
     expect(store.dirty).toBe(false);
   });
 
+  it('knows which tab shows what is not saved', async () => {
+    const { store } = await setup();
+    expect(store.unsaved).toEqual({ hotkeys: false, profiles: false });
+    store.snippets[0]!.text = 'red';
+    expect(store.unsaved).toEqual({ hotkeys: true, profiles: false });
+    store.revert();
+    store.addProfile('firefox');
+    expect(store.unsaved).toEqual({ hotkeys: false, profiles: true });
+    store.addBinding();
+    expect(store.unsaved).toEqual({ hotkeys: true, profiles: true });
+    await store.save();
+    expect(store.unsaved).toEqual({ hotkeys: false, profiles: false });
+  });
+
   it('does not take saving a scene for having seen what happened to the profiles', async () => {
     const { native, store } = await setup();
     native.setStatus({ notice: 'set aside' });

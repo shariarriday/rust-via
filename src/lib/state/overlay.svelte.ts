@@ -5,7 +5,7 @@ import { CommandChannel } from '$lib/hid/command-channel';
 import { KeycodeCodec } from '$lib/keycodes/codec';
 import type { KeyboardModel } from '$lib/device/model';
 import { modelOf } from '$lib/device/models';
-import type { ShownLayer } from '$lib/layers/model';
+import type { OverlayView, ShownLayer } from '$lib/layers/model';
 import type { Native } from '$lib/native';
 import { NativeKeyboard } from '$lib/native/keyboard';
 import type { References } from '$lib/profiles/actions';
@@ -26,8 +26,13 @@ export interface Board {
   readonly below: Keymap;
 }
 
-/** What the overlay shows: the hotkeys that work right now, or a layer, and the keyboard. */
+/**
+ * What the overlay shows: the hotkeys that work right now or a layer, on the keyboard, or a
+ * label. The rest stays while something else shows, so that it is back at once.
+ */
 export class OverlayStore {
+  /** Null while the window is hidden. */
+  view = $state.raw<OverlayView | null>(null);
   /** The layer whose key is held; null for the hotkeys. */
   layer = $state.raw<ShownLayer | null>(null);
   loaded = $state(false);
@@ -51,8 +56,11 @@ export class OverlayStore {
   ) {}
 
   /** Shows what is true now, each time the window appears. */
-  async refresh(layer: ShownLayer | null): Promise<void> {
+  async refresh(view: OverlayView | null): Promise<void> {
     const turn = ++this.turn;
+    this.view = view;
+    if (!view || view.show === 'label') return;
+    const layer = view.show === 'layer' ? view : null;
     // Rather nothing for a moment than what was there last time.
     if (layer?.layer !== this.layer?.layer) this.loaded = false;
     this.layer = layer;

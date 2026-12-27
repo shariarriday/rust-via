@@ -9,6 +9,7 @@ mod device;
 mod engine;
 mod history;
 mod keys;
+mod label;
 mod layers;
 mod lighting;
 mod macros;
@@ -17,6 +18,7 @@ mod platform;
 mod plugins;
 mod profiles;
 mod profiles_file;
+mod report;
 mod rules;
 mod screen;
 mod snippets;
@@ -32,6 +34,7 @@ use tauri::{AppHandle, Emitter, Manager, RunEvent, WindowEvent};
 use background::Background;
 use device::{Connection, Model};
 use history::History;
+use label::Labels;
 use layers::Layers;
 use lighting::Lights;
 use plugins::{Context, Host};
@@ -83,6 +86,15 @@ fn start(app: &AppHandle, connection: Arc<Connection>) -> anyhow::Result<()> {
         let _ = window.emit("keyboard-changed", seen.active);
     });
 
+    let (looker, screen) = (app.clone(), app.clone());
+    let labels = Labels::start(
+        path("label.json")?,
+        platform::on_wayland(),
+        move |act| commands::came_of(&looker, act).ok().flatten(),
+        move |label| overlay::show_label(&screen, label),
+    );
+    app.manage(labels.clone());
+
     let for_layers = connection.clone();
     let presser = app.clone();
     let background = Background::start(
@@ -91,6 +103,7 @@ fn start(app: &AppHandle, connection: Arc<Connection>) -> anyhow::Result<()> {
         connection,
         lights.clone(),
         move |act| commands::act(&presser, act),
+        move |told| labels.tell(told),
     );
     let (front, seen) = (background.clone(), lights.clone());
     let host = Host::start(
@@ -170,6 +183,7 @@ fn main() {
             Some(vec![HIDDEN_ARG]),
         ))
         .manage(connection.clone())
+        .manage(commands::Unsaved::default())
         .invoke_handler(tauri::generate_handler![
             commands::keyboard,
             commands::keyboards,
@@ -192,7 +206,9 @@ fn main() {
             commands::sound_outputs,
             commands::layer_overlay,
             commands::configure_layer_overlay,
-            commands::shown_layer,
+            commands::overlay_view,
+            commands::labels,
+            commands::turn_labels,
             commands::quiet_lights,
             commands::configure_quiet_lights,
             commands::turn_lights_off,
@@ -206,6 +222,13 @@ fn main() {
             commands::keep_restore_point,
             commands::restore_points,
             commands::read_restore_point,
+            commands::about,
+            commands::start_at_login,
+            commands::problem_report,
+            commands::open_page,
+            commands::note_unsaved,
+            commands::quit_heard,
+            commands::quit,
         ])
         .on_window_event(|window, event| {
             // Closing the window keeps the app running in the tray; Quit there exits.

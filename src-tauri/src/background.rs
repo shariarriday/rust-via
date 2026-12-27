@@ -16,6 +16,7 @@ use crate::actions::{Act, Action, Wish};
 use crate::color::Rgb;
 use crate::device::Connection;
 use crate::engine::{Engine, Step};
+use crate::label::Told;
 use crate::lighting::{Lights, Look, Marks};
 use crate::lock;
 use crate::platform::{self, Capture, Foreground, Presence, Problem};
@@ -23,7 +24,7 @@ use crate::profiles::{Config, Setting, app_id, overlay};
 use crate::profiles_file::ProfilesFile;
 use crate::rules::{Needs, Seen, Watcher};
 use crate::screen::{GRID, Matcher, ScreenSettings};
-use crate::worker::{Asker, Task, Worker};
+use crate::worker::{Asker, Report, Task, Worker};
 
 const POLL: Duration = Duration::from_millis(250);
 /// How often to ask whether the computer is locked.
@@ -71,13 +72,15 @@ pub struct Background {
 }
 
 impl Background {
-    /// Starts the profiles in `path`. `act` does what hotkeys ask of the app itself.
+    /// Starts the profiles in `path`. `act` does what hotkeys ask of the app itself, and
+    /// `tell` hears what became of what they do.
     pub fn start(
         app: &AppHandle,
         path: PathBuf,
         keyboard: Arc<Connection>,
         lights: Arc<Lights>,
         act: impl Fn(Act) -> Result<()> + Clone + Send + 'static,
+        tell: impl Fn(Told) + Send + Sync + 'static,
     ) -> Arc<Self> {
         let (file, loaded) = ProfilesFile::open(path);
         // First launch: the app is meant to keep running, so start it at login.
@@ -94,7 +97,7 @@ impl Background {
             later.clone(),
             keys_problem.clone(),
         );
-        let worker = Worker::start(later, todo, move |step, report| {
+        let perform = move |step, report: Report| {
             match step {
                 Step::Act(wanted) => {
                     let rest = platform::act(wanted, move |error| report.failed(error))?;
@@ -104,7 +107,7 @@ impl Background {
                 step => platform::perform(&mut output, step),
             }
             Ok(())
-        });
+        };
 
         let (window, own) = (app.clone(), app.clone());
         let this = Arc::new(Self {
@@ -118,7 +121,7 @@ impl Background {
             engine,
             lights,
             keys_problem,
-            worker,
+            worker: Worker::start(later, todo, perform, tell),
         });
         let watcher = this.clone();
         thread::spawn(move || {
@@ -435,12 +438,17 @@ mod tests {
             lights: Lights::start(dir.join("lights.json"), Arc::default()),
             status: Mutex::default(),
             keys_problem: Problem::default(),
-            worker: Worker::start(later, todo, move |step, _| {
-                if let Step::Text(text) = step {
-                    tell.send(text)?;
-                }
-                Ok(())
-            }),
+            worker: Worker::start(
+                later,
+                todo,
+                move |step, _| {
+                    if let Step::Text(text) = step {
+                        tell.send(text)?;
+                    }
+                    Ok(())
+                },
+                |_| {},
+            ),
         };
         let mut config = background.config();
         config.rules = serde_json::from_str(

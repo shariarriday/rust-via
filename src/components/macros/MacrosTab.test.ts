@@ -38,6 +38,27 @@ describe('MacrosTab', () => {
     );
   });
 
+  it('keeps edits when the tab is left, until they are saved or taken back', async () => {
+    const { controller, toasts, confirm } = await connectedDemo();
+    const props = { controller, toasts, confirm };
+    const type = (value: string) =>
+      fireEvent.input(screen.getByLabelText('Macro 0 text'), { target: { value } });
+    const { unmount } = render(MacrosTab, { props });
+    expect(controller.macroDraft).toBeNull();
+    await type('Not yet');
+    unmount();
+    const again = render(MacrosTab, { props });
+    expect(screen.getByLabelText('Macro 0 text')).toHaveValue('Not yet');
+    await fireEvent.click(screen.getByRole('button', { name: 'Revert' }));
+    expect(controller.macroDraft).toBeNull();
+    await type('Now');
+    await fireEvent.click(screen.getByRole('button', { name: 'Save macros' }));
+    await waitFor(() => expect(controller.macroDraft).toBeNull());
+    again.unmount();
+    render(MacrosTab, { props });
+    expect(screen.getByLabelText('Macro 0 text')).toHaveValue('Now');
+  });
+
   it('reports invalid macros and blocks saving', async () => {
     const { controller, toasts, confirm } = await connectedDemo();
     render(MacrosTab, { props: { controller, toasts, confirm } });

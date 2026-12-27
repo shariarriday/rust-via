@@ -11,6 +11,7 @@
   import SettingsTab from './settings/SettingsTab.svelte';
   import type { Native } from '$lib/native';
   import type { DefinitionRegistry } from '$lib/definition/registry';
+  import type { AppStore } from '$lib/state/app.svelte';
   import type { ConfirmStore } from '$lib/state/confirm.svelte';
   import type { KeyboardController } from '$lib/state/keyboard-controller.svelte';
   import type { PluginsStore } from '$lib/state/plugins.svelte';
@@ -28,6 +29,7 @@
     plugins: PluginsStore;
     /** The desktop app's core. */
     native: Native | null;
+    app: AppStore | null;
     restorePoints: RestorePointsStore | null;
     /** Takes the place of the tabs that need a keyboard while there is none. */
     connect: Snippet;
@@ -41,6 +43,7 @@
     profiles,
     plugins,
     native,
+    app,
     restorePoints,
     connect,
   }: Props = $props();
@@ -87,6 +90,11 @@
     ].filter((tab) => tab.visible) as { id: TabId; label: string }[],
   );
 
+  const unsaved = (tab: TabId) => {
+    if (tab === 'macros') return controller.macroDraft !== null;
+    return (tab === 'hotkeys' || tab === 'profiles') && (profiles?.unsaved[tab] ?? false);
+  };
+
   // Kept while the keyboard is away, so its tab is back when the keyboard is.
   let active = $state<TabId>('keymap');
   const current = $derived(tabs.some((tab) => tab.id === active) ? active : tabs[0]!.id);
@@ -117,6 +125,13 @@
     >
       <Icon name={ICONS[tab.id]} size={17} />
       <span>{tab.label}</span>
+      {#if unsaved(tab.id)}
+        <span class="unsaved" title="Unsaved changes" aria-hidden="true"></span><span
+          class="sr-only"
+        >
+          (unsaved changes)
+        </span>
+      {/if}
     </button>
   {/each}
 </div>
@@ -136,7 +151,7 @@
   {:else if current === 'macros'}
     <MacrosTab {controller} {toasts} {confirm} />
   {:else if current === 'hotkeys' && profiles}
-    <HotkeysTab store={profiles} {plugins} {toasts} {confirm} />
+    <HotkeysTab store={profiles} {plugins} {toasts} {confirm} {app} />
   {:else if current === 'profiles' && profiles}
     <ProfilesTab {controller} store={profiles} {plugins} {toasts} {confirm} />
   {:else if current === 'tester'}
@@ -148,6 +163,7 @@
       {confirm}
       {registry}
       {native}
+      {app}
       {profiles}
       {plugins}
       {restorePoints}
@@ -197,6 +213,14 @@
     color: var(--text);
     background: var(--accent-soft);
     box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 45%, transparent);
+  }
+
+  .unsaved {
+    width: 0.5rem;
+    height: 0.5rem;
+    border-radius: 50%;
+    /* A border, as high contrast modes drop backgrounds. */
+    border: 0.25rem solid var(--accent);
   }
 
   .tab.active :global(.icon) {

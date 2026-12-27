@@ -33,13 +33,20 @@ export interface ShownLayer {
   readonly below: readonly number[];
 }
 
+/** What the overlay's window shows (src-tauri/src/overlay.rs). */
+export type OverlayView =
+  | { readonly show: 'hotkeys' }
+  | ({ readonly show: 'layer' } & ShownLayer)
+  /** What a hotkey did, or why it failed. */
+  | { readonly show: 'label'; readonly text: string; readonly failed: boolean };
+
 /** Shows layers on the screen, for the keyboard the core is connected to. */
 export interface LayerBackend {
   layerOverlay(): Promise<LayerOverlayStatus>;
   /** Checks and saves settings; rejects with a message naming what is wrong. */
   configureLayerOverlay(settings: LayerOverlaySettings): Promise<void>;
-  /** The layer that the overlay's window should show now; null for the hotkeys. */
-  shownLayer(): Promise<ShownLayer | null>;
+  /** What the overlay's window should show now; null for nothing. */
+  overlayView(): Promise<OverlayView | null>;
 }
 
 /** The settings of a keyboard: what was saved, or how it begins. */

@@ -70,7 +70,7 @@ describe('Overlay', () => {
   it('draws the layer whose key is held', async () => {
     const { native, show } = setup();
     native.plug(createDemoKeyboard());
-    native.shown = { layer: 1, below: [0] };
+    native.shown = { show: 'layer', layer: 1, below: [0] };
     show();
     // Already on the screen when the page loads.
     const keyboard = await screen.findByRole('group', { name: 'Layer 1 · Windows Fn' });
@@ -82,10 +82,10 @@ describe('Overlay', () => {
     expect(key('KC_F2: F2').parentElement).not.toHaveClass('below');
     expect(screen.queryByRole('list', { name: 'Shortcuts' })).not.toBeInTheDocument();
 
-    native.showOverlay({ layer: 3, below: [2, 0] });
+    native.showOverlay({ show: 'layer', layer: 3, below: [2, 0] });
     expect(await screen.findByRole('heading', { name: 'Layer 3 · Mac Fn' })).toBeInTheDocument();
     // The hotkeys take turns with it.
-    native.showOverlay(null);
+    native.showOverlay();
     expect(await screen.findByRole('group', { name: 'Hotkeys' })).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: 'Default' })).toBeInTheDocument();
   });
@@ -96,7 +96,7 @@ describe('Overlay', () => {
     native.plug(keyboard);
     // Neither key has anything on layer 3, and Tab nothing on layer 1 either.
     expect([keyboard.keymap[3]?.[0]?.[2], keyboard.keymap[3]?.[1]?.[0]]).toEqual([1, 1]);
-    native.shown = { layer: 3, below: [1, 0] };
+    native.shown = { show: 'layer', layer: 3, below: [1, 0] };
     show();
     const drawn = await screen.findByRole('group', { name: /^Layer 3/ });
     expect(within(drawn).getByRole('img', { name: 'KC_F2: F2' }).parentElement).toHaveClass(
@@ -117,17 +117,34 @@ describe('Overlay', () => {
       await new Promise<void>((resolve) => (answer = resolve));
       return plugins();
     };
-    native.showOverlay({ layer: 1, below: [0] });
-    native.showOverlay({ layer: 2, below: [0] });
+    native.showOverlay({ show: 'layer', layer: 1, below: [0] });
+    native.showOverlay({ show: 'layer', layer: 2, below: [0] });
     await screen.findByRole('heading', { name: 'Layer 2 · Mac' });
     answer();
     await new Promise((resolve) => setTimeout(resolve, 50));
     expect(screen.getByRole('heading')).toHaveTextContent('Layer 2 · Mac');
   });
 
+  it('says for a moment what a hotkey did, or why it failed', async () => {
+    const { native, show } = setup();
+    native.shown = { show: 'label', text: 'Sound: Headset', failed: false };
+    show();
+    expect(await screen.findByText('Sound: Headset')).toBeInTheDocument();
+    expect(screen.queryByRole('heading')).not.toBeInTheDocument();
+    native.showOverlay({ show: 'label', text: 'The last hotkey failed: no', failed: true });
+    expect(await screen.findByText('The last hotkey failed: no')).toHaveClass('failed');
+
+    // The hotkeys take its place, and nothing is left when the window goes away.
+    native.showOverlay();
+    expect(await screen.findByRole('heading', { name: 'Default' })).toBeInTheDocument();
+    expect(screen.queryByText(/failed/)).not.toBeInTheDocument();
+    native.showOverlay(null);
+    await waitFor(() => expect(screen.queryByRole('heading')).not.toBeInTheDocument());
+  });
+
   it('says when it cannot draw a layer', async () => {
     const { native, show } = setup();
-    native.shown = { layer: 1, below: [0] };
+    native.shown = { show: 'layer', layer: 1, below: [0] };
     show();
     expect(await screen.findByRole('heading', { name: 'Layer 1' })).toBeInTheDocument();
     expect(screen.getByText('The keyboard did not tell what its keys do.')).toBeInTheDocument();

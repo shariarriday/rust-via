@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import Icon from '../common/Icon.svelte';
+  import Toggle from '../common/Toggle.svelte';
   import RangeField from '../common/RangeField.svelte';
   import BindingEditor from '../profiles/BindingEditor.svelte';
   import Problems from '../profiles/Problems.svelte';
@@ -9,6 +10,7 @@
   import RulesCard from './RulesCard.svelte';
   import SnippetList from './SnippetList.svelte';
   import { listHotkeys, type Hotkey } from '$lib/profiles/hotkeys';
+  import type { AppStore } from '$lib/state/app.svelte';
   import type { ConfirmStore } from '$lib/state/confirm.svelte';
   import type { PluginsStore } from '$lib/state/plugins.svelte';
   import type { ProfilesStore } from '$lib/state/profiles.svelte';
@@ -19,9 +21,10 @@
     plugins: PluginsStore;
     toasts: ToastStore;
     confirm: ConfirmStore;
+    app?: AppStore | null;
   }
 
-  let { store, plugins, toasts, confirm }: Props = $props();
+  let { store, plugins, toasts, confirm, app = null }: Props = $props();
   let filter = $state('');
   let target = $state(0);
   const hotkeys = $derived(listHotkeys(store.profiles));
@@ -101,6 +104,23 @@
       Any key can also be held for another one, such as CAPS+T or SPACE+J. To record that, hold the
       first key while you press the second. By itself such a key types once you let go of it.
     </p>
+    {#if app?.labels}
+      <div class="labels">
+        <Toggle
+          label="Say on the screen what a hotkey did"
+          on={app.labels.on}
+          onturn={app.turnLabels}
+        />
+        <p class="muted small">
+          For a moment, where nothing else shows it: “Sound: Headset”, “Volume 40%”, or why it did
+          not work.
+          {#if app.labels.takesFocus}
+            Your desktop may take the keys away from the app you are using meanwhile, so this is off
+            unless you want it.
+          {/if}
+        </p>
+      </div>
+    {/if}
   </section>
 
   <RulesCard {store} {references} />
@@ -170,6 +190,14 @@
   .small {
     margin: 0.8rem 0 0;
     font-size: 0.85rem;
+  }
+
+  .labels {
+    margin-top: 1rem;
+  }
+
+  .labels .small {
+    margin: 0.2rem 0 0;
   }
 
   .add {

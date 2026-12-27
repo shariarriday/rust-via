@@ -51,6 +51,8 @@
       protocolVersion={controller.info.protocolVersion}
       bufferSize={controller.info.macroBufferSize}
       measure={(macros) => controller.macroSize(macros)}
+      draft={controller.macroDraft}
+      ondraft={(draft) => (controller.macroDraft = draft)}
       onsave={save}
       onclear={clearAll}
     />

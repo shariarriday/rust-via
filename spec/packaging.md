@@ -110,10 +110,12 @@ The packages also recommend, and work without:
 | Unread notice     | `profiles.notice.json`, same folder                                        | same                                        |
 | Other settings    | `plugins.json`, `lights.json`, `keyboard.json`, `typing.json`, same folder | same, and `screen-token` on Wayland         |
 | Your own lighting | `own-lighting.json`, same folder, while something else shows               | same                                        |
+| On the screen     | `layers.json`, `label.json`, same folder                                   | same                                        |
 | Restore points    | `history\`, same folder: the last 20 copies of the setup                   | `history/`, same folder                     |
 | Word from scripts | `%USERPROFILE%\.rust-via\`                                                 | `~/.rust-via/`                              |
 | External plugins  | `plugins\`, same folder                                                    | `plugins/`, same folder                     |
 | Added definitions | The web view's local storage                                               | same                                        |
+| First start seen  | The web view's local storage                                               | same                                        |
 | Start at login    | Registry run key, from the autostart plugin                                | `~/.config/autostart/` entry                |
 
 Nothing here leaves the computer. Profiles and restore points are plain JSON and hold everything typed

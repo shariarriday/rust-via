@@ -43,13 +43,58 @@ test('has a key on the Fn layer open an app', async ({ page }) => {
 });
 
 test('draws the layer whose key is held', async ({ page }) => {
-  await withCore(page, { shown_layer: { layer: 1, below: [0] } });
+  await withCore(page, { overlay_view: { show: 'layer', layer: 1, below: [0] } });
   await page.setViewportSize({ width: 1080, height: 560 });
   await page.goto('/overlay.html');
   const keyboard = page.getByRole('group', { name: 'Layer 1 · Windows Fn' });
   await expect(keyboard).toBeInViewport({ ratio: 1 });
   await expect(page.getByRole('heading', { name: 'Layer 1' })).toBeInViewport({ ratio: 1 });
   await expect(page.getByRole('list', { name: 'Shortcuts' })).toHaveCount(0);
+});
+
+test('says for a moment what a hotkey did', async ({ page }) => {
+  await withCore(page, { overlay_view: { show: 'label', text: 'Sound: Headset', failed: false } });
+  await page.setViewportSize({ width: 1080, height: 560 });
+  await page.goto('/overlay.html');
+  const label = page.getByText('Sound: Headset');
+  await expect(label).toBeInViewport({ ratio: 1 });
+  // Near the bottom, in the middle, and nothing else.
+  const box = (await label.boundingBox())!;
+  expect(box.y).toBeGreaterThan(480);
+  expect(Math.abs(box.x + box.width / 2 - 540)).toBeLessThan(2);
+  await expect(page.getByRole('heading')).toHaveCount(0);
+});
+
+test('tells how it starts and quits, and what is wrong', async ({ page, context }) => {
+  await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+  await withCore(page);
+  await page.setViewportSize({ width: 720, height: 900 });
+  await page.goto('/');
+  const welcome = page.getByRole('region', { name: 'How the app starts and quits' });
+  await expect(welcome.getByRole('switch', { name: 'Start at login' })).toBeChecked();
+  await welcome.getByRole('button', { name: 'Got it' }).click();
+  await expect(welcome).toHaveCount(0);
+
+  await page.getByRole('tab', { name: 'Settings' }).click();
+  const app = page.getByRole('region', { name: 'App', exact: true });
+  await expect(app).toContainText('Version 1.2.3');
+  await app.getByRole('button', { name: 'Copy a problem report…' }).click();
+  await expect(app.getByLabel('Problem report')).toHaveValue(ANSWERS.problem_report);
+  await app.getByRole('button', { name: 'Copy', exact: true }).click();
+  await expect(app).toContainText('Copied.');
+  const copied = await page.evaluate(() => navigator.clipboard.readText());
+  expect(copied).toBe(ANSWERS.problem_report);
+
+  // Quitting would lose an edit, so it asks.
+  await page.getByRole('tab', { name: 'Hotkeys' }).click();
+  await page.getByRole('button', { name: 'Add hotkey' }).click();
+  await expect(page.getByRole('tab', { name: 'Hotkeys (unsaved changes)' })).toBeVisible();
+  await page.getByRole('tab', { name: 'Settings' }).click();
+  await app.getByRole('button', { name: 'Quit' }).click();
+  await expect(page.getByRole('dialog')).toContainText('Quit without saving?');
+  await page.reload();
+  await expect(page.getByRole('tablist')).toBeVisible();
+  await expect(welcome).toHaveCount(0);
 });
 
 test('gives a key a hold action and saves it', async ({ page }) => {

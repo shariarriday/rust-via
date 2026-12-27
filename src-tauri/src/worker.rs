@@ -11,8 +11,10 @@ use std::vec::IntoIter;
 
 use anyhow::{Error, Result};
 
+use crate::actions::Act;
 use crate::engine::{Press, Step};
 use crate::keys::Key;
+use crate::label::Told;
 use crate::lock;
 
 /// Automations let others go first during a longer wait. A shorter one is for a program
@@ -81,8 +83,9 @@ pub struct Worker {
     news: Arc<News>,
 }
 
-#[derive(Default)]
 struct News {
+    /// Hears at once what became of things.
+    tell: Box<dyn Fn(Told) + Send + Sync>,
     /// Why the last key or script failed.
     asked: Mutex<Option<String>>,
     /// Why the last automation failed. Nobody was looking, so it is kept apart, and
@@ -96,6 +99,17 @@ struct News {
 }
 
 impl News {
+    fn new(tell: impl Fn(Told) + Send + Sync + 'static) -> Self {
+        Self {
+            tell: Box::new(tell),
+            asked: Mutex::default(),
+            rules: Mutex::default(),
+            switched: Mutex::default(),
+            pauses: Mutex::default(),
+            paused: Condvar::default(),
+        }
+    }
+
     fn failure(&self, asker: &Asker) -> &Mutex<Option<String>> {
         match asker {
             Asker::Key | Asker::Script => &self.asked,
@@ -105,8 +119,20 @@ impl News {
 
     /// Only the first failure of a task is kept: the others may follow from it.
     fn failed(&self, asker: &Asker, error: &Error) {
-        let text = || format!("{asker} failed: {error:#}");
-        lock(self.failure(asker)).get_or_insert_with(text);
+        let mut failure = lock(self.failure(asker));
+        if failure.is_none() {
+            let text = format!("{asker} failed: {error:#}");
+            *failure = Some(text.clone());
+            (self.tell)(Told::Failed(text));
+        }
+    }
+
+    /// Nobody looks when an automation does something. For the others, an earlier
+    /// failure of the same task matters more.
+    fn done(&self, asker: &Asker, act: Act) {
+        if !matches!(asker, Asker::Rule(_)) && lock(&self.asked).is_none() {
+            (self.tell)(Told::Done(act));
+        }
     }
 
     fn stopped(&self, run: &Run) -> bool {
@@ -124,13 +150,14 @@ impl News {
 impl Worker {
     /// Starts to do what is in `todo`, whose other end is `asked`, and automations.
     /// `perform` does one step. It gets a way to report what fails only later, such as
-    /// a program that ends with an error.
+    /// a program that ends with an error. `tell` hears what became of it all.
     pub fn start(
         asked: Sender<Task>,
         todo: Receiver<Task>,
         perform: impl FnMut(Step, Report) -> Result<()> + Clone + Send + 'static,
+        tell: impl Fn(Told) + Send + Sync + 'static,
     ) -> Self {
-        let news = Arc::<News>::default();
+        let news = Arc::new(News::new(tell));
         let hands = Hands {
             news: news.clone(),
             perform,
@@ -267,8 +294,14 @@ impl<F: FnMut(Step, Report) -> Result<()>> Hands<F> {
         // Twice, as it may take long.
         note(&self.news);
         let report = Report(self.news.clone(), asker.clone());
-        if let Err(error) = (self.perform)(step, report) {
-            self.news.failed(asker, &error);
+        let act = match &step {
+            Step::Act(act) => Some(act.clone()),
+            _ => None,
+        };
+        match ((self.perform)(step, report), act) {
+            (Err(error), _) => self.news.failed(asker, &error),
+            (Ok(()), Some(act)) => self.news.done(asker, act),
+            _ => {}
         }
         note(&self.news);
     }
@@ -290,7 +323,7 @@ mod tests {
     use anyhow::bail;
 
     use super::*;
-    use crate::actions::{Act, Names};
+    use crate::actions::Names;
     use crate::macros;
 
     /// A worker that can run everything but "bad", and learns about "late" only later.
@@ -299,6 +332,7 @@ mod tests {
         worker: Worker,
         typed: Receiver<String>,
         late: Receiver<Report>,
+        told: Receiver<Told>,
     }
 
     fn rule() -> Asker {
@@ -308,7 +342,8 @@ mod tests {
     impl Desk {
         fn new() -> Self {
             let ((asked, todo), (tell, typed), (later, late)) = (channel(), channel(), channel());
-            let worker = Worker::start(asked, todo, move |step, report| {
+            let (hear, told) = channel();
+            let perform = move |step, report| {
                 match step {
                     Step::Act(Act::Run(name)) if name == "bad" => bail!("bad is bad"),
                     Step::Act(Act::Run(name)) if name == "late" => later.send(report)?,
@@ -317,11 +352,12 @@ mod tests {
                     _ => {}
                 }
                 Ok(())
-            });
+            };
             Self {
-                worker,
+                worker: Worker::start(asked, todo, perform, move |news| _ = hear.send(news)),
                 typed,
                 late,
+                told,
             }
         }
 
@@ -342,6 +378,46 @@ mod tests {
             self.typed();
             self.worker.problems()
         }
+
+        /// What was told since the last time, with only the names of programs that ran.
+        fn told(&self) -> Vec<String> {
+            let text = |told| match told {
+                Told::Done(Act::Run(name)) => name,
+                Told::Done(act) => format!("{act:?}"),
+                Told::Failed(why) => why,
+            };
+            self.told.try_iter().map(text).collect()
+        }
+    }
+
+    #[test]
+    fn tells_what_became_of_it() {
+        let desk = Desk::new();
+        desk.run(Asker::Key, &["one", "two"]);
+        assert_eq!(desk.told(), ["one", "two"]);
+        // What comes after a failure must not hide it.
+        desk.run(Asker::Script, &["one", "bad", "two", "bad"]);
+        assert_eq!(
+            desk.told(),
+            ["one", "What a script asked for failed: bad is bad"]
+        );
+        desk.run(Asker::Key, &["late"]);
+        assert_eq!(desk.told(), ["late"]);
+        desk.late.recv().unwrap().failed(&anyhow::anyhow!("gone"));
+        assert_eq!(desk.told(), ["The last hotkey failed: gone"]);
+
+        // Automations are heard of only when they fail.
+        desk.run(rule(), &["one", "bad"]);
+        assert_eq!(
+            desk.told(),
+            ["The automation \"at 09:00\" failed: bad is bad"]
+        );
+        desk.worker
+            .failed(&Asker::Script, &anyhow::anyhow!("no such value"));
+        assert_eq!(
+            desk.told(),
+            ["What a script asked for failed: no such value"]
+        );
     }
 
     #[test]

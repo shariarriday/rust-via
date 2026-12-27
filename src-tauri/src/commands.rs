@@ -2,23 +2,29 @@
 //! core that does it, and errors reach the user as text.
 
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
+use std::thread;
+use std::time::Duration;
 
 use anyhow::anyhow;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tauri::{AppHandle, Emitter, Manager, State};
+use tauri_plugin_autostart::ManagerExt;
 
 use crate::actions::{Act, Switch, Turn};
 use crate::background::{Background, Status};
 use crate::device::{Connection, DeviceInfo, Model, Refusal, keymap};
 use crate::history::{Cause, History, Point};
+use crate::label::{self, Labels, Now};
 use crate::layers::{self, Layers};
 use crate::lighting::{self, Lights, Quiet};
 use crate::platform::{self, Awake, Display, SoundOutput};
 use crate::plugins::{self, Host};
 use crate::profiles::Config;
 use crate::typing::{Counts, TypingStats};
-use crate::{lock, overlay, store, tray};
+use crate::{lock, overlay, report, store, tray};
 
 type Answer<T> = Result<T, String>;
 
@@ -152,11 +158,22 @@ pub fn configure_layer_overlay(
     answer(layers.configure(settings))
 }
 
-/// The layer in the overlay's window, or nothing while it shows hotkeys. Not on the
-/// main thread, which the window may still be waiting for.
+/// What the overlay's window shows. Not on the main thread, which the window may still
+/// be waiting for.
 #[tauri::command(async)]
-pub fn shown_layer(app: AppHandle) -> Option<overlay::Layer> {
-    overlay::shown_layer(&app)
+pub fn overlay_view(app: AppHandle) -> Option<overlay::View> {
+    overlay::shown(&app)
+}
+
+/// Whether a label says what a hotkey did.
+#[tauri::command]
+pub fn labels(labels: State<Arc<Labels>>) -> label::Status {
+    labels.status()
+}
+
+#[tauri::command(async)]
+pub fn turn_labels(labels: State<Arc<Labels>>, on: bool) -> Answer<()> {
+    answer(labels.turn(on))
 }
 
 // Typing statistics
@@ -270,6 +287,92 @@ pub fn read_restore_point(history: State<History>, id: u64) -> Answer<Value> {
     answer(history.read(id))
 }
 
+// The app itself
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct About {
+    version: String,
+    starts_at_login: bool,
+}
+
+#[tauri::command]
+pub fn about(app: AppHandle) -> About {
+    About {
+        version: app.package_info().version.to_string(),
+        starts_at_login: app.autolaunch().is_enabled().unwrap_or(false),
+    }
+}
+
+#[tauri::command(async)]
+pub fn start_at_login(app: AppHandle, on: bool) -> Answer<()> {
+    answer(set_start_at_login(&app, on))
+}
+
+/// What to pass on when something is wrong. It holds nothing private.
+#[tauri::command(async)]
+pub fn problem_report(app: AppHandle) -> String {
+    report::write(&app)
+}
+
+/// Pages the app can open in the browser. The UI cannot name any others.
+#[derive(Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Page {
+    /// Where VIA keeps the definitions of the keyboards it knows.
+    Definitions,
+}
+
+#[tauri::command(async)]
+pub fn open_page(page: Page) -> Answer<()> {
+    answer(platform::start(match page {
+        Page::Definitions => "https://github.com/the-via/keyboards/tree/master/v3",
+    }))
+}
+
+/// What the UI holds that nobody saved.
+#[derive(Default)]
+pub struct Unsaved {
+    edits: AtomicBool,
+    /// The UI was asked about them, and has not heard it.
+    asked: AtomicBool,
+}
+
+impl Unsaved {
+    /// Whether to quit without asking: when nothing would be lost, or when the page
+    /// hangs, so that it did not hear the question the last time.
+    fn may_quit(&self) -> bool {
+        !self.edits.load(Ordering::Relaxed) || self.asked.swap(true, Ordering::Relaxed)
+    }
+}
+
+#[tauri::command]
+pub fn note_unsaved(state: State<Unsaved>, unsaved: bool) {
+    state.edits.store(unsaved, Ordering::Relaxed);
+}
+
+/// The UI asks the user now.
+#[tauri::command]
+pub fn quit_heard(state: State<Unsaved>) {
+    state.asked.store(false, Ordering::Relaxed);
+}
+
+/// Quits, whatever is not saved.
+#[tauri::command]
+pub fn quit(app: AppHandle) {
+    app.exit(0);
+}
+
+/// Quits, but has the UI ask first when there are edits to lose.
+pub fn ask_to_quit(app: &AppHandle) {
+    if app.state::<Unsaved>().may_quit() {
+        app.exit(0);
+    } else {
+        crate::show_main_window(app);
+        let _ = app.emit("quit-asked", ());
+    }
+}
+
 // Things that can also be done from the tray or with a key
 
 /// Pauses or resumes everything done in the background, keeping the tray in step.
@@ -287,6 +390,17 @@ pub fn set_lights_off(app: &AppHandle, off: bool) -> anyhow::Result<()> {
     tray::show_lights_off(app, off);
     app.emit("lights-off", off)?;
     Ok(())
+}
+
+/// Has the app start at login or no longer, keeping the tray and the window in step.
+pub fn set_start_at_login(app: &AppHandle, on: bool) -> anyhow::Result<()> {
+    let login = app.autolaunch();
+    let changed = if on { login.enable() } else { login.disable() };
+    // Show what actually happened, also when the change failed.
+    let now = login.is_enabled().unwrap_or(!on);
+    tray::show_start_at_login(app, now);
+    app.emit("start-at-login", now)?;
+    Ok(changed?)
 }
 
 /// Keeps the computer awake for as long as it holds something.
@@ -326,5 +440,57 @@ pub fn act(app: &AppHandle, act: Act) -> anyhow::Result<()> {
         }
         Act::Overlay(shown) => overlay::show_hotkeys(app, shown),
         _ => Ok(()),
+    }
+}
+
+/// PipeWire takes a moment to use another output.
+const OUTPUT_SETTLES: Duration = Duration::from_millis(150);
+
+/// How things are after an act, where nothing else shows it.
+pub fn came_of(app: &AppHandle, act: &Act) -> anyhow::Result<Option<Now>> {
+    let engine = || app.state::<Arc<Background>>().engine();
+    Ok(match act {
+        Act::Volume(_) => Some(Now::Volume(platform::loudness()?)),
+        Act::Output(_) => {
+            thread::sleep(OUTPUT_SETTLES);
+            let mut outputs = platform::sound_outputs()?.into_iter();
+            let used = outputs.find(|output| output.current);
+            used.map(|output| Now::Output(output.name))
+        }
+        Act::Toggle(Switch::Microphone, _) => Some(Now::Microphone {
+            muted: platform::microphone()?.muted,
+        }),
+        Act::Toggle(Switch::Rgb, _) => Some(Now::Lights(!app.state::<Arc<Lights>>().is_off())),
+        Act::Toggle(Switch::Awake, _) => {
+            Some(Now::Awake(lock(&app.state::<KeepAwake>().0).is_some()))
+        }
+        Act::Toggle(Switch::Plugin(id), _) => {
+            let mut plugins = app.state::<Arc<Host>>().status().into_iter();
+            let plugin = plugins.find(|plugin| plugin.manifest.id == *id);
+            plugin.map(|plugin| Now::Plugin(plugin.manifest.name, plugin.enabled))
+        }
+        Act::Scene(_) => Some(Now::Scene(lock(&engine()).scene().map(str::to_owned))),
+        Act::Profile(_) => Some(Now::Profile(lock(&engine()).pinned().map(str::to_owned))),
+        // Whoever moves a window or opens an app sees that.
+        _ => None,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn quit_works_even_when_the_page_hangs() {
+        let unsaved = Unsaved::default();
+        assert!(unsaved.may_quit(), "nothing to lose");
+        unsaved.edits.store(true, Ordering::Relaxed);
+        // The page asks each time, and the user cancels.
+        for _ in 0..2 {
+            assert!(!unsaved.may_quit());
+            unsaved.asked.store(false, Ordering::Relaxed);
+        }
+        assert!(!unsaved.may_quit());
+        assert!(unsaved.may_quit(), "nobody heard the question");
     }
 }

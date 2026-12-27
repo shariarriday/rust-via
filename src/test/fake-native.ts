@@ -1,6 +1,7 @@
+import type { About, LabelStatus, Page } from '$lib/app/model';
 import type { SimulatedKeyboard } from '$lib/device/simulated-keyboard';
 import type { Cause, RestorePoint } from '$lib/backup/history';
-import type { LayerOverlaySettings, LayerOverlayStatus, ShownLayer } from '$lib/layers/model';
+import type { LayerOverlaySettings, LayerOverlayStatus, OverlayView } from '$lib/layers/model';
 import type { KeyboardRefusal, Native, NativeKeyboardInfo } from '$lib/native';
 import { DemoPlugins } from '$lib/plugins/demo';
 import type { LightsStatus, PluginFolder } from '$lib/plugins/model';
@@ -51,7 +52,9 @@ export class FakeNative extends DemoPlugins implements Native {
   private readonly keyboardsChanged = new Listeners<NativeKeyboardInfo[]>();
   private readonly refused = new Listeners<KeyboardRefusal | null>();
   private readonly statusChanged = new Listeners<ProfilesStatus>();
-  private readonly overlayShown = new Listeners<ShownLayer | null>();
+  private readonly overlayShown = new Listeners<OverlayView | null>();
+  private readonly atLogin = new Listeners<boolean>();
+  private readonly quitAsked = new Listeners<void>();
   profiles: ProfilesConfig = {
     paused: false,
     profiles: [newProfile('Default')],
@@ -88,11 +91,22 @@ export class FakeNative extends DemoPlugins implements Native {
   readonly onKeyboardRefused = this.refused.add;
   readonly onProfilesStatus = this.statusChanged.add;
   readonly onOverlayShown = this.overlayShown.add;
+  readonly onStartAtLogin = this.atLogin.add;
+  readonly onQuitAsked = this.quitAsked.add;
   /** What was sent to the signals plugin. */
   readonly signals: string[] = [];
   layers: LayerOverlayStatus = { settings: null, problem: null };
   /** What the overlay's window shows when it loads. */
-  shown: ShownLayer | null = null;
+  shown: OverlayView | null = { show: 'hotkeys' };
+  startsAtLogin = true;
+  labelStatus: LabelStatus = { on: true, takesFocus: false };
+  report = 'rust-via 1.2.3\nProblems: none';
+  /** What was opened in the browser. */
+  readonly pages: Page[] = [];
+  unsaved = false;
+  /** How often the window said that it asks before quitting. */
+  heard = 0;
+  running = true;
   folder: PluginFolder = { path: '/home/me/.config/rust-via/plugins', problems: [], notice: null };
   typing: TypingCounts = { enabled: false, since: 0, presses: {}, chatter: {}, fix: false };
   outputs = [
@@ -229,14 +243,61 @@ export class FakeNative extends DemoPlugins implements Native {
     return this.outputs;
   }
 
-  /** Shows the hotkeys or a layer, as holding their key does. */
-  showOverlay(layer: ShownLayer | null = null): void {
-    this.shown = layer;
-    this.overlayShown.emit(layer);
+  /** Shows the hotkeys or a layer, as holding their key does, or a label. */
+  showOverlay(view: OverlayView | null = { show: 'hotkeys' }): void {
+    this.shown = view;
+    this.overlayShown.emit(view);
   }
 
-  async shownLayer(): Promise<ShownLayer | null> {
+  async overlayView(): Promise<OverlayView | null> {
     return this.shown;
+  }
+
+  async about(): Promise<About> {
+    return { version: '1.2.3', startsAtLogin: this.startsAtLogin };
+  }
+
+  /** From the window or the tray. */
+  async startAtLogin(on: boolean): Promise<void> {
+    this.failIfAsked();
+    this.startsAtLogin = on;
+    this.atLogin.emit(on);
+  }
+
+  async labels(): Promise<LabelStatus> {
+    return this.labelStatus;
+  }
+
+  async turnLabels(on: boolean): Promise<void> {
+    this.failIfAsked();
+    this.labelStatus = { ...this.labelStatus, on };
+  }
+
+  async problemReport(): Promise<string> {
+    return this.report;
+  }
+
+  async openPage(page: Page): Promise<void> {
+    this.failIfAsked();
+    this.pages.push(page);
+  }
+
+  async noteUnsaved(unsaved: boolean): Promise<void> {
+    this.unsaved = unsaved;
+  }
+
+  /** Quit in the tray, which asks when something is not saved. */
+  quitFromTray(): void {
+    if (this.unsaved) this.quitAsked.emit();
+    else void this.quit();
+  }
+
+  async quitHeard(): Promise<void> {
+    this.heard += 1;
+  }
+
+  async quit(): Promise<void> {
+    this.running = false;
   }
 
   async layerOverlay(): Promise<LayerOverlayStatus> {

@@ -54,6 +54,22 @@ describe('tauriNative', () => {
     expect(tauri.invoke).toHaveBeenLastCalledWith('refused_keyboard');
   });
 
+  it('has the core quit and open pages', async () => {
+    const native = tauriNative()!;
+    await native.startAtLogin(true);
+    expect(tauri.invoke).toHaveBeenLastCalledWith('start_at_login', { on: true });
+    await native.noteUnsaved(true);
+    expect(tauri.invoke).toHaveBeenLastCalledWith('note_unsaved', { unsaved: true });
+    await native.turnLabels(false);
+    expect(tauri.invoke).toHaveBeenLastCalledWith('turn_labels', { on: false });
+    await native.openPage('definitions');
+    expect(tauri.invoke).toHaveBeenLastCalledWith('open_page', { page: 'definitions' });
+    await native.quitHeard();
+    expect(tauri.invoke).toHaveBeenLastCalledWith('quit_heard');
+    await native.quit();
+    expect(tauri.invoke).toHaveBeenLastCalledWith('quit');
+  });
+
   it('passes keyboard changes on', async () => {
     const stop = () => {};
     tauri.listen.mockImplementation(async (_event, handler) => {

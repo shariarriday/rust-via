@@ -78,6 +78,8 @@ export class KeyboardController {
   codec = $state.raw<KeycodeCodec | null>(null);
   keymap = $state<Keymap>([]);
   macros = $state.raw<MacroAction[][]>([]);
+  /** Macros as they are being edited, if not saved yet. */
+  macroDraft = $state.raw<readonly string[] | null>(null);
   menuValues = $state<Record<string, number[]>>({});
   lightBar = $state.raw<LightBar | null>(null);
   unsupportedMenuIds = $state.raw<readonly string[]>([]);
@@ -585,6 +587,7 @@ export class KeyboardController {
     this.keymap = keymap;
     this.forgetEdits();
     this.macros = macros;
+    this.macroDraft = null;
     this.menuValues = menu.values;
     this.lightBar = menu.lightBar;
     this.unsupportedMenuIds = menu.unsupported;

@@ -43,8 +43,13 @@ pub use power::{Awake, power};
 pub use presence::{Presence, clock};
 pub use sensors::{CPU_TEMPERATURE_HELP, Sensors};
 pub use sound::{
-    VolumeWatcher, microphone, set_volume, sound_outputs, turn_microphone, use_sound_output,
+    VolumeWatcher, loudness, microphone, set_volume, sound_outputs, turn_microphone,
+    use_sound_output,
 };
+
+pub fn on_wayland() -> bool {
+    false
+}
 
 /// Presses keys for the user.
 #[derive(Clone)]

@@ -72,7 +72,21 @@ export class ProfilesStore {
   loaded = $state(false);
   private saved = $state('');
 
-  readonly dirty = $derived(JSON.stringify(this.edited()) !== this.saved);
+  readonly dirty = $derived(this.loaded && JSON.stringify(this.edited()) !== this.saved);
+  /** Which tabs show something that is not saved. Both show hotkeys. */
+  readonly unsaved = $derived.by(() => {
+    if (!this.dirty) return { hotkeys: false, profiles: false };
+    const [now, saved] = [this.edited(), JSON.parse(this.saved) as Edited];
+    const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+    const listed = ({ profiles, macros, snippets, rules, tapTime }: Edited) => [
+      profiles.flatMap(({ bindings }) => bindings),
+      [macros, snippets, rules, tapTime],
+    ];
+    return {
+      hotkeys: !same(listed(now), listed(saved)),
+      profiles: !same([now.profiles, now.screen], [saved.profiles, saved.screen]),
+    };
+  });
   readonly current = $derived(this.profiles[this.selected] ?? null);
 
   constructor(private readonly native: ProfilesBackend) {}

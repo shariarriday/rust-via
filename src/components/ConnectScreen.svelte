@@ -1,5 +1,6 @@
 <script lang="ts">
   import AccessHelp from './AccessHelp.svelte';
+  import CopyButton from './common/CopyButton.svelte';
   import FileButton from './common/FileButton.svelte';
   import Icon from './common/Icon.svelte';
   import LightStrip from './lighting/LightStrip.svelte';
@@ -12,6 +13,7 @@
   import { barColors, keyColors, type LightingState } from '$lib/lighting/preview';
   import { effectNamed } from '$lib/lighting/qmk/effects';
   import type { KeyboardRefusal, NativeKeyboardInfo } from '$lib/native';
+  import type { Page } from '$lib/app/model';
   import type { KeyboardController } from '$lib/state/keyboard-controller.svelte';
   import { errorMessage } from '$lib/utils/async';
   import { readJsonFile } from '$lib/utils/files';
@@ -26,9 +28,11 @@
     /** Why a keyboard that is there cannot be used, if so. */
     refusal?: KeyboardRefusal | null;
     onconnect: (info: NativeKeyboardInfo) => void;
+    /** Opens a page in the browser. */
+    onopen?: (page: Page) => void;
   }
 
-  let { controller, desktop, plugged, refusal = null, onconnect }: Props = $props();
+  let { controller, desktop, plugged, refusal = null, onconnect, onopen }: Props = $props();
   let definitionError = $state('');
 
   const connection = $derived(controller.connection);
@@ -80,16 +84,27 @@
       </p>
 
       {#if connection.status === 'needs-definition'}
+        {@const ids = `Vendor ID ${formatHex(connection.vendorId)}, product ID ${formatHex(connection.productId)}`}
         <div class="notice" role="status">
           <h2>Unknown keyboard</h2>
           <p>
-            <strong>{connection.productName || 'This keyboard'}</strong>
-            (<code>{formatHex(connection.vendorId)}:{formatHex(connection.productId)}</code>) has no
-            built-in definition. Load its VIA definition JSON to change what is on the keyboard.
+            To change what is on <strong>{connection.productName || 'this keyboard'}</strong>, the
+            app needs its VIA definition: a small JSON file that says which keys it has. Look for it
+            on the download page of the keyboard's maker, or in the collection that VIA keeps of the
+            keyboards it knows.
             {#if desktop}Hotkeys, profiles and plugins work without it.{/if}
+          </p>
+          <p class="row">
+            <span>The right file has these numbers in it: <code>{ids}</code></span>
+            <CopyButton text={ids} label="Copy the numbers" />
           </p>
           <div class="row">
             <FileButton primary onfile={loadDefinition}>Load VIA definition…</FileButton>
+            {#if onopen}
+              <button class="btn" onclick={() => onopen('definitions')}>
+                Open VIA's collection
+              </button>
+            {/if}
             <button class="btn btn-ghost" onclick={() => controller.disconnect()}>Cancel</button>
           </div>
           {#if definitionError}<p class="error-text" role="alert">{definitionError}</p>{/if}
@@ -213,11 +228,16 @@
   .row {
     display: flex;
     flex-wrap: wrap;
+    align-items: center;
     gap: 0.6rem;
   }
 
   .actions {
     margin: 1.5rem 0 0.75rem;
+  }
+
+  .row code {
+    white-space: nowrap;
   }
 
   .waiting {

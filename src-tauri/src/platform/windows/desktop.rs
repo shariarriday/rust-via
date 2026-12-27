@@ -114,7 +114,7 @@ pub fn raise(app: &str) -> Result<bool> {
         }
         SetForegroundWindow(window) != 0
     };
-    ensure!(raised, "Windows did not let {app} come to the front");
+    ensure!(raised, "Windows did not let \"{app}\" come to the front");
     Ok(true)
 }
 

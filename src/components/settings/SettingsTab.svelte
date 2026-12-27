@@ -1,6 +1,7 @@
 <script lang="ts">
   import { untrack } from 'svelte';
   import FileButton from '../common/FileButton.svelte';
+  import AppCard from './AppCard.svelte';
   import BackupCard from './BackupCard.svelte';
   import RestorePointsCard from './RestorePointsCard.svelte';
   import { Task } from './task.svelte';
@@ -8,6 +9,7 @@
   import { showsOwnLighting } from '$lib/backup/setup';
   import type { DefinitionRegistry } from '$lib/definition/registry';
   import type { Native } from '$lib/native';
+  import type { AppStore } from '$lib/state/app.svelte';
   import type { PluginsStore } from '$lib/state/plugins.svelte';
   import type { ProfilesStore } from '$lib/state/profiles.svelte';
   import type { ConfirmStore } from '$lib/state/confirm.svelte';
@@ -25,6 +27,7 @@
     registry: DefinitionRegistry;
     /** The desktop app's core, whose settings go into backups too. */
     native?: Native | null;
+    app?: AppStore | null;
     profiles?: ProfilesStore | null;
     plugins?: PluginsStore | null;
     /** Copies of the setup, which only the desktop app keeps. */
@@ -37,6 +40,7 @@
     confirm,
     registry,
     native = null,
+    app = null,
     profiles = null,
     plugins = null,
     restorePoints = null,
@@ -191,6 +195,7 @@
     {/if}
   {/if}
 
+  {#if app}<AppCard {app} {task} />{/if}
   {#if controller.ready || native}<BackupCard {context} {task} {locked} />{/if}
   {#if restorePoints}<RestorePointsCard store={restorePoints} {context} {task} {locked} />{/if}
 

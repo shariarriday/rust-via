@@ -19,7 +19,9 @@ keyboard's VIA definition, so another VIA keyboard needs only its definition. Co
   system's own reason and what to do: on Linux the udev rule for this keyboard, ready to copy, and where
   it goes; on Windows, to close the program that may be using it. The app connects as soon as it can.
 - **Definitions:** a known keyboard uses its built-in definition. For an unknown one the screen asks
-  for its VIA definition JSON; once added there or in Settings, the definition is kept in local storage.
+  for its VIA definition JSON. It says where to find one, on the maker's download page or in
+  [VIA's collection](https://github.com/the-via/keyboards/tree/master/v3), which a button opens in the browser, and
+  shows the vendor and product id to look for, ready to copy. Once added there or in Settings, the definition is kept in local storage.
   One for another keyboard is refused on the connect screen, and not kept.
 - **Demo:** a simulated NUT65-like keyboard lets anyone try every tab without hardware. In a plain
   browser, where there is no Rust core, only the demo works.
@@ -27,6 +29,12 @@ keyboard's VIA definition, so another VIA keyboard needs only its definition. Co
   for a keyboard without a definition), to
   blink its lighting (VIA device indication) and to disconnect. With several keyboards plugged in, a
   menu there switches between them; the choice is remembered.
+
+### First start
+
+Closing the window does not quit the desktop app, and release builds start at login by themselves. A card at
+the top says so, with the switch for it and how to quit, until _Got it_ is clicked. That is remembered in
+local storage, so whoever used the app before there was this card sees it once, too.
 
 ## Tabs
 
@@ -138,7 +146,8 @@ show gets the lights.
 
 ### Macros
 
-- **Storage:** the keyboard's own macros, which run on the keyboard even without the app. The
+- **Storage:** the keyboard's own macros, which run on the keyboard even without the app. Edits that are not
+  saved stay when another tab is opened, and a dot on this one says so. The
   editor shows how many bytes of the keyboard's macro memory are used.
 - **Syntax:**
   - `Hello` types ASCII text; `\{` types a literal brace;
@@ -178,6 +187,16 @@ Only in the desktop app. See [profiles.md](profiles.md#hotkeys-tab).
 
 - **Keyboard:** name, definition source, VIA protocol, firmware version, vendor and product id,
   and the USB device.
+- **App** (desktop app only): the version, _Start at login_, which is the same as in the tray, and:
+  - **Quit,** which asks first when hotkeys, profiles or keyboard macros were edited and not saved. Changes still on their way
+    to the keyboard are written before.
+  - **Copy a problem report…** shows plain text first, and copies it with a second click: the version, the
+    system and the desktop, the keyboard with its ids and protocol, how many profiles, hotkeys and the like
+    there are, which parts and plugins are on, and the current problems. It is only put on the clipboard.
+  - **Nothing private is in it:** messages have in quotes whatever the user typed or named, and all from the
+    first quote to the last is left out. So are the way to their folders, device paths, which can hold a
+    serial number, and the names and messages of plugins they added. New messages have to keep to that:
+    put names in quotes.
 - **Backup:** exports a JSON file and restores it. The file holds:
   - layers as QMK keycode names, so it moves between firmware versions;
   - macros as text;

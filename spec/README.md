@@ -74,15 +74,17 @@ The status table below is the source of truth for what is done.
 | 44  | Keeping the user's own lighting safe                             | Done. See [architecture.md](architecture.md#the-users-own-lighting). Tried with a simulated keyboard only, whose rules were checked against QMK's source.                                                                    |
 | 45  | Any key as a modifier                                            | Done. See [profiles.md](profiles.md). Tried in unit tests, also with many random sequences of keys, and in the browser only: not yet with the real Windows key hook.                                                         |
 | 46  | Store apps, and a Windows key hook that recovers                 | Done. See [profiles.md](profiles.md). Not tried live.                                                                                                                                                                        |
+| 47  | Labels: a word on the screen after a hotkey                      | Done. See [profiles.md](profiles.md#labels). Tried in the browser only: that the window never takes the focus on Windows was not.                                                                                            |
+| 48  | The App card, the problem report and quitting                    | Done. See [configurator.md](configurator.md#settings). Tried in unit tests and in the browser only.                                                                                                                          |
 
 ### Verified so far
 
 All of this runs in Docker and on CI:
 
-- 549 UI unit and component tests, at about 95% statement coverage;
-- 20 Playwright end-to-end tests;
+- 559 UI unit and component tests, at about 95% statement coverage;
+- 22 Playwright end-to-end tests;
 - a standalone C test for the optional firmware extension;
-- 285 Rust unit tests;
+- 294 Rust unit tests;
 - clippy with warnings as errors for Linux and Windows;
 - Linux deb and rpm packages build.
 

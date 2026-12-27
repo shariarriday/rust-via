@@ -1,7 +1,8 @@
 import { invoke, isTauri } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
+import type { About, AppBackend, LabelStatus } from '$lib/app/model';
 import type { HistoryBackend } from '$lib/backup/history';
-import type { LayerBackend, LayerOverlayStatus, ShownLayer } from '$lib/layers/model';
+import type { LayerBackend, LayerOverlayStatus, OverlayView } from '$lib/layers/model';
 import type { QuietSettings } from '$lib/lighting/quiet';
 import type { LightsStatus, PluginBackend, PluginFolder, PluginStatus } from '$lib/plugins/model';
 import type { DisplayInfo, ProfilesConfig, ProfilesStatus, SoundOutput } from '$lib/profiles/model';
@@ -57,8 +58,8 @@ export interface ProfilesBackend {
   stayWithProfile(name: string | null): Promise<void>;
   /** Goes back to the profile's lighting. */
   endScene(): Promise<void>;
-  /** Called in the overlay's window each time it appears, with the layer it is to show or null. */
-  onOverlayShown(listener: (layer: ShownLayer | null) => void): Promise<() => void>;
+  /** Called in the overlay's window whenever it is to show something else, or null for nothing. */
+  onOverlayShown(listener: (view: OverlayView | null) => void): Promise<() => void>;
   /** The displays the keyboard's colour can follow, the primary one first. */
   screenDisplays(): Promise<DisplayInfo[]>;
   /** The devices that can play sound. */
@@ -76,7 +77,8 @@ export interface Native
     PluginBackend,
     TypingBackend,
     LayerBackend,
-    HistoryBackend {}
+    HistoryBackend,
+    AppBackend {}
 
 /** Listens to an event of the core. */
 const on =
@@ -106,10 +108,10 @@ export function tauriNative(): Native | null {
     onProfilesStatus: on<ProfilesStatus>('profiles-status'),
     stayWithProfile: (name) => invoke('stay_with_profile', { name }),
     endScene: () => invoke('end_scene'),
-    onOverlayShown: on<ShownLayer | null>('overlay-shown'),
+    onOverlayShown: on<OverlayView | null>('overlay-shown'),
     layerOverlay: () => invoke<LayerOverlayStatus>('layer_overlay'),
     configureLayerOverlay: (settings) => invoke('configure_layer_overlay', { settings }),
-    shownLayer: () => invoke<ShownLayer | null>('shown_layer'),
+    overlayView: () => invoke<OverlayView | null>('overlay_view'),
     screenDisplays: () => invoke('screen_displays'),
     soundOutputs: () => invoke('sound_outputs'),
     plugins: () => invoke<PluginStatus[]>('plugins'),
@@ -132,5 +134,16 @@ export function tauriNative(): Native | null {
       invoke('keep_restore_point', { cause, setup, spare }),
     restorePoints: () => invoke('restore_points'),
     readRestorePoint: (id) => invoke('read_restore_point', { id }),
+    about: () => invoke<About>('about'),
+    startAtLogin: (on) => invoke('start_at_login', { on }),
+    onStartAtLogin: on<boolean>('start-at-login'),
+    labels: () => invoke<LabelStatus>('labels'),
+    turnLabels: (on) => invoke('turn_labels', { on }),
+    problemReport: () => invoke('problem_report'),
+    openPage: (page) => invoke('open_page', { page }),
+    noteUnsaved: (unsaved) => invoke('note_unsaved', { unsaved }),
+    onQuitAsked: on<void>('quit-asked'),
+    quitHeard: () => invoke('quit_heard'),
+    quit: () => invoke('quit'),
   };
 }

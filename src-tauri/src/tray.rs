@@ -9,7 +9,7 @@ use tauri_plugin_autostart::ManagerExt;
 
 use crate::actions::Turn;
 use crate::background::Background;
-use crate::commands::{set_lights_off, set_paused, turn_awake};
+use crate::commands::{ask_to_quit, set_lights_off, set_paused, set_start_at_login, turn_awake};
 use crate::lighting::Lights;
 
 /// Menu items kept to show changes made elsewhere.
@@ -17,18 +17,19 @@ struct Items {
     pause: CheckMenuItem<Wry>,
     lights_off: CheckMenuItem<Wry>,
     awake: CheckMenuItem<Wry>,
+    login: CheckMenuItem<Wry>,
 }
 
 pub fn create(app: &AppHandle) -> tauri::Result<()> {
     let paused = app.state::<Arc<Background>>().config().paused;
     let off = app.state::<Arc<Lights>>().is_off();
-    let login = app.autolaunch().is_enabled().unwrap_or(false);
+    let at_login = app.autolaunch().is_enabled().unwrap_or(false);
     let check =
         |id, text, checked| CheckMenuItem::with_id(app, id, text, true, checked, None::<&str>);
     let lights_off = check("lights-off", "Turn off RGB", off)?;
     let pause = check("pause", "Pause profiles and plugins", paused)?;
     let awake = check("awake", "Keep the computer awake", false)?;
-    let autostart = check("autostart", "Start at login", login)?;
+    let login = check("login", "Start at login", at_login)?;
     let menu = Menu::with_items(
         app,
         &[
@@ -36,7 +37,7 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
             &lights_off,
             &pause,
             &awake,
-            &autostart,
+            &login,
             &PredefinedMenuItem::separator(app)?,
             &MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?,
         ],
@@ -61,18 +62,11 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
             }
             // The item has changed by itself: put it back when that was wrong.
             "awake" if turn_awake(app, Turn::Flip).is_err() => show_awake(app, false),
-            "autostart" => {
-                let login = app.autolaunch();
-                let enabled = login.is_enabled().unwrap_or(false);
-                let _ = if enabled {
-                    login.disable()
-                } else {
-                    login.enable()
-                };
-                // Show what actually happened, also when the change failed.
-                let _ = autostart.set_checked(login.is_enabled().unwrap_or(enabled));
+            "login" => {
+                let on = !app.autolaunch().is_enabled().unwrap_or(false);
+                let _ = set_start_at_login(app, on);
             }
-            "quit" => app.exit(0),
+            "quit" => ask_to_quit(app),
             _ => {}
         })
         .on_tray_icon_event(|tray, event| {
@@ -93,6 +87,7 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
         pause,
         lights_off,
         awake,
+        login,
     });
     Ok(())
 }
@@ -106,6 +101,12 @@ pub fn show_paused(app: &AppHandle, paused: bool) {
 pub fn show_awake(app: &AppHandle, awake: bool) {
     if let Some(items) = app.try_state::<Items>() {
         let _ = items.awake.set_checked(awake);
+    }
+}
+
+pub fn show_start_at_login(app: &AppHandle, on: bool) {
+    if let Some(items) = app.try_state::<Items>() {
+        let _ = items.login.set_checked(on);
     }
 }
 

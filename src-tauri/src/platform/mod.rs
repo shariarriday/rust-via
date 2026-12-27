@@ -3,12 +3,12 @@
 //! - keys: `watch_keys` and `Output`, which presses them for the user;
 //! - windows: `Foreground`, `raise`, `start` and `place_window`;
 //! - the screen: `monitors` and `Capture`;
-//! - sound: `Recording`, `set_volume`, `VolumeWatcher`, `sound_outputs`, `use_sound_output`,
-//!   `microphone` and `turn_microphone`;
+//! - sound: `Recording`, `set_volume`, `loudness`, `VolumeWatcher`, `sound_outputs`,
+//!   `use_sound_output`, `microphone` and `turn_microphone`;
 //! - the end: `on_ending`, on Linux only;
 //! - the computer: `Sensors`, `Watcher` for what is under way, `Alerts` for programs
-//!   that want attention, `Presence`, `clock`, `caps_lock`, `Languages`, `power` and
-//!   `Awake`.
+//!   that want attention, `Presence`, `clock`, `caps_lock`, `Languages`, `power`,
+//!   `Awake` and `on_wayland`.
 
 use std::ffi::OsStr;
 use std::process::Command;
@@ -36,6 +36,7 @@ mod windows;
 #[cfg(windows)]
 pub use windows::*;
 
+pub mod about;
 mod audio;
 pub use audio::Audio;
 

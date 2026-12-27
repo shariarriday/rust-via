@@ -42,7 +42,8 @@ flowchart LR
 | `plugins/`         | The `Plugin` and `Effect` interfaces, the host, the built-in plugins and external ones. See [plugins.md](plugins.md)                                                                       |
 | `background.rs`    | Follows the app in front, rests in its own window, sets automations off, asks for profile lighting and screen colour, reports status                                                       |
 | `actions.rs`       | What hotkeys can do besides pressing keys: `Act`, carried out by `platform` and `commands`                                                                                                 |
-| `overlay.rs`       | The window that shows the hotkeys, or a layer, while a key is held                                                                                                                         |
+| `overlay.rs`       | The window that shows the hotkeys or a layer while a key is held, or a label for a moment                                                                                                  |
+| `label.rs`         | A word on the screen about what a hotkey did or why it failed: what it says, for how long, and whether the user wants it                                                                   |
 | `layers.rs`        | Works out which layer's key is held, and has the overlay show that layer                                                                                                                   |
 | `typing.rs`        | Typing statistics: counts per key, and keys that fire twice, whose second press it can hold back                                                                                           |
 | `snippets.rs`      | Text shortcuts: the last characters typed, and what takes their place                                                                                                                      |
@@ -56,6 +57,7 @@ flowchart LR
 | `screen.rs`        | Screen colour: its settings, and turning screen samples into an eased keyboard colour                                                                                                      |
 | `color.rs`         | Colour conversions, and the difference between screens and LEDs                                                                                                                            |
 | `history.rs`       | Restore points: the last 20 copies of the setup, which the UI collects and puts back                                                                                                       |
+| `report.rs`        | The problem report: what it says, and what it leaves out                                                                                                                                   |
 | `store.rs`         | Reads and atomically writes the settings files                                                                                                                                             |
 | `platform/`        | The same small API for Windows and Linux: key watching and typing, the app in front, screen sampling, sound, sensors, what is under way                                                    |
 | `tray.rs`          | Tray icon and menu                                                                                                                                                                         |
@@ -184,6 +186,7 @@ With several keyboards plugged in, the header lets the user choose one; the choi
 | `quiet`                             | every 1 s                                                             | Turns the lights off or down while nobody is there, and at night                                                                                            |
 | Plugin folder                       | every 2 s                                                             | Takes in plugins the user added, changed or removed                                                                                                         |
 | `layers`                            | every 40 ms while on, every 500 ms otherwise                          | Asks which switches are down, unless this app is in front, and shows the layer whose key is held                                                            |
+| Labels                              | what became of hotkeys, and the end of a label                        | Looks at how things are after a hotkey, and has the overlay show it for a moment                                                                            |
 | Typing statistics                   | every 60 s                                                            | Saves the counts, if there are new ones                                                                                                                     |
 | Step worker                         | queued steps                                                          | Performs steps that wait, fill something in, start programs or turn things on and off, in order; also what scripts ask for                                  |
 | Automations                         | those that are set off, and the end of their waits                    | Performs their steps, one automation after the other, until they are paused                                                                                 |
@@ -208,32 +211,37 @@ with such a program.
 
 The UI reaches the core through Tauri commands (`src/lib/native/index.ts`):
 
-| Command                                                     | Does                                                                                      |
-| ----------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
-| `keyboard`, `keyboards`                                     | The keyboard in use (`path`, `vendorId`, `productId`, `name`) or `null`; all plugged in   |
-| `choose_keyboard`                                           | Uses another plugged-in model, and remembers it                                           |
-| `refused_keyboard`                                          | Why no keyboard is in use, if one was found that cannot be opened; else `null`            |
-| `via_request`                                               | Sends one 32-byte VIA report and returns the 32-byte reply                                |
-| `get_profiles`, `save_profiles`                             | The profiles settings (`Config`); saving fails with a readable reason when one is invalid |
-| `profiles_status`, `pause_profiles`                         | The current `Status`; pauses or resumes profiles and plugins, also in the tray            |
-| `dismiss_profiles_notice`                                   | The user has read that their profiles were set aside                                      |
-| `screen_displays`                                           | The displays that can be followed (`name`, `width`, `height`, `primary`), primary first   |
-| `lights_status`, `turn_lights_off`                          | What the lights show and which plugin draws it; RGB off, also in the tray                 |
-| `plugins`, `configure_plugin`, `enable_plugin`              | Every plugin with its settings, readings and problem; changes one                         |
-| `order_plugins`                                             | Sets which plugins go first; kept in `plugins.json`                                       |
-| `plugins_folder`                                            | Where external plugins go, and what is wrong with those that cannot be used               |
-| `send_signal`                                               | Flashes the lights, as `rust-via --signal` does                                           |
-| `show_plugin`                                               | Lets a plugin go first for five seconds, also on the keys                                 |
-| `quiet_lights`, `configure_quiet_lights`                    | When the lights go out or dim by themselves                                               |
-| `stay_with_profile`                                         | Stays with a profile; `null` follows apps again                                           |
-| `end_scene`                                                 | Goes back from a lighting scene to the profile's lighting                                 |
-| `sound_outputs`                                             | The devices that can play sound (`name`, `current`)                                       |
-| `layer_overlay`, `configure_layer_overlay`                  | Whether and how the connected keyboard shows its layers, and why it cannot                |
-| `shown_layer`                                               | The layer in the overlay's window, or `null` for the hotkeys                              |
-| `typing_stats`, `enable_typing_stats`, `clear_typing_stats` | Counts of key presses; turns counting on; forgets them                                    |
-| `keep_restore_point`                                        | Keeps a copy of the whole setup, unless nothing changed since the last one                |
-| `restore_points`, `read_restore_point`                      | The copies, the latest first; what one of them holds                                      |
-| `fix_double_presses`                                        | Holds back the second press of keys that fire twice, or lets it through again             |
+| Command                                                     | Does                                                                                                   |
+| ----------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
+| `keyboard`, `keyboards`                                     | The keyboard in use (`path`, `vendorId`, `productId`, `name`) or `null`; all plugged in                |
+| `choose_keyboard`                                           | Uses another plugged-in model, and remembers it                                                        |
+| `refused_keyboard`                                          | Why no keyboard is in use, if one was found that cannot be opened; else `null`                         |
+| `via_request`                                               | Sends one 32-byte VIA report and returns the 32-byte reply                                             |
+| `get_profiles`, `save_profiles`                             | The profiles settings (`Config`); saving fails with a readable reason when one is invalid              |
+| `profiles_status`, `pause_profiles`                         | The current `Status`; pauses or resumes profiles and plugins, also in the tray                         |
+| `dismiss_profiles_notice`                                   | The user has read that their profiles were set aside                                                   |
+| `screen_displays`                                           | The displays that can be followed (`name`, `width`, `height`, `primary`), primary first                |
+| `lights_status`, `turn_lights_off`                          | What the lights show and which plugin draws it; RGB off, also in the tray                              |
+| `plugins`, `configure_plugin`, `enable_plugin`              | Every plugin with its settings, readings and problem; changes one                                      |
+| `order_plugins`                                             | Sets which plugins go first; kept in `plugins.json`                                                    |
+| `plugins_folder`                                            | Where external plugins go, and what is wrong with those that cannot be used                            |
+| `send_signal`                                               | Flashes the lights, as `rust-via --signal` does                                                        |
+| `show_plugin`                                               | Lets a plugin go first for five seconds, also on the keys                                              |
+| `quiet_lights`, `configure_quiet_lights`                    | When the lights go out or dim by themselves                                                            |
+| `stay_with_profile`                                         | Stays with a profile; `null` follows apps again                                                        |
+| `end_scene`                                                 | Goes back from a lighting scene to the profile's lighting                                              |
+| `sound_outputs`                                             | The devices that can play sound (`name`, `current`)                                                    |
+| `layer_overlay`, `configure_layer_overlay`                  | Whether and how the connected keyboard shows its layers, and why it cannot                             |
+| `typing_stats`, `enable_typing_stats`, `clear_typing_stats` | Counts of key presses; turns counting on; forgets them                                                 |
+| `keep_restore_point`                                        | Keeps a copy of the whole setup, unless nothing changed since the last one                             |
+| `restore_points`, `read_restore_point`                      | The copies, the latest first; what one of them holds                                                   |
+| `fix_double_presses`                                        | Holds back the second press of keys that fire twice, or lets it through again                          |
+| `overlay_view`                                              | What the overlay's window shows: hotkeys, a layer, a label or nothing                                  |
+| `labels`, `turn_labels`                                     | Whether a [label](profiles.md#labels) says what a hotkey did; turns that on and off                    |
+| `about`, `start_at_login`                                   | The version, and whether the app starts at login; changes that, also in the tray                       |
+| `problem_report`                                            | Plain text to pass on when [something is wrong](configurator.md#settings)                              |
+| `open_page`                                                 | Opens a page the core knows in the browser; the UI cannot name an address                              |
+| `note_unsaved`, `quit_heard`, `quit`                        | Tells whether there are edits to lose; says that the user is being asked; quits, whatever is not saved |
 
 The core emits events:
 
@@ -242,8 +250,11 @@ The core emits events:
 - `keyboard-refused` carries why no keyboard is in use, or `null`: `keyboard`, the one that cannot be
   opened, or `null` when none can even be looked for; `reason`, in the system's own words; and
   `system`, `linux` or `windows`.
-- `overlay-shown` goes to the overlay's window each time what it shows changes. It carries the `layer` to
-  show and the `base` layer below it, or `null` for the hotkeys.
+- `overlay-shown` goes to the overlay's window each time what it shows changes. `show` in it is `hotkeys`,
+  `layer`, with the `layer` and those `below` it, or `label`, with its `text` and whether it `failed`. It
+  carries `null` when the window goes away.
+- `start-at-login` carries whether the app starts at login, whoever changed it.
+- `quit-asked` says that _Quit_ was chosen in the tray while there are edits to lose.
 - `lights-off` carries whether RGB is off, whoever changed it.
 - `profiles-status` carries a `Status` whenever it changes. A `Status` holds:
   - `paused` and `resting`;
@@ -265,14 +276,20 @@ app's own resources and IPC.
   [`--do`](profiles.md#actions-from-a-script) it hands over what a script wants done, and no window
   opens.
 - **Start at login:** turned on at the first launch of a release build, and toggled from the tray.
-  It starts the app with `--hidden`, which keeps the window hidden.
-- **Close to tray:** closing the window hides it. The app quits only from the tray's _Quit_.
+  It starts the app with `--hidden`, which keeps the window hidden. A card in the window
+  [says so once](configurator.md#first-start).
+- **Close to tray:** closing the window hides it. The app quits only from _Quit_, in the tray or in
+  Settings, for desktops without a tray such as stock GNOME.
 - **Tray menu:** _Open rust-via_, _Turn off RGB_, _Pause profiles and plugins_,
   _Keep the computer awake_, _Start at login_ and _Quit_. Left-clicking
   the icon opens the window.
 - **Quitting:** the keyboard's own lighting is put back. On Linux, `SIGTERM` and `SIGHUP`, as at logout, quit
   the app the same way. After anything more sudden, it is put back at the
   [next start](#the-users-own-lighting).
+- **Unsaved edits:** hotkeys, profiles and keyboard macros that were edited and not
+  saved would be lost, and only the UI knows of them: it tells the core whenever that changes, and the
+  tray's _Quit_ then brings the window to the front, which asks first. If the window hangs and does not say
+  that it asks, choosing _Quit_ once more quits.
 - **`--usage` and `--signal`:** the helpers of the [usage monitor](usage-monitor.md) and of
   [signals](plugins.md#signals) leave word in `~/.rust-via` and exit before Tauri starts, so they never
   open or refocus the window.
@@ -284,7 +301,7 @@ The UI is layered so everything above the device can run against a simulated key
 ```text
 components/          tabs and widgets
 lib/state            KeyboardController, LiveLighting, ProfilesStore, PluginsStore, RestorePointsStore,
-                     toasts, confirmations
+                     AppStore, toasts, confirmations
 lib/backup           backup files: what they hold, collecting it, and what restoring one would do
 lib/lighting         what each LED shows: QMK's effects, the preview, the light bar
 lib/device           KeyboardModel: what is special about a model; SimulatedKeyboard
@@ -298,8 +315,8 @@ RawHidDevice         NativeKeyboard (via the core) | SimulatedKeyboard (demo, te
   the workspace; without a keyboard, the connect screen is one of its tabs.
 - **Two pages:** `index.html` is the app, `overlay.html` the overlay's window.
 - **Core interfaces:** `KeyboardBackend`, `ProfilesBackend`, `PluginBackend`, `TypingBackend`,
-  `LayerBackend` and `HistoryBackend` (`lib/native`, `lib/plugins/model.ts`, `lib/typing/stats.ts`,
-  `lib/layers/model.ts`, `lib/backup/history.ts`) say what the UI needs from the core. `tauriNative`
+  `LayerBackend`, `HistoryBackend` and `AppBackend` (`lib/native`, `lib/plugins/model.ts`, `lib/typing/stats.ts`,
+  `lib/layers/model.ts`, `lib/backup/history.ts`, `lib/app/model.ts`) say what the UI needs from the core. `tauriNative`
   implements them all;
   `DemoPlugins` stands in for plugins in the demo, and `FakeNative` for everything in tests.
 - The profiles store lives as long as the app, so unsaved profile edits survive switching tabs.

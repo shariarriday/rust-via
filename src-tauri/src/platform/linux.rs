@@ -42,10 +42,12 @@ pub use presence::{Presence, clock};
 pub use screen::{Capture, monitors};
 pub use sensors::{CPU_TEMPERATURE_HELP, Sensors};
 pub use sound::{
-    VolumeWatcher, microphone, set_volume, sound_outputs, turn_microphone, use_sound_output,
+    VolumeWatcher, loudness, microphone, set_volume, sound_outputs, turn_microphone,
+    use_sound_output,
 };
 
-fn on_wayland() -> bool {
+/// There, the desktop decides where windows go and which one gets the keys.
+pub fn on_wayland() -> bool {
     std::env::var_os("WAYLAND_DISPLAY").is_some()
 }
 

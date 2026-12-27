@@ -1,4 +1,5 @@
 <script lang="ts">
+  import CopyButton from './common/CopyButton.svelte';
   import { rulesFile, udevRules } from '$lib/device/access';
   import type { KeyboardRefusal } from '$lib/native';
   import { formatHex } from '$lib/utils/hex';
@@ -9,14 +10,6 @@
 
   let { refusal }: Props = $props();
   const { keyboard, reason, system } = $derived(refusal);
-  let copied = $state<boolean | null>(null);
-
-  async function copy(text: string) {
-    copied = await navigator.clipboard.writeText(text).then(
-      () => true,
-      () => false,
-    );
-  }
 </script>
 
 <!-- What to do about a keyboard that is there and cannot be opened. -->
@@ -34,12 +27,11 @@
         <li>
           As the administrator, save these lines as <code>{rulesFile(keyboard)}</code>.
           <pre>{udevRules(keyboard)}</pre>
-          <button class="btn btn-sm" onclick={() => copy(udevRules(keyboard))}>
-            Copy the lines
-          </button>
-          {#if copied !== null}
-            <span class="muted">{copied ? 'Copied.' : 'Select the lines and copy them.'}</span>
-          {/if}
+          <CopyButton
+            text={udevRules(keyboard)}
+            label="Copy the lines"
+            otherwise="Select the lines and copy them."
+          />
         </li>
         <li>
           Run <code>sudo udevadm control --reload-rules && sudo udevadm trigger</code>, or restart

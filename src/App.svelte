@@ -2,6 +2,7 @@
   import { onMount, untrack } from 'svelte';
   import AppHeader from './components/AppHeader.svelte';
   import ConnectScreen from './components/ConnectScreen.svelte';
+  import WelcomeCard from './components/WelcomeCard.svelte';
   import Workspace from './components/Workspace.svelte';
   import ConfirmDialog from './components/common/ConfirmDialog.svelte';
   import Toasts from './components/common/Toasts.svelte';
@@ -15,6 +16,7 @@
   } from '$lib/native';
   import { NativeKeyboard } from '$lib/native/keyboard';
   import { DemoPlugins } from '$lib/plugins/demo';
+  import { AppStore } from '$lib/state/app.svelte';
   import { ConfirmStore } from '$lib/state/confirm.svelte';
   import { KeyboardController } from '$lib/state/keyboard-controller.svelte';
   import { PluginsStore } from '$lib/state/plugins.svelte';
@@ -41,6 +43,12 @@
   const restorePoints = untrack(
     () => native && new RestorePointsStore({ controller, native }, confirm.ask),
   );
+  const app = untrack(
+    () =>
+      native &&
+      profiles &&
+      new AppStore({ native, profiles, controller, toasts, confirm, storage: browserStorage() }),
+  );
   const demoPlugins = new PluginsStore(new DemoPlugins());
   const plugins = $derived(controller.isDemo || !nativePlugins ? demoPlugins : nativePlugins);
 
@@ -55,6 +63,11 @@
       untrack(() => void controller.refreshMenuValues());
     }
   });
+  // The tray has to know, as quitting there must not lose edits without a word.
+  $effect(() => {
+    if (app) void native?.noteUnsaved(app.unsaved);
+  });
+
   /** The keyboard plugged in right now, as reported by the Rust core. */
   let plugged = $state.raw<NativeKeyboardInfo | null>(null);
   let keyboards = $state.raw<NativeKeyboardInfo[]>([]);
@@ -87,7 +100,8 @@
         .catch((error) => toasts.push('error', `Could not load ${what}: ${errorMessage(error)}`));
 
     void follow('the demo', demoPlugins.load());
-    if (native && profiles && nativePlugins && restorePoints) {
+    if (native && profiles && nativePlugins && restorePoints && app) {
+      void follow('what starts at login', app.load());
       void follow(
         'the keyboard',
         native.onKeyboardChanged((info) => void onKeyboard(info)),
@@ -121,6 +135,7 @@
 <div class="app">
   <AppHeader {controller} {plugins} {toasts} {keyboards} {plugged} onchoose={choose} />
   <main>
+    {#if app?.welcome}<WelcomeCard {app} />{/if}
     {#snippet connectScreen()}
       <ConnectScreen
         {controller}
@@ -128,6 +143,7 @@
         {plugged}
         {refusal}
         onconnect={connect}
+        onopen={app ? (page) => void app.open(page) : undefined}
       />
     {/snippet}
     <!-- Hotkeys, profiles and plugins need no keyboard. A browser has only the demo. -->
@@ -140,6 +156,7 @@
         {profiles}
         {plugins}
         {native}
+        {app}
         {restorePoints}
         connect={connectScreen}
       />

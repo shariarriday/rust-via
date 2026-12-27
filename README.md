@@ -34,8 +34,10 @@ definition. It is not affiliated with the VIA project.
   and if a keyboard may not be opened, the app says why and what to do.
 - **Typing statistics,** if you want them: a heatmap of your keys, and which ones fire twice. The app can
   ignore those second presses until you have cleaned or replaced the switch.
+- **Says what it did:** after a hotkey, a few words on the screen say what came of it, such as _Volume 40%_,
+  or why it failed.
 - **Always ready:** the app lives in the tray and starts at login, so all of this keeps working with
-  the window closed.
+  the window closed. Tabs mark edits you have not saved, and _Quit_ asks before it loses them.
 
 ## Install
 
@@ -122,7 +124,9 @@ keyboard.
 
 Profiles rest while the rust-via window is in front: keys pass unchanged and the keyboard shows its
 own lighting, so you can record keys and change lighting safely. Pause profiles from the tray menu
-or the Profiles tab. Problems, such as missing access to the keyboard, show in the Profiles tab. Profiles are stored in `profiles.json`:
+or the Profiles tab. Problems, such as missing access to the keyboard, show in the Profiles tab. To ask
+for help, copy a problem report under Settings, _App_: it leaves out whatever you typed or named.
+Profiles are stored in `profiles.json`:
 
 - **Windows:** `%APPDATA%\io.github.rustvia\`
 - **Linux:** `~/.config/io.github.rustvia/`

@@ -10,7 +10,7 @@
   import { OverlayStore } from '$lib/state/overlay.svelte';
 
   // The page of the window that shows while the "Show my hotkeys" key, or the key of a
-  // layer, is held.
+  // layer, is held, and for a moment what a hotkey did.
   interface Props {
     native: Native;
     registry: DefinitionRegistry;
@@ -30,20 +30,22 @@
 
   onMount(() => {
     let told = false;
-    const following = native.onOverlayShown((layer) => {
+    const following = native.onOverlayShown((view) => {
       told = true;
-      void store.refresh(layer);
+      void store.refresh(view);
     });
     // The first time, the window appeared before this page could listen.
-    void native.shownLayer().then((layer) => {
-      if (!told) void store.refresh(layer);
+    void native.overlayView().then((view) => {
+      if (!told) void store.refresh(view);
     });
     return () => void following.then((stop) => stop());
   });
 </script>
 
 <main class="overlay">
-  {#if store.loaded}
+  {#if store.view?.show === 'label'}
+    <p class="label" class:failed={store.view.failed} role="status">{store.view.text}</p>
+  {:else if store.view && store.loaded}
     <header>
       <h1>{title}</h1>
       {#if store.app && !store.layer}<span class="muted">for {store.app}</span>{/if}
@@ -110,6 +112,24 @@
     border: 1px solid var(--border);
     border-radius: 14px;
     background: color-mix(in srgb, var(--surface) 94%, transparent);
+  }
+
+  .label {
+    align-self: center;
+    max-width: 40rem;
+    padding: 0.5rem 1.2rem;
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    background: color-mix(in srgb, var(--surface) 94%, transparent);
+    font-size: 1.05rem;
+    font-weight: 600;
+    overflow-wrap: anywhere;
+  }
+
+  .label.failed {
+    border-color: var(--danger);
+    font-size: 0.95rem;
+    font-weight: 400;
   }
 
   header {

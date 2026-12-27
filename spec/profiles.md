@@ -9,6 +9,7 @@ run in the Rust core, in the background, while the window is closed.
 | Key logic                        | `src-tauri/src/engine.rs`; whole sequences of keys are tested in `src-tauri/src/engine/arrives.rs`             |
 | What hotkeys can do              | `src-tauri/src/actions.rs`                                                                                     |
 | Overlay                          | `src-tauri/src/overlay.rs`, `src-tauri/src/layers.rs`, `src/components/overlay/`                               |
+| Labels                           | `src-tauri/src/label.rs`, `src-tauri/src/overlay.rs`                                                           |
 | Key names                        | `src-tauri/src/keys.rs`                                                                                        |
 | Macro text                       | `src-tauri/src/macros.rs`                                                                                      |
 | Automations                      | `src-tauri/src/rules.rs`                                                                                       |
@@ -262,7 +263,7 @@ A trigger is a key, optionally with modifiers: `CAPS`, `F13`, `Ctrl+Shift+F1`, `
 | `overlay` | None                                                                                                                                                            | Shows the [overlay](#overlay) while the key is held                                                                                       |
 
 An action that fails, such as a program that does not exist, is reported in the Profiles tab until the
-next one works.
+next one works, and for a moment [on the screen](#labels).
 
 - **Several at once:** when a macro does several things, the first failure is the one shown, and later
   steps do not hide it. The other steps are still carried out.
@@ -310,7 +311,7 @@ rust-via --do scene none
 - The words after the action are its value, so names with spaces need no quotes.
 - Every action works except `remap` and `overlay`, which follow a key.
 - An unknown action is explained right away. A value that does not work is explained in the Profiles
-  tab, because the running app finds out. When the app is not running, the command says so and fails;
+  tab and in a [label](#labels), because the running app finds out. When the app is not running, the command says so and fails;
   it does not start the app.
 
 ### Macro text
@@ -516,6 +517,29 @@ The settings are in `layers.json`, next to `profiles.json`, for each model of ke
 `rows` and `cols` are the size of the switch matrix, which the UI takes from the VIA definition. `delay`
 is at most 2000 ms and `base` at most 31. Entries that make no sense are ignored.
 
+### Labels
+
+Many actions give no sign: which sound output is the next one, or whether the microphone is muted now. After
+those, the overlay's window shows a few words for a second and a half, near the bottom of the display the
+mouse is on: _Sound: Headset_, _Volume 40%_, _Microphone muted_, _Keyboard lights off_, _Scene: Film night_,
+_Profile: Work_, _Staying awake_, _Plugin Music light: on_.
+
+- **It tells what came of it,** not what was asked for: the core looks at the volume, the output in use and
+  so on after the action.
+- **Nothing for what shows itself,** such as opening an app, moving a window or typing.
+- **Failures always show,** in the words of the Profiles tab, and for five seconds, as they are sentences.
+  When a macro does several things, a failure is not covered by what comes after it.
+- **One at a time:** a later label takes the place of the one before at once, so five steps of the volume
+  are one label that counts.
+- **On top of everything,** also of an app that fills the screen, but clicks go through it.
+- **The hotkeys and layers go first.** A label waits behind them, and is gone when its time is over.
+- **Hotkeys, text shortcuts and `rust-via --do`** have labels. Automations have one only when they fail.
+- **On to begin with,** because it answers a key the user has just pressed, never takes the keys and
+  lets clicks through. The switch is below the hotkeys in the Hotkeys tab. While it is off, nothing is
+  looked at and no window is made. The choice is in `label.json`.
+- **Off to begin with on Wayland,** where an app can neither place its window nor keep it from getting the
+  keys. The switch says so. How each desktop there treats the window has not been tried.
+
 ## Lighting
 
 - **Capturing:** _Use current lighting_ in the Profiles tab captures the keyboard's current
@@ -598,6 +622,7 @@ Also only in the desktop app. It shows the same settings from the side of the ke
 - **Recording** takes the next key with the modifiers held. A second key pressed while the first is still
   down makes a pair, such as `CAPS+T`. Esc cancels and Tab moves on, so pairs that start with them are typed.
 - **Held after:** the `tapTime` of every hotkey.
+- **Say on the screen what a hotkey did:** turns [labels](#labels) on and off, at once.
 - **Keys of the keyboard itself:** the [Keymap tab](configurator.md#keymap) makes hotkeys too, on F13 to
   F24, for keys that should do something on the computer. They show up here like any other.
 - **Automations:** what happens by itself, each with an on/off box. Actions that could go either way
@@ -607,7 +632,9 @@ Also only in the desktop app. It shows the same settings from the side of the ke
   in every hotkey and automation that plays it.
 - **Text shortcuts:** what is typed and what takes its place, each with an on/off box.
 - **Saving:** hotkeys, automations, macros, text shortcuts and profiles are saved together, from either
-  tab.
+  tab. A dot on a tab, which screen readers hear as "unsaved changes", says that it shows something not saved
+  yet: a text shortcut marks this tab, the name of a profile the other, and a hotkey both. Quitting asks
+  first then.
 
 ## Profiles tab
 

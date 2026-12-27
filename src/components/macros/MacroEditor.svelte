@@ -15,12 +15,26 @@
     bufferSize: number;
     /** Encoded size in bytes of a set of macros. */
     measure: (macros: readonly (readonly MacroAction[])[]) => number;
+    /** What was edited before and not saved, if anything. */
+    draft: readonly string[] | null;
+    /** Keeps the edits, so that they survive switching tabs. */
+    ondraft: (draft: string[] | null) => void;
     onsave: (macros: MacroAction[][]) => Promise<boolean>;
     onclear: () => void;
   }
 
-  let { macros, count, codec, protocolVersion, bufferSize, measure, onsave, onclear }: Props =
-    $props();
+  let {
+    macros,
+    count,
+    codec,
+    protocolVersion,
+    bufferSize,
+    measure,
+    draft,
+    ondraft,
+    onsave,
+    onclear,
+  }: Props = $props();
 
   const nameOf = (code: number) => codec.format(code);
   const resolve = (name: string) => codec.parse(name);
@@ -28,7 +42,7 @@
   const original = untrack(() =>
     Array.from({ length: count }, (_, i) => formatMacroText(macros[i] ?? [], nameOf)),
   );
-  let texts = $state([...original]);
+  let texts = $state(untrack(() => [...(draft ?? original)]));
   let selected = $state(0);
   let saving = $state(false);
   let insertKey = $state('KC_ENT');
@@ -55,6 +69,7 @@
   });
   const overflow = $derived(usage.bytes !== null && usage.bytes > bufferSize);
   const dirty = $derived(texts.some((text, i) => text !== original[i]));
+  $effect(() => ondraft(dirty ? [...texts] : null));
   const current = $derived(parsed[selected]);
   const basicKeys = $derived(
     (codec.categories().find((c) => c.id === 'basic')?.items ?? []).filter(

@@ -81,7 +81,10 @@ export const ANSWERS = {
     fix: false,
   },
   layer_overlay: { settings: null, problem: null },
-  shown_layer: null,
+  overlay_view: { show: 'hotkeys' },
+  about: { version: '1.2.3', startsAtLogin: true },
+  labels: { on: true, takesFocus: false },
+  problem_report: 'rust-via 1.2.3\nSystem: Fedora Linux 43 (x86_64)\nProblems: none',
   screen_displays: [],
   sound_outputs: [
     { name: 'Speakers', current: true },

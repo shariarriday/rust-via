@@ -5,13 +5,23 @@
 enum { id_custom_set_value = 7, id_custom_get_value, id_custom_save, id_unhandled = 255 };
 enum { HS_MUSIC_CUT_PIN = 1 };
 enum { RGBLED_NUM = 80, RGB_MATRIX_LED_COUNT = 151 };
+enum { MATRIX_ROWS = 6, MATRIX_COLS = 15, NO_LED = 255 };
+static struct { uint8_t matrix_co[MATRIX_ROWS][MATRIX_COLS]; } g_led_config;
+static uint8_t rgb_matrix_get_val(void) { return 128; }
 static uint32_t now;
 static uint32_t timer_read32(void) { return now; }
 static uint32_t timer_elapsed32(uint32_t t) { return now - t; }
 static uint8_t rl_rgb_brightness_val = 55;
 static uint8_t pixels[80][3];
+static uint8_t keys[71][3];
 static void rgb_matrix_set_color(int led, uint8_t r, uint8_t g, uint8_t b) {
-    assert(led >= 71 && led < 151);
+    assert(led >= 0 && led < 151);
+    if (led < 71) {
+        keys[led][0] = r;
+        keys[led][1] = g;
+        keys[led][2] = b;
+        return;
+    }
     pixels[led - 71][0] = r;
     pixels[led - 71][1] = g;
     pixels[led - 71][2] = b;
@@ -79,7 +89,47 @@ static void reads_leds(void) {
     assert(beyond[0] == id_unhandled);
 }
 
+static void lights_keys(void) {
+    // The second row starts at LED 14, and its last place has no LED.
+    for (int i = 0; i < MATRIX_ROWS * MATRIX_COLS; i++) g_led_config.matrix_co[i / 15][i % 15] = i < 71 ? i : NO_LED;
+    g_led_config.matrix_co[0][14] = NO_LED;
+
+    uint8_t probe[32] = {8, 0x4c, 0x4b};
+    nut65_bar_command(probe, sizeof probe);
+    assert(probe[0] == 8 && probe[3] == 'R' && probe[4] == 'V' && probe[5] == 1 && probe[6] == 6 && probe[7] == 15);
+
+    now = 100;
+    uint8_t red[32] = {7, 0x4c, 0x4b, 'R', 'V', 1, 1, 255, 0, 0, 0x01, 0x40, 0x01};
+    nut65_bar_command(red, sizeof red);
+    assert(red[0] == 7);
+    nut65_bar_overlay();
+    assert(keys[0][0] == 128 && keys[16][0] == 128 && keys[0][1] == 0);
+    assert(keys[1][0] == 0 && keys[14][0] == 0);
+
+    // Another colour joins it, and one key goes back to the keyboard.
+    uint8_t blue[32] = {7, 0x4c, 0x4b, 'R', 'V', 1, 1, 0, 0, 255, 0x02};
+    nut65_bar_command(blue, sizeof blue);
+    uint8_t release[32] = {7, 0x4c, 0x4b, 'R', 'V', 1, 0, 0, 0, 0, 0x01};
+    nut65_bar_command(release, sizeof release);
+    for (int i = 0; i < 71; i++) keys[i][0] = keys[i][2] = 9;
+    nut65_bar_overlay();
+    assert(keys[0][0] == 9 && keys[1][2] == 128 && keys[16][0] == 128);
+
+    uint8_t wrong[32] = {7, 0x4c, 0x4b, 'R', 'V', 1, 2};
+    nut65_bar_command(wrong, sizeof wrong);
+    assert(wrong[0] == id_unhandled);
+
+    // Without news they all go back.
+    now += 6000;
+    nut65_bar_tick();
+    for (int i = 0; i < 71; i++) keys[i][0] = keys[i][2] = 9;
+    nut65_bar_overlay();
+    assert(keys[1][2] == 9 && keys[16][0] == 9 && saves == 0);
+    now = 0;
+}
+
 int main(void) {
+    lights_keys();
     draws_colors();
     reads_leds();
     now = 0;

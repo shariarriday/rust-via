@@ -8,6 +8,7 @@ void nut65_bar_tick(void);
 // What the app can ask for on this channel, by id.
 enum {
     BAR_SETTINGS = 0x42, // the manufacturer's own bar settings
+    BAR_KEYS = 0x4B,     // lights some of the keys in one colour
     BAR_LEDS = 0x4C,     // the colours all LEDs show now
     BAR_METERS = 0x50,   // draws one or two meters: fill and colour
     BAR_COLORS = 0x53,   // draws colours blended along the bar
@@ -20,6 +21,13 @@ static uint8_t bar_shape;
 static uint8_t bar_count; // meters or colours; 0 leaves the bar to the keyboard
 static uint8_t bar_data[BAR_MAX_COLORS * 3];
 static uint32_t bar_updated;
+
+// Keys the app lights, by their place in the switch matrix, and their colours.
+#define KEY_PLACES (MATRIX_ROWS * MATRIX_COLS)
+#define KEY_BYTES ((KEY_PLACES + 7) / 8)
+static uint8_t key_lit[KEY_BYTES];
+static uint8_t key_rgb[KEY_PLACES][3];
+static uint32_t keys_updated;
 
 extern LED_TYPE rgb_matrix_ws2812_array[RGB_MATRIX_LED_COUNT];
 
@@ -36,6 +44,47 @@ void nut65_bar_tick(void) {
         bar_count = 0;
         bar_input();
     }
+    if (timer_elapsed32(keys_updated) >= 6000) {
+        for (uint8_t i = 0; i < KEY_BYTES; i++) key_lit[i] = 0;
+    }
+}
+
+static void keys_draw(void) {
+    uint8_t level = rgb_matrix_get_val();
+    for (uint8_t i = 0; i < KEY_PLACES; i++) {
+        uint8_t led = g_led_config.matrix_co[i / MATRIX_COLS][i % MATRIX_COLS];
+        if (!(key_lit[i / 8] & (1 << (i % 8))) || led == NO_LED) continue;
+        const uint8_t *rgb = key_rgb[i];
+        rgb_matrix_set_color(led, rgb[0] * level / 255, rgb[1] * level / 255, rgb[2] * level / 255);
+    }
+}
+
+// "RV" 1, 1 to light or 0 to let go, a colour, and a bit for each key it is about.
+static bool keys_command(uint8_t *data, uint8_t length) {
+    if (length < 10 + KEY_BYTES) return false;
+    if (data[0] == id_custom_get_value) {
+        data[3] = 'R';
+        data[4] = 'V';
+        data[5] = 1;
+        data[6] = MATRIX_ROWS;
+        data[7] = MATRIX_COLS;
+        return true;
+    }
+    if (data[0] != id_custom_set_value || data[3] != 'R' || data[4] != 'V' || data[5] != 1 || data[6] > 1) {
+        return false;
+    }
+    for (uint8_t i = 0; i < KEY_PLACES; i++) {
+        uint8_t bit = 1 << (i % 8);
+        if (!(data[10 + i / 8] & bit)) continue;
+        if (data[6]) {
+            key_lit[i / 8] |= bit;
+            for (uint8_t c = 0; c < 3; c++) key_rgb[i][c] = data[7 + c];
+        } else {
+            key_lit[i / 8] &= ~bit;
+        }
+    }
+    keys_updated = timer_read32();
+    return true;
 }
 
 static void bar_led(uint8_t i, uint8_t r, uint8_t g, uint8_t b) {
@@ -70,6 +119,7 @@ static void bar_draw_colors(void) {
 }
 
 void nut65_bar_overlay(void) {
+    keys_draw();
     if (!bar_count) return;
     if (bar_shape == BAR_METERS) {
         bar_draw_meters();
@@ -165,6 +215,7 @@ void nut65_bar_command(uint8_t *data, uint8_t length) {
     bool known = false;
     switch (length < 3 ? 0 : data[2]) {
         case BAR_SETTINGS: known = bar_settings(data, length, &dirty); break;
+        case BAR_KEYS:     known = keys_command(data, length); break;
         case BAR_LEDS:     known = bar_read_leds(data, length); break;
         case BAR_METERS:   known = bar_draw(data, length, 2, 4); break;
         case BAR_COLORS:   known = bar_draw(data, length, BAR_MAX_COLORS, 3); break;

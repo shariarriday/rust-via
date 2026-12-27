@@ -4,15 +4,19 @@
 //! everywhere, and the profile of the app in front adds to or overrides them.
 //! Either may have the keyboard follow the screen's colour instead.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+use std::time::Duration;
 
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use serde::{Deserialize, Serialize};
 
+use crate::actions::{Act, Action};
+use crate::color::{self, Rgb};
 use crate::engine::Step;
 use crate::keys::{Key, Mods};
 use crate::macros;
 use crate::screen::ScreenSettings;
+use crate::snippets::{Snippet, Snippets};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -22,9 +26,17 @@ pub struct Config {
     pub profiles: Vec<Profile>,
     /// Macros any profile can play by name.
     pub macros: Vec<Named>,
+    /// Text that expands while typing, in every app.
+    pub snippets: Vec<Snippet>,
+    /// Lighting that hotkeys can show by name.
+    pub scenes: Vec<Scene>,
     /// How profiles that match the screen follow it.
     pub screen: ScreenSettings,
+    /// Milliseconds that tell a tap from a hold, and two taps from a double one.
+    pub tap_time: u16,
 }
+
+const TAP_TIME: u16 = 200;
 
 impl Default for Config {
     fn default() -> Self {
@@ -36,9 +48,19 @@ impl Default for Config {
             paused: false,
             profiles: vec![default],
             macros: Vec::new(),
+            snippets: Vec::new(),
+            scenes: Vec::new(),
             screen: ScreenSettings::default(),
+            tap_time: TAP_TIME,
         }
     }
+}
+
+/// Lighting with a name.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Scene {
+    pub name: String,
+    pub lighting: Vec<Setting>,
 }
 
 /// A macro in the library.
@@ -59,6 +81,15 @@ pub struct Profile {
     pub lighting: Vec<Setting>,
     /// The keyboard's colour follows the screen while this profile is in use.
     pub match_screen: bool,
+    /// Lights the keys that have hotkeys, where the firmware can light single keys.
+    pub hotkey_light: Option<HotkeyLight>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct HotkeyLight {
+    pub color: String,
+    /// Keeps the other keys dark.
+    pub only: bool,
 }
 
 /// What a key or shortcut does, such as `{ "trigger": "Ctrl+Shift+M", "action": "macro", "value": "Hi{ENT}" }`.
@@ -67,6 +98,8 @@ pub struct Binding {
     pub trigger: String,
     pub action: Action,
     pub value: String,
+    #[serde(default)]
+    pub when: When,
     #[serde(default = "yes")]
     pub enabled: bool,
 }
@@ -75,38 +108,18 @@ fn yes() -> bool {
     true
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+/// How the trigger has to be pressed. Only `Press` acts at once: the others have
+/// to wait and see which one it is.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
-pub enum Action {
-    /// Acts as another key (`value` is its name).
-    Remap,
-    /// Plays a macro (`value` is its text).
-    Macro,
-    /// Plays a macro from the library (`value` is its name).
-    Play,
-    /// Runs a command line.
-    Run,
-    /// Turns a feature of this app on or off (`value` is a `Switch`).
-    Toggle,
-}
-
-/// A feature of this app that a key can turn on and off.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Switch {
-    /// All the keyboard's lights: `rgb`.
-    Rgb,
-    /// A plugin, by its id: `plugin:music`.
-    Plugin(String),
-}
-
-impl Switch {
-    fn parse(text: &str) -> Option<Self> {
-        match text.trim().split_once(':') {
-            None if text.trim() == "rgb" => Some(Self::Rgb),
-            Some(("plugin", id)) if !id.is_empty() => Some(Self::Plugin(id.to_owned())),
-            _ => None,
-        }
-    }
+pub enum When {
+    #[default]
+    Press,
+    Tap,
+    /// Held for a while, or while another key is pressed.
+    Hold,
+    /// Tapped twice.
+    Double,
 }
 
 /// A VIA custom value, as listed in the keyboard's VIA definition: `command`
@@ -131,8 +144,47 @@ impl Setting {
 pub enum Bound {
     Remap(Key),
     Macro(Vec<Step>),
-    Run(String),
-    Toggle(Switch),
+    Act(Act),
+    /// Shows the hotkeys while the key is held.
+    Overlay,
+}
+
+/// What a trigger does, by how it is pressed.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Gestures {
+    pub press: Option<Bound>,
+    pub tap: Option<Bound>,
+    pub hold: Option<Bound>,
+    pub double: Option<Bound>,
+}
+
+impl Gestures {
+    fn slot(&mut self, when: When) -> &mut Option<Bound> {
+        match when {
+            When::Press => &mut self.press,
+            When::Tap => &mut self.tap,
+            When::Hold => &mut self.hold,
+            When::Double => &mut self.double,
+        }
+    }
+
+    fn contradict(&self) -> bool {
+        self.press.is_some()
+            && [&self.tap, &self.hold, &self.double]
+                .iter()
+                .any(|bound| bound.is_some())
+    }
+}
+
+/// What decides which profile applies.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Front {
+    /// The app in front.
+    pub app: Option<String>,
+    /// The profile the user chose to stay with, by name.
+    pub pinned: Option<String>,
+    /// The lighting scene the user chose, by name.
+    pub scene: Option<String>,
 }
 
 /// The macro library, ready to play.
@@ -144,26 +196,31 @@ pub struct Compiled {
     pub paused: bool,
     profiles: Vec<Ready>,
     screen: ScreenSettings,
+    pub tap_time: Duration,
+    pub snippets: Snippets,
+    scenes: Vec<Scene>,
 }
 
 #[derive(Debug)]
 struct Ready {
     name: String,
     apps: Vec<String>,
-    bindings: HashMap<(Mods, Key), Bound>,
+    bindings: HashMap<(Mods, Key), Gestures>,
     lighting: Vec<Setting>,
     match_screen: bool,
+    hotkey_light: Option<(Rgb, bool)>,
 }
 
 impl Config {
     /// Checks every profile; the error names the profile and binding at fault.
     pub fn compile(&self) -> Result<Compiled> {
+        self.check_scenes()?;
         let library = self.library()?;
         let profiles: Vec<Ready> = self
             .profiles
             .iter()
             .map(|p| {
-                p.compile(&library)
+                p.compile(&library, self)
                     .with_context(|| format!("profile \"{}\"", p.name))
             })
             .collect::<Result<_>>()?;
@@ -184,11 +241,48 @@ impl Config {
             }
         }
         self.screen.check().context("screen colour")?;
+        ensure!(
+            (50..=1000).contains(&self.tap_time),
+            "the time that tells a tap from a hold must be 50 to 1000 ms"
+        );
         Ok(Compiled {
             paused: self.paused,
             profiles,
             screen: self.screen.clone(),
+            tap_time: Duration::from_millis(self.tap_time.into()),
+            snippets: Snippets::compile(&self.snippets)?,
+            scenes: self.scenes.clone(),
         })
+    }
+
+    /// What an action does when a script asks for it instead of a key.
+    pub fn steps(&self, action: Action, value: &str) -> Result<Vec<Step>> {
+        let asked = Binding {
+            trigger: String::new(),
+            action,
+            value: value.into(),
+            when: When::Press,
+            enabled: true,
+        };
+        match asked.compile(&self.library()?, self)? {
+            Bound::Macro(steps) => Ok(steps),
+            Bound::Act(act) => Ok(vec![Step::Act(act)]),
+            Bound::Remap(_) | Bound::Overlay => bail!("only a key can do that"),
+        }
+    }
+
+    fn check_scenes(&self) -> Result<()> {
+        let mut names = HashSet::new();
+        for Scene { name, lighting } in &self.scenes {
+            ensure!(!name.trim().is_empty(), "a lighting scene has no name");
+            ensure!(name != "next", "a lighting scene cannot be called \"next\"");
+            ensure!(
+                names.insert(name),
+                "two lighting scenes are called \"{name}\""
+            );
+            check_lighting(lighting).with_context(|| format!("scene \"{name}\""))?;
+        }
+        Ok(())
     }
 
     fn library(&self) -> Result<Library<'_>> {
@@ -208,38 +302,70 @@ impl Config {
 }
 
 impl Profile {
-    fn compile(&self, library: &Library) -> Result<Ready> {
-        let mut bindings = HashMap::new();
+    fn compile(&self, library: &Library, all: &Config) -> Result<Ready> {
+        let mut bindings: HashMap<(Mods, Key), Gestures> = HashMap::new();
         for binding in &self.bindings {
             let trigger = parse_trigger(&binding.trigger)?;
             // Checked even when off, so turning it on cannot fail.
             let bound = binding
-                .compile(library)
+                .compile(library, all)
                 .with_context(|| format!("binding \"{}\"", binding.trigger))?;
             if !binding.enabled {
                 continue;
             }
-            if bindings.insert(trigger, bound).is_some() {
+            let gestures = bindings.entry(trigger).or_default();
+            if gestures.slot(binding.when).replace(bound).is_some() {
                 bail!("\"{}\" is bound twice", binding.trigger);
             }
-        }
-        for setting in &self.lighting {
-            if setting.command.len() != 2 || !(1..=29).contains(&setting.value.len()) {
-                bail!("lighting needs a [channel, id] command and 1-29 value bytes");
+            if gestures.contradict() {
+                bail!(
+                    "\"{}\" cannot act at once and also wait for a tap, a hold or a double tap",
+                    binding.trigger
+                );
             }
         }
+        let hotkey_light = self.hotkey_light.as_ref().map(|light| {
+            let color = color::parse_hex(&light.color)
+                .ok_or_else(|| anyhow!("\"{}\" is not a colour", light.color))?;
+            Ok::<_, anyhow::Error>((color, light.only))
+        });
+        check_lighting(&self.lighting)?;
         Ok(Ready {
             name: self.name.clone(),
             apps: self.apps.iter().map(|app| app_id(app)).collect(),
             bindings,
             lighting: self.lighting.clone(),
             match_screen: self.match_screen,
+            hotkey_light: hotkey_light.transpose()?,
         })
     }
 }
 
+fn check_lighting(lighting: &[Setting]) -> Result<()> {
+    let valid = |s: &Setting| s.command.len() == 2 && (1..=29).contains(&s.value.len());
+    ensure!(
+        lighting.iter().all(valid),
+        "lighting needs a [channel, id] command and 1-29 value bytes"
+    );
+    Ok(())
+}
+
 impl Binding {
-    fn compile(&self, library: &Library) -> Result<Bound> {
+    fn compile(&self, library: &Library, all: &Config) -> Result<Bound> {
+        if let Some(act) = Act::parse(self.action, &self.value)? {
+            match &act {
+                Act::Profile(name) => ensure!(
+                    all.profiles.iter().any(|p| p.name == *name),
+                    "there is no profile called \"{name}\""
+                ),
+                Act::Scene(name) => ensure!(
+                    name == "next" || all.scenes.iter().any(|s| s.name == *name),
+                    "there is no lighting scene called \"{name}\""
+                ),
+                _ => {}
+            }
+            return Ok(Bound::Act(act));
+        }
         Ok(match self.action {
             Action::Remap => Bound::Remap(
                 Key::parse(&self.value).ok_or_else(|| anyhow!("unknown key \"{}\"", self.value))?,
@@ -251,71 +377,116 @@ impl Binding {
                     .cloned()
                     .ok_or_else(|| anyhow!("there is no macro called \"{}\"", self.value))?,
             ),
-            Action::Run if self.value.trim().is_empty() => bail!("the command is empty"),
-            Action::Run => Bound::Run(self.value.trim().to_owned()),
-            Action::Toggle => Bound::Toggle(
-                Switch::parse(&self.value)
-                    .ok_or_else(|| anyhow!("cannot turn \"{}\" on or off", self.value))?,
-            ),
+            _ => Bound::Overlay,
         })
     }
 }
 
 impl Compiled {
-    /// The profile used while `app` is in front.
-    pub fn profile_name(&self, app: Option<&str>) -> Option<&str> {
-        let (own, default) = self.matching(app);
+    /// The profile in use.
+    pub fn profile_name(&self, front: &Front) -> Option<&str> {
+        let (own, default) = self.matching(front);
         own.or(default).map(|p| p.name.as_str())
     }
 
-    pub fn binding(&self, app: Option<&str>, mods: Mods, key: Key) -> Option<&Bound> {
+    pub fn binding(&self, front: &Front, mods: Mods, key: Key) -> Option<&Gestures> {
         if self.paused {
             return None;
         }
-        let (own, default) = self.matching(app);
+        let (own, default) = self.matching(front);
         [own, default]
             .into_iter()
             .flatten()
             .find_map(|p| p.bindings.get(&(mods, key)))
     }
 
-    /// The lighting wanted while `app` is in front.
-    pub fn lighting(&self, app: Option<&str>) -> Vec<Setting> {
+    /// The keys with hotkeys now, to light them: their colour, and whether to
+    /// keep the others dark.
+    pub fn hotkey_light(&self, front: &Front) -> Option<(Vec<Key>, Rgb, bool)> {
+        let (own, default) = self.matching(front);
+        let used = || [own, default].into_iter().flatten();
+        let (color, only) = used()
+            .find_map(|p| p.hotkey_light)
+            .filter(|_| !self.paused)?;
+        let mut keys: Vec<Key> = used()
+            .flat_map(|p| p.bindings.keys())
+            .map(|k| k.1)
+            .collect();
+        keys.sort_unstable();
+        keys.dedup();
+        Some((keys, color, only))
+    }
+
+    /// The lighting wanted now.
+    pub fn lighting(&self, front: &Front) -> Vec<Setting> {
         if self.paused {
             return Vec::new();
         }
-        let (own, default) = self.matching(app);
+        let (own, default) = self.matching(front);
         let mut wanted: Vec<Setting> = default.map(|p| p.lighting.clone()).unwrap_or_default();
         overlay(
             &mut wanted,
             own.map(|p| p.lighting.clone()).unwrap_or_default(),
         );
+        let scene = self.scene(front).map(|scene| scene.lighting.clone());
+        overlay(&mut wanted, scene.unwrap_or_default());
         wanted
     }
 
-    /// How to follow the screen, while `app`'s profile matches it. An app
+    /// The scene shown over the profile's lighting.
+    pub fn scene(&self, front: &Front) -> Option<&Scene> {
+        let name = front.scene.as_ref()?;
+        self.scenes.iter().find(|scene| scene.name == *name)
+    }
+
+    pub fn scene_names(&self) -> Vec<&str> {
+        self.scenes
+            .iter()
+            .map(|scene| scene.name.as_str())
+            .collect()
+    }
+
+    /// How to follow the screen, while the profile in use matches it. An app
     /// profile with lighting of its own decides; otherwise the default does.
-    pub fn screen(&self, app: Option<&str>) -> Option<&ScreenSettings> {
-        if self.paused {
+    pub fn screen(&self, front: &Front) -> Option<&ScreenSettings> {
+        if self.paused || self.scene(front).is_some() {
             return None;
         }
-        let (own, default) = self.matching(app);
+        let (own, default) = self.matching(front);
         let deciding = own
             .filter(|p| p.match_screen || !p.lighting.is_empty())
             .or(default)?;
         deciding.match_screen.then_some(&self.screen)
     }
 
+    /// Whether any key could do something else than usual.
     #[cfg(any(target_os = "linux", test))]
-    pub fn has_bindings(&self) -> bool {
-        !self.paused && self.profiles.iter().any(|p| !p.bindings.is_empty())
+    pub fn changes_keys(&self) -> bool {
+        let bound = self.profiles.iter().any(|p| !p.bindings.is_empty());
+        !self.paused && (bound || !self.snippets.is_empty())
     }
 
-    /// The app's own profile and the default one.
-    fn matching(&self, app: Option<&str>) -> (Option<&Ready>, Option<&Ready>) {
-        let app = app.map(app_id);
-        let own = app.and_then(|app| self.profiles.iter().find(|p| p.apps.contains(&app)));
-        let default = self.profiles.iter().find(|p| p.apps.is_empty());
+    /// Whether any profile is for some apps only.
+    pub fn follow_apps(&self) -> bool {
+        !self.paused && self.profiles.iter().any(|p| !p.apps.is_empty())
+    }
+
+    pub fn has_profile(&self, name: &str) -> bool {
+        self.profiles.iter().any(|p| p.name == name)
+    }
+
+    /// The profile for the app in front, or the one to stay with, and the default one.
+    fn matching(&self, front: &Front) -> (Option<&Ready>, Option<&Ready>) {
+        let find = |wanted: &dyn Fn(&Ready) -> bool| self.profiles.iter().find(|p| wanted(p));
+        let default = find(&|p| p.apps.is_empty());
+        let pinned = front.pinned.as_ref();
+        let own = match pinned.and_then(|name| find(&|p| p.name == *name)) {
+            Some(pinned) => Some(pinned).filter(|p| !p.apps.is_empty()),
+            None => {
+                let app = front.app.as_deref().map(app_id);
+                app.and_then(|app| find(&|p| p.apps.contains(&app)))
+            }
+        };
         (own, default)
     }
 }
@@ -357,6 +528,7 @@ mod tests {
             trigger: trigger.into(),
             action,
             value: value.into(),
+            when: When::Press,
             enabled: true,
         }
     }
@@ -372,7 +544,21 @@ mod tests {
             apps: apps.iter().map(|a| a.to_string()).collect(),
             bindings,
             lighting,
-            match_screen: false,
+            ..Profile::default()
+        }
+    }
+
+    fn front(app: &str) -> Front {
+        Front {
+            app: Some(app.into()),
+            ..Front::default()
+        }
+    }
+
+    fn press(bound: Bound) -> Gestures {
+        Gestures {
+            press: Some(bound),
+            ..Gestures::default()
         }
     }
 
@@ -382,9 +568,6 @@ mod tests {
 
     fn config() -> Config {
         Config {
-            paused: false,
-            macros: Vec::new(),
-            screen: ScreenSettings::default(),
             profiles: vec![
                 profile(
                     "Default",
@@ -402,6 +585,7 @@ mod tests {
                     vec![setting([3, 2], 5)],
                 ),
             ],
+            ..Config::default()
         }
     }
 
@@ -423,41 +607,174 @@ mod tests {
         let ctrl_k = (Mods::CTRL, Key::parse("K").unwrap());
         let f13 = Key::parse("F13").unwrap();
 
-        assert_eq!(compiled.profile_name(Some("code")), Some("Code"));
-        assert_eq!(compiled.profile_name(Some("firefox")), Some("Default"));
-        assert_eq!(compiled.profile_name(None), Some("Default"));
+        let nobody = Front::default();
+        assert_eq!(compiled.profile_name(&front("code")), Some("Code"));
+        assert_eq!(compiled.profile_name(&front("firefox")), Some("Default"));
+        assert_eq!(compiled.profile_name(&nobody), Some("Default"));
 
-        let in_code = |mods, key| compiled.binding(Some("CODE.EXE"), mods, key);
+        let code = front("CODE.EXE");
+        let in_code = |mods, key| compiled.binding(&code, mods, key).cloned();
         assert_eq!(
             in_code(ctrl_k.0, ctrl_k.1),
-            Some(&Bound::Macro(vec![Step::Text("hi".into())]))
+            Some(press(Bound::Macro(vec![Step::Text("hi".into())])))
         );
         assert_eq!(
             in_code(Mods::default(), f13),
-            Some(&Bound::Run("notepad".into()))
+            Some(press(Bound::Act(Act::Run("notepad".into()))))
         );
         assert_eq!(
-            compiled.binding(None, ctrl_k.0, ctrl_k.1),
-            Some(&Bound::Remap(Key::parse("UP").unwrap()))
+            compiled.binding(&nobody, ctrl_k.0, ctrl_k.1),
+            Some(&press(Bound::Remap(Key::parse("UP").unwrap())))
         );
         assert_eq!(
-            compiled.binding(None, Mods::default(), Key::parse("K").unwrap()),
+            compiled.binding(&nobody, Mods::default(), Key::parse("K").unwrap()),
             None
         );
-        assert!(compiled.has_bindings());
+        assert!(compiled.changes_keys());
+    }
+
+    #[test]
+    fn stays_with_a_chosen_profile() {
+        let compiled = config().compile().unwrap();
+        let pinned = |name: &str| Front {
+            pinned: Some(name.into()),
+            ..front("code")
+        };
+        let name = |name| compiled.profile_name(&pinned(name)).map(str::to_owned);
+        assert_eq!(name("Default").unwrap(), "Default");
+        assert_eq!(name("Gone").unwrap(), "Code", "follows the app instead");
+        let elsewhere = Front {
+            app: None,
+            ..pinned("Code")
+        };
+        assert_eq!(compiled.profile_name(&elsewhere), Some("Code"));
+
+        let mut config = config();
+        let mut stay = |name: &str| {
+            config.profiles[0].bindings = vec![binding("F1", Action::Profile, name)];
+            config.compile().map_err(|error| format!("{error:#}"))
+        };
+        assert!(stay("Code").is_ok());
+        let error = stay("Cod").unwrap_err();
+        assert!(error.ends_with("there is no profile called \"Cod\""));
+    }
+
+    #[test]
+    fn tells_ways_to_press_a_key_apart() {
+        let bind = |when, value: &str| Binding {
+            when,
+            ..binding("CAPS", Action::Remap, value)
+        };
+        let compile = |bindings| {
+            let config = Config {
+                profiles: vec![profile("A", &[], bindings, vec![])],
+                ..Config::default()
+            };
+            config.compile().map_err(|error| format!("{error:#}"))
+        };
+        let both = compile(vec![bind(When::Tap, "ESC"), bind(When::Hold, "LCTL")]).unwrap();
+        let caps = Key::parse("CAPS").unwrap();
+        let gestures = both.binding(&Front::default(), Mods::default(), caps);
+        let key = |name| Some(Bound::Remap(Key::parse(name).unwrap()));
+        assert_eq!(
+            gestures,
+            Some(&Gestures {
+                tap: key("ESC"),
+                hold: key("LCTL"),
+                ..Gestures::default()
+            })
+        );
+
+        let twice = compile(vec![bind(When::Tap, "ESC"), bind(When::Tap, "TAB")]);
+        assert!(twice.unwrap_err().ends_with("is bound twice"));
+        let torn = compile(vec![bind(When::Press, "ESC"), bind(When::Hold, "TAB")]);
+        assert!(torn.unwrap_err().contains("cannot act at once"));
+    }
+
+    #[test]
+    fn lights_the_keys_that_have_hotkeys() {
+        let mut config = config();
+        assert_eq!(config.compile().unwrap().hotkey_light(&front("code")), None);
+        config.profiles[0].hotkey_light = Some(HotkeyLight {
+            color: "#ff0000".into(),
+            only: true,
+        });
+        let keys = ["K", "F13"].map(|name| Key::parse(name).unwrap()).to_vec();
+        assert_eq!(
+            config.compile().unwrap().hotkey_light(&front("code")),
+            Some((keys, [255, 0, 0], true)),
+            "each once"
+        );
+        config.paused = true;
+        assert_eq!(config.compile().unwrap().hotkey_light(&front("code")), None);
+        config.profiles[0].hotkey_light.as_mut().unwrap().color = "red".into();
+        let error = format!("{:#}", config.compile().unwrap_err());
+        assert_eq!(error, "profile \"Default\": \"red\" is not a colour");
     }
 
     #[test]
     fn layers_app_lighting_over_the_default() {
         let compiled = config().compile().unwrap();
         assert_eq!(
-            compiled.lighting(None),
+            compiled.lighting(&Front::default()),
             vec![setting([3, 1], 200), setting([3, 2], 1)]
         );
         assert_eq!(
-            compiled.lighting(Some("code")),
+            compiled.lighting(&front("code")),
             vec![setting([3, 1], 200), setting([3, 2], 5)]
         );
+    }
+
+    #[test]
+    fn shows_a_scene_over_the_profiles() {
+        let mut config = config();
+        config.profiles[0].match_screen = true;
+        let scene = |name: &str, effect| Scene {
+            name: name.into(),
+            lighting: vec![setting([3, 2], effect)],
+        };
+        config.scenes = vec![scene("Calm", 9), scene("Party", 40)];
+        let compiled = config.compile().unwrap();
+        let shown = |name: &str| Front {
+            scene: Some(name.into()),
+            ..Front::default()
+        };
+        assert_eq!(
+            compiled.lighting(&shown("Party")),
+            vec![setting([3, 1], 200), setting([3, 2], 40)]
+        );
+        assert!(compiled.screen(&shown("Party")).is_none());
+        assert!(compiled.screen(&shown("Gone")).is_some());
+
+        config.profiles[0].bindings = vec![
+            binding("F1", Action::Scene, "next"),
+            binding("F2", Action::Scene, "Calm"),
+        ];
+        assert!(config.compile().is_ok());
+        config.scenes[0].name = "Quiet".into();
+        let error = |config: &Config| format!("{:#}", config.compile().unwrap_err());
+        assert!(error(&config).ends_with("there is no lighting scene called \"Calm\""));
+        config.scenes[0].name = "Party".into();
+        assert_eq!(error(&config), "two lighting scenes are called \"Party\"");
+    }
+
+    #[test]
+    fn does_what_scripts_ask_for() {
+        let mut config = config();
+        config.macros = vec![Named {
+            name: "Greeting".into(),
+            text: "Hi".into(),
+        }];
+        assert_eq!(
+            config.steps(Action::Play, "Greeting").unwrap(),
+            vec![Step::Text("Hi".into())]
+        );
+        assert_eq!(
+            config.steps(Action::Run, "calc").unwrap(),
+            vec![Step::Act(Act::Run("calc".into()))]
+        );
+        assert!(config.steps(Action::Remap, "ESC").is_err());
+        assert!(config.steps(Action::Profile, "Gone").is_err());
     }
 
     #[test]
@@ -467,7 +784,7 @@ mod tests {
             .profiles
             .push(profile("Game", &["game"], vec![], vec![]));
         let screen_in =
-            |config: &Config, app: &str| config.compile().unwrap().screen(Some(app)).is_some();
+            |config: &Config, app: &str| config.compile().unwrap().screen(&front(app)).is_some();
         assert!(!screen_in(&config, "game"));
 
         // The default's choice holds unless the app's profile has lighting of its own.
@@ -503,12 +820,11 @@ mod tests {
         }
         .compile()
         .unwrap();
-        assert!(compiled.lighting(None).is_empty());
-        assert!(!compiled.has_bindings());
-        assert_eq!(
-            compiled.binding(None, Mods::default(), Key::parse("F13").unwrap()),
-            None
-        );
+        let nobody = Front::default();
+        assert!(compiled.lighting(&nobody).is_empty());
+        assert!(!compiled.changes_keys());
+        let f13 = Key::parse("F13").unwrap();
+        assert_eq!(compiled.binding(&nobody, Mods::default(), f13), None);
     }
 
     #[test]
@@ -611,9 +927,10 @@ mod tests {
         let f5 = Key::parse("F5").unwrap();
         let played = |config: &Config| {
             let compiled = config.compile().unwrap();
-            compiled.binding(None, Mods::default(), f5).cloned()
+            let bound = compiled.binding(&Front::default(), Mods::default(), f5);
+            bound.cloned()
         };
-        let hello = Some(Bound::Macro(vec![Step::Text("hello".into())]));
+        let hello = Some(press(Bound::Macro(vec![Step::Text("hello".into())])));
         assert_eq!(played(&config), hello);
 
         config.profiles[0].bindings.last_mut().unwrap().enabled = false;
@@ -631,16 +948,6 @@ mod tests {
     }
 
     #[test]
-    fn turns_features_on_and_off() {
-        assert_eq!(Switch::parse("rgb"), Some(Switch::Rgb));
-        let music = Switch::Plugin("music".into());
-        assert_eq!(Switch::parse("plugin:music"), Some(music));
-        for wrong in ["", "plugin", "plugin:", "lights", "rgb:1"] {
-            assert_eq!(Switch::parse(wrong), None, "{wrong}");
-        }
-    }
-
-    #[test]
     fn reads_the_settings_file_of_an_older_version() {
         let old = r#"{ "profiles": [{ "name": "A", "bindings":
             [{ "trigger": "F1", "action": "macro", "value": "hi" }] }] }"#;
@@ -648,6 +955,7 @@ mod tests {
         let hi = binding("F1", Action::Macro, "hi");
         assert_eq!(config.profiles[0].bindings, [hi]);
         assert!(config.macros.is_empty());
+        assert_eq!(config.tap_time, TAP_TIME);
     }
 
     #[test]

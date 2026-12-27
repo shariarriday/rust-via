@@ -5,14 +5,22 @@
 //! settings. `external` runs programs as plugins, so new ones need no rebuild.
 
 mod ambient;
+mod breaks;
+mod caps_lock;
 mod external;
+mod fields;
 mod host;
+mod language;
+mod microphone;
 mod music;
+mod notifications;
 mod progress;
+pub mod signals;
 mod system;
+mod timer;
 pub mod usage;
+mod volume;
 
-use std::path::Path;
 use std::time::Duration;
 
 use anyhow::{Context as _, Result};
@@ -20,33 +28,87 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 
-use crate::lighting::Paint;
-pub use host::{Host, Status};
+use crate::color::{self, Rgb};
+use crate::keys::Key;
+use crate::lighting::{Marks, Meter, Paint};
+use fields::Field;
+pub use host::{Folder, Host, Status};
 
-/// Every plugin, most important first: when several want the same lights, the
-/// first one with something to show gets them. So those that show something now
-/// and then come before those that always do. This is only the order to begin
-/// with: the user can change it. Add new built-in plugins here.
-pub fn all(external: &Path) -> Vec<Box<dyn Plugin>> {
-    let mut plugins = vec![
+/// Every built-in plugin, most important first: when several want the same
+/// lights, the first one with something to show gets them. So those that show
+/// something now and then come before those that always do. This is only the order
+/// to begin with: the user can change it. Add new built-in plugins here.
+pub fn all() -> Vec<Box<dyn Plugin>> {
+    vec![
+        Builtin::<signals::Signals>::boxed(),
+        Builtin::<volume::Volume>::boxed(),
+        Builtin::<microphone::Microphone>::boxed(),
+        Builtin::<notifications::Notifications>::boxed(),
+        Builtin::<caps_lock::CapsLock>::boxed(),
+        Builtin::<timer::Timer>::boxed(),
+        Builtin::<breaks::Breaks>::boxed(),
         Builtin::<progress::Progress>::boxed(),
         Builtin::<usage::Usage>::boxed(),
-    ];
-    plugins.extend(external::find(external));
-    plugins.push(Builtin::<music::Music>::boxed());
-    plugins.push(Builtin::<system::System>::boxed());
-    plugins.push(Builtin::<ambient::Ambient>::boxed());
-    plugins
+        Builtin::<music::Music>::boxed(),
+        Builtin::<system::System>::boxed(),
+        Builtin::<language::Language>::boxed(),
+        Builtin::<ambient::Ambient>::boxed(),
+    ]
+}
+
+/// The place after which plugins of the user's own go to begin with: `usage`.
+const EXTERNAL_PLACE: usize = 8;
+
+/// The path of this app, for scripts that run it to leave word.
+fn this_program() -> Value {
+    let program = std::env::current_exe().unwrap_or_default();
+    program.to_string_lossy().into()
+}
+
+/// On or off, for lights that flash a few times; `None` once they are done.
+fn flash(elapsed: Duration, times: u8) -> Option<bool> {
+    const ON: u128 = 350;
+    const OFF: u128 = 200;
+    let elapsed = elapsed.as_millis();
+    (elapsed / (ON + OFF) < times.into()).then_some(elapsed % (ON + OFF) < ON)
+}
+
+/// A colour for the keys that brightens from dim to full, as `part` goes to 1.
+fn shaded(color: Rgb, part: f32) -> Rgb {
+    const DIM: f32 = 0.15;
+    let light = DIM + (1.0 - DIM) * part;
+    color::from_unit(color::to_unit(color).map(|c| c * light))
+}
+
+/// Meters on the keys 1 to 0, side by side as on a light bar.
+fn number_row(meters: &[Meter]) -> Marks {
+    const FIRST: u8 = 0x1E;
+    const KEYS: usize = 10;
+    let width = KEYS / meters.len().max(1);
+    let lit = |meter: &Meter, at: usize| match meter.fill {
+        // The last key brightens as its tenth fills up.
+        Some(fill) => (f32::from(fill) / 100.0 * width as f32 - at as f32).clamp(0.0, 1.0),
+        None => 0.3,
+    };
+    let keys = meters.iter().take(KEYS).enumerate().flat_map(|(i, meter)| {
+        (0..width).map(move |at| {
+            let color = color::to_unit(meter.color).map(|c| c * lit(meter, at));
+            (Key(FIRST + (i * width + at) as u8), color::from_unit(color))
+        })
+    });
+    keys.collect()
 }
 
 /// What a plugin is, for the UI and the settings file.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
 pub struct Manifest {
     pub id: String,
     pub name: String,
     pub description: String,
     /// The program an external plugin runs; `None` for built-in ones.
     pub program: Option<String>,
+    /// Describes the settings, unless the UI has a form of its own for them.
+    pub fields: Vec<Field>,
 }
 
 /// What is going on around the keyboard.
@@ -105,6 +167,11 @@ pub trait Effect: Default + Send + 'static {
     const NAME: &'static str;
     const DESCRIPTION: &'static str;
 
+    /// Describes the settings when they need no form of their own in the UI.
+    fn fields() -> Vec<Field> {
+        Vec::new()
+    }
+
     fn tick(&mut self, settings: &Self::Settings, context: &Context) -> Result<Tick>;
 
     fn readings(&self) -> Value {
@@ -131,7 +198,8 @@ impl<E: Effect> Plugin for Builtin<E> {
             id: E::ID.into(),
             name: E::NAME.into(),
             description: E::DESCRIPTION.into(),
-            program: None,
+            fields: E::fields(),
+            ..Manifest::default()
         }
     }
 
@@ -167,14 +235,55 @@ mod tests {
 
     #[test]
     fn every_plugin_has_its_own_id_and_accepts_its_defaults() {
-        let mut plugins = all(Path::new("/nowhere"));
+        let mut plugins = all();
         let ids: Vec<String> = plugins.iter().map(|p| p.manifest().id).collect();
-        assert_eq!(ids, ["progress", "usage", "music", "system", "ambient"]);
+        let expected = [
+            "signals",
+            "volume",
+            "microphone",
+            "notifications",
+            "caps-lock",
+            "timer",
+            "breaks",
+            "progress",
+            "usage",
+            "music",
+            "system",
+            "language",
+            "ambient",
+        ];
+        assert_eq!(ids, expected);
+        assert_eq!(ids[EXTERNAL_PLACE], "usage");
         for plugin in &mut plugins {
             let defaults = plugin.settings();
             assert!(defaults.is_object());
             plugin.configure(defaults).unwrap();
         }
+    }
+
+    #[test]
+    fn shows_meters_on_the_number_row() {
+        let meter = |fill| Meter {
+            fill,
+            color: [200, 0, 0],
+        };
+        let red = |meters: &[Meter]| -> Vec<u8> {
+            number_row(meters).values().map(|color| color[0]).collect()
+        };
+        assert_eq!(
+            red(&[meter(Some(25))]),
+            [200, 200, 100, 0, 0, 0, 0, 0, 0, 0]
+        );
+        assert_eq!(
+            red(&[meter(Some(100)), meter(None)]),
+            [200, 200, 200, 200, 200, 60, 60, 60, 60, 60]
+        );
+        let keys: Vec<Key> = number_row(&[meter(None)]).into_keys().collect();
+        assert_eq!(
+            (keys[0], keys[9]),
+            (Key::parse("1").unwrap(), Key::parse("0").unwrap())
+        );
+        assert!(number_row(&[]).is_empty());
     }
 
     #[test]

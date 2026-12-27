@@ -38,6 +38,17 @@ export interface ControllerDeps {
   readonly saveDelayMs?: number;
 }
 
+/** A key on a layer, and what it should send. */
+export interface KeyChange {
+  readonly layer: number;
+  readonly row: number;
+  readonly col: number;
+  readonly keycode: number;
+}
+
+/** How many edits of the keymap can be undone. */
+const MAX_HISTORY = 100;
+
 /**
  * Application state for one connected keyboard: connection lifecycle,
  * keymap, macros and custom-menu (lighting) values. UI components read the
@@ -58,6 +69,10 @@ export class KeyboardController {
   lightBar = $state.raw<LightBar | null>(null);
   unsupportedMenuIds = $state.raw<readonly string[]>([]);
   layoutOptions = $state.raw<number[]>([]);
+
+  /** Keymap edits to undo and to do again, the latest last. */
+  private past = $state.raw<readonly (readonly KeyChange[])[]>([]);
+  private undone = $state.raw<readonly (readonly KeyChange[])[]>([]);
 
   private device: RawHidDevice | null = null;
   private channel: CommandChannel | null = null;
@@ -150,24 +165,98 @@ export class KeyboardController {
 
   // ---- keymap ---------------------------------------------------------------
 
-  async setKeycode(layer: number, row: number, col: number, keycode: number): Promise<void> {
-    const service = this.requireService();
-    const line = this.keymap[layer]?.[row];
-    if (!line || line[col] === undefined) throw new RangeError('That key does not exist.');
-    const previous = line[col];
-    if (previous === keycode) return;
-    line[col] = keycode;
-    try {
-      await service.client.setKeycode(layer, row, col, keycode);
-    } catch (error) {
-      line[col] = previous;
-      this.deps.notify('error', `Could not change the key: ${errorMessage(error)}`);
+  setKeycode(layer: number, row: number, col: number, keycode: number): Promise<void> {
+    return this.setKeys([{ layer, row, col, keycode }]);
+  }
+
+  /** Changes keys in one step, which can be undone. */
+  async setKeys(changes: readonly KeyChange[]): Promise<void> {
+    const { before, done } = this.writeKeys(changes);
+    if (before.length) {
+      this.past = [...this.past, before].slice(-MAX_HISTORY);
+      this.undone = [];
     }
+    await done;
+  }
+
+  /** Makes a layer the same as another one. */
+  async copyLayer(from: number, to: number): Promise<void> {
+    const rows = this.keymap[from] ?? [];
+    await this.setKeys(
+      rows.flatMap((keys, row) => keys.map((keycode, col) => ({ layer: to, row, col, keycode }))),
+    );
+  }
+
+  get canUndo(): boolean {
+    return this.past.length > 0;
+  }
+
+  get canRedo(): boolean {
+    return this.undone.length > 0;
+  }
+
+  async undo(): Promise<void> {
+    const last = this.past.at(-1);
+    if (!last) return;
+    const { before, done } = this.writeKeys(last);
+    this.past = this.past.slice(0, -1);
+    this.undone = [...this.undone, before];
+    await done;
+  }
+
+  async redo(): Promise<void> {
+    const last = this.undone.at(-1);
+    if (!last) return;
+    const { before, done } = this.writeKeys(last);
+    this.undone = this.undone.slice(0, -1);
+    this.past = [...this.past, before];
+    await done;
+  }
+
+  /**
+   * Shows changes at once and queues them for the keyboard, so later ones cannot
+   * overtake them. Returns what the keys were before.
+   */
+  private writeKeys(changes: readonly KeyChange[]) {
+    const { client } = this.requireService();
+    const line = ({ layer, row, col }: KeyChange) => {
+      const keys = this.keymap[layer]?.[row];
+      if (keys?.[col] === undefined) throw new RangeError('That key does not exist.');
+      return keys;
+    };
+    const wanted = changes.filter((change) => line(change)[change.col] !== change.keycode);
+    const before = wanted.map((change) => ({ ...change, keycode: line(change)[change.col]! }));
+    const problems: unknown[] = [];
+    const sent = wanted.map(async (change, i) => {
+      const { layer, row, col, keycode } = change;
+      const keys = line(change);
+      keys[col] = keycode;
+      try {
+        await client.setKeycode(layer, row, col, keycode);
+      } catch (error) {
+        problems.push(error);
+        // Unless it was changed again.
+        if (keys[col] === keycode) keys[col] = before[i]!.keycode;
+      }
+    });
+    const done = Promise.all(sent).then(() => {
+      if (!problems.length) return;
+      const what = problems.length === 1 ? 'the key' : `${problems.length} keys`;
+      this.deps.notify('error', `Could not change ${what}: ${errorMessage(problems[0])}`);
+    });
+    return { before, done };
+  }
+
+  /** For when the keymap changes in a way that cannot be undone. */
+  private forgetEdits(): void {
+    this.past = [];
+    this.undone = [];
   }
 
   async resetKeymap(): Promise<void> {
     const service = this.requireService();
     await service.client.resetKeymap();
+    this.forgetEdits();
     this.keymap = await service.readKeymap(this.requireInfo().layerCount);
   }
 
@@ -377,6 +466,7 @@ export class KeyboardController {
       macroCount: info.macroCount,
     });
 
+    this.forgetEdits();
     await service.writeLayers(contents.layers, $state.snapshot(this.keymap));
     this.keymap = await service.readKeymap(info.layerCount);
 
@@ -433,6 +523,7 @@ export class KeyboardController {
       keyboardName: definition.name,
     });
     this.keymap = keymap;
+    this.forgetEdits();
     this.macros = macros;
     this.menuValues = menu.values;
     this.lightBar = menu.lightBar;
@@ -462,6 +553,7 @@ export class KeyboardController {
     this.info = null;
     this.codec = null;
     this.keymap = [];
+    this.forgetEdits();
     this.macros = [];
     this.menuValues = {};
     this.lightBar = null;

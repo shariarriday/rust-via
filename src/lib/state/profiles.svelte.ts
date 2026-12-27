@@ -1,4 +1,5 @@
 import type { ProfilesBackend } from '$lib/native';
+import type { References } from '$lib/profiles/actions';
 import {
   DEFAULT_SCREEN,
   type Binding,
@@ -6,16 +7,20 @@ import {
   type Macro,
   type Profile,
   type ProfilesStatus,
+  type Scene,
   type ScreenSettings,
   type Setting,
+  type Snippet,
 } from '$lib/profiles/model';
 import { errorMessage } from '$lib/utils/async';
 
-/** What a save hands to the engine, besides pausing. */
+/** What a save hands to the engine, besides pausing and the scenes. */
 interface Edited {
   profiles: Profile[];
   macros: Macro[];
+  snippets: Snippet[];
   screen: ScreenSettings;
+  tapTime: number;
 }
 
 /** Per-app profiles being edited, and what the background engine is doing. */
@@ -24,8 +29,15 @@ export class ProfilesStore {
   profiles = $state<Profile[]>([]);
   /** Macros that hotkeys can play. */
   macros = $state<Macro[]>([]);
+  /** Text shortcuts. */
+  snippets = $state<Snippet[]>([]);
+  /** Lighting scenes. They are saved by themselves, at once. */
+  scenes = $state.raw<readonly Scene[]>([]);
+  /** The names of devices that play sound. */
+  outputs = $state.raw<readonly string[]>([]);
   /** How profiles that match the screen follow it. */
   screen = $state<ScreenSettings>(structuredClone(DEFAULT_SCREEN));
+  tapTime = $state(200);
   status = $state<ProfilesStatus | null>(null);
   /** Displays the keyboard's colour can follow, and why they could not be listed. */
   displays = $state<DisplayInfo[]>([]);
@@ -42,15 +54,17 @@ export class ProfilesStore {
   /** Loads the profiles and follows the engine's status. Resolves to a stop function. */
   async load(): Promise<() => void> {
     const stop = await this.native.onProfilesStatus((status) => (this.status = status));
-    const [config, status] = await Promise.all([
-      this.native.getProfiles(),
-      this.native.profilesStatus(),
-    ]);
-    this.status = status;
-    const { profiles, macros, screen } = config;
-    this.reset({ profiles, macros, screen });
-    this.loaded = true;
+    this.status = await this.native.profilesStatus();
+    await this.reload();
     return stop;
+  }
+
+  /** Takes the saved profiles, and forgets edits. */
+  async reload(): Promise<void> {
+    const { profiles, macros, snippets, scenes, screen, tapTime } = await this.native.getProfiles();
+    this.reset({ profiles, macros, snippets, screen, tapTime });
+    this.scenes = scenes;
+    this.loaded = true;
   }
 
   /** Lists the displays again, as they may have changed. */
@@ -64,16 +78,80 @@ export class ProfilesStore {
     }
   }
 
+  /** Lists the devices that play sound again. Hotkeys can do without the list. */
+  async loadOutputs(): Promise<void> {
+    const outputs = await this.native.soundOutputs().catch(() => []);
+    this.outputs = outputs.map(({ name }) => name);
+  }
+
+  /** What hotkeys can refer to. */
+  references(plugins: References['plugins']): References {
+    const { macros, profiles, scenes, outputs } = this;
+    return { macros, profiles, scenes, outputs, plugins };
+  }
+
   /** Saves the edited profiles. @throws the engine's explanation when one is invalid. */
   async save(): Promise<void> {
     const edited = $state.snapshot(this.edited()) as Edited;
-    await this.native.saveProfiles({ paused: this.status?.paused ?? false, ...edited });
+    await this.send(edited, this.scenes);
     this.saved = JSON.stringify(edited);
+  }
+
+  /** Saves lighting under a name, in the place of a scene that has it already. */
+  async saveScene(name: string, lighting: Setting[]): Promise<void> {
+    const scene = { name, lighting };
+    const known = this.scenes.some((other) => other.name === name);
+    const scenes = known
+      ? this.scenes.map((other) => (other.name === name ? scene : other))
+      : [...this.scenes, scene];
+    await this.saveScenes(scenes);
+  }
+
+  /** Renames a scene and what hotkeys call it. */
+  async renameScene(scene: Scene, name: string): Promise<void> {
+    const scenes = this.scenes.map((other) => (other === scene ? { ...other, name } : other));
+    await this.saveScenes(scenes, (profiles) => {
+      for (const binding of profiles.flatMap(({ bindings }) => bindings)) {
+        if (binding.action === 'scene' && binding.value === scene.name) binding.value = name;
+      }
+    });
+  }
+
+  removeScene(scene: Scene): Promise<void> {
+    return this.saveScenes(this.scenes.filter((other) => other !== scene));
+  }
+
+  /** Goes back to the lighting of the profile. */
+  endScene(): Promise<void> {
+    return this.native.endScene();
+  }
+
+  /** Saves scenes at once, and leaves unsaved edits of everything else as they are. */
+  private async saveScenes(
+    scenes: readonly Scene[],
+    adapt: (profiles: Profile[]) => void = () => undefined,
+  ): Promise<void> {
+    const saved = JSON.parse(this.saved) as Edited;
+    adapt(saved.profiles);
+    await this.send(saved, scenes);
+    adapt(this.profiles);
+    this.scenes = scenes;
+    this.saved = JSON.stringify(saved);
+  }
+
+  private send(edited: Edited, scenes: readonly Scene[]): Promise<void> {
+    const paused = this.status?.paused ?? false;
+    return this.native.saveProfiles({ paused, ...edited, scenes: [...scenes] });
   }
 
   async setPaused(paused: boolean): Promise<void> {
     await this.native.pauseProfiles(paused);
     if (this.status) this.status.paused = paused;
+  }
+
+  /** Stays with a profile, whatever app is in front; null follows apps again. */
+  stayWith(name: string | null): Promise<void> {
+    return this.native.stayWithProfile(name);
   }
 
   revert(): void {
@@ -89,6 +167,7 @@ export class ProfilesStore {
       bindings: [],
       lighting: [],
       matchScreen: false,
+      hotkeyLight: null,
     };
     this.profiles.push(profile);
     this.selected = this.profiles.length - 1;
@@ -99,13 +178,29 @@ export class ProfilesStore {
     this.selected = Math.min(this.selected, Math.max(this.profiles.length - 1, 0));
   }
 
+  /** Renames a profile and what hotkeys call it. */
+  renameProfile(profile: Profile, name: string): void {
+    if (!this.profiles.some((other) => other !== profile && other.name === profile.name)) {
+      for (const binding of this.bindings) {
+        if (binding.action === 'profile' && binding.value === profile.name) binding.value = name;
+      }
+    }
+    profile.name = name;
+  }
+
   addApp(app: string): void {
     const name = app.trim();
     if (name && this.current && !this.current.apps.includes(name)) this.current.apps.push(name);
   }
 
   addBinding(profile = this.current): void {
-    const binding: Binding = { trigger: '', action: 'macro', value: '', enabled: true };
+    const binding: Binding = {
+      trigger: '',
+      action: 'macro',
+      value: '',
+      when: 'press',
+      enabled: true,
+    };
     profile?.bindings.push(binding);
   }
 
@@ -135,6 +230,10 @@ export class ProfilesStore {
     return this.bindings.filter(({ action, value }) => action === 'play' && value === macro.name);
   }
 
+  addSnippet(): void {
+    this.snippets.push({ typed: '', text: '', enabled: true });
+  }
+
   setLighting(lighting: Setting[]): void {
     if (this.current) this.current.lighting = lighting;
   }
@@ -153,13 +252,16 @@ export class ProfilesStore {
   }
 
   private edited(): Edited {
-    return { profiles: this.profiles, macros: this.macros, screen: this.screen };
+    const { profiles, macros, snippets, screen, tapTime } = this;
+    return { profiles, macros, snippets, screen, tapTime };
   }
 
   private reset(edited: Edited): void {
     this.profiles = edited.profiles;
     this.macros = edited.macros;
+    this.snippets = edited.snippets;
     this.screen = edited.screen;
+    this.tapTime = edited.tapTime;
     this.saved = JSON.stringify(edited);
     this.selected = Math.min(this.selected, Math.max(edited.profiles.length - 1, 0));
   }

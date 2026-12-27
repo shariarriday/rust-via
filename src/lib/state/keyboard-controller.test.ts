@@ -276,6 +276,40 @@ describe('KeyboardController', () => {
   });
 });
 
+describe('keymap edits', () => {
+  it('puts keys back that the keyboard refuses, and says so once', async () => {
+    const { controller, notify } = setup();
+    await controller.connect(
+      nut65Keyboard({ unsupportedCommands: [Command.DynamicKeymapSetKeycode] }),
+    );
+    const before = JSON.parse(JSON.stringify(controller.keymap)) as unknown;
+    const key = { layer: 0, row: 0, keycode: 4 };
+    await controller.setKeys([
+      { ...key, col: 0 },
+      { ...key, col: 1 },
+    ]);
+    expect(controller.keymap).toEqual(before);
+    expect(notify).toHaveBeenCalledOnce();
+    expect(notify.mock.calls[0]?.[1]).toMatch(/^Could not change 2 keys: /);
+  });
+
+  it('forgets edits when the keymap is reset', async () => {
+    const { controller } = setup();
+    await controller.connect(createDemoKeyboard());
+    await controller.setKeycode(0, 0, 1, 4);
+    expect(controller.canUndo).toBe(true);
+    await controller.undo();
+    expect([controller.canUndo, controller.canRedo]).toEqual([false, true]);
+    await controller.setKeycode(0, 0, 1, 5);
+    expect(controller.canRedo).toBe(false);
+    await controller.resetKeymap();
+    expect(controller.canUndo).toBe(false);
+    await controller.undo();
+    await controller.redo();
+    await expect(controller.setKeycode(9, 0, 0, 4)).rejects.toThrow('does not exist');
+  });
+});
+
 describe('ToastStore and ConfirmStore', () => {
   it('shows and dismisses toasts', () => {
     vi.useFakeTimers();

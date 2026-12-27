@@ -3,7 +3,8 @@
   import Icon from '../common/Icon.svelte';
   import { editorOf } from './editors';
   import type { PluginStatus } from '$lib/plugins/model';
-  import { PluginDraft, type PluginsStore } from '$lib/state/plugins.svelte';
+  import { Draft } from '$lib/state/draft.svelte';
+  import type { PluginsStore } from '$lib/state/plugins.svelte';
   import type { ToastStore } from '$lib/state/toasts.svelte';
   import { errorMessage } from '$lib/utils/async';
 
@@ -17,8 +18,10 @@
   }
 
   let { plugin, store, toasts, first, last }: Props = $props();
-  const draft = untrack(() => new PluginDraft(store, plugin.id, plugin.settings));
-  const Editor = $derived(editorOf(plugin.id));
+  const draft = untrack(
+    () => new Draft(plugin.settings, (settings) => store.configure(plugin.id, settings)),
+  );
+  const Editor = $derived(editorOf(plugin));
   const showing = $derived(store.lights.owner === plugin.id);
 
   $effect(() => draft.touch());
@@ -79,8 +82,8 @@
   {#if plugin.enabled}
     <Editor {draft} {plugin} {store} />
     {#if draft.problem}<p class="error-text" role="alert">{draft.problem}</p>{/if}
-    {#if plugin.problem}<p class="error-text" role="alert">{plugin.problem}</p>{/if}
   {/if}
+  {#if plugin.problem}<p class="error-text" role="alert">{plugin.problem}</p>{/if}
 </section>
 
 <style>

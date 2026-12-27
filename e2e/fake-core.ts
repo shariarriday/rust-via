@@ -1,0 +1,111 @@
+import type { Page } from '@playwright/test';
+
+/** What the desktop app's core answers, by command. */
+export const ANSWERS = {
+  keyboard: { path: 'fake', vendorId: 0x342d, productId: 0xe51a, name: 'NUT65' },
+  keyboards: [],
+  get_profiles: {
+    paused: false,
+    tapTime: 200,
+    macros: [],
+    snippets: [],
+    scenes: [],
+    screen: {
+      display: 0,
+      mode: 'vivid',
+      rate: 10,
+      smoothing: 60,
+      saturation: 150,
+      followBrightness: false,
+      color: [3, 4],
+      brightness: [3, 1],
+      solid: null,
+    },
+    profiles: [
+      {
+        name: 'Default',
+        apps: [],
+        lighting: [],
+        matchScreen: false,
+        hotkeyLight: null,
+        bindings: [
+          { trigger: 'A', action: 'remap', value: 'ESC', when: 'tap', enabled: true },
+          { trigger: 'A', action: 'remap', value: 'LCTL', when: 'hold', enabled: true },
+          { trigger: 'Q', action: 'open', value: 'firefox', when: 'press', enabled: true },
+          { trigger: 'Ctrl+W', action: 'window', value: 'left', when: 'press', enabled: true },
+          { trigger: 'F13', action: 'volume', value: '+5', when: 'press', enabled: true },
+        ],
+      },
+    ],
+  },
+  profiles_status: {
+    paused: false,
+    resting: false,
+    app: 'Code.exe',
+    profile: 'Default',
+    pinned: false,
+    scene: null,
+    screen: false,
+    recentApps: ['Code.exe'],
+    problems: [],
+  },
+  plugins: [],
+  plugins_folder: { path: '/plugins', problems: [], notice: null },
+  lights_status: {
+    off: false,
+    strip: 'ready',
+    owner: null,
+    frame: null,
+    keys: null,
+    singleKeys: true,
+    problem: null,
+  },
+  quiet_lights: {
+    locked: false,
+    idle: 0,
+    night: false,
+    from: '22:00',
+    to: '07:00',
+    brightness: 30,
+  },
+  typing_stats: {
+    enabled: true,
+    since: 1_790_000_000,
+    presses: { 4: 900, 5: 120, 8: 1400, 44: 2100, 21: 300 },
+    chatter: { 8: 30 },
+    fix: false,
+  },
+  screen_displays: [],
+  sound_outputs: [
+    { name: 'Speakers', current: true },
+    { name: 'Headset', current: false },
+  ],
+};
+
+/** Stands in for the core. A keyboard answers just enough to be drawn. */
+export async function withCore(page: Page) {
+  await page.addInitScript((answers: Record<string, unknown>) => {
+    const via = ([command, high = 0, low = 0, size = 0]: number[]): number[] => {
+      if (command === 1) return [1, 0, 12];
+      if (command !== 0x12) return [0xff];
+      // Every key of the first layer is a different one, from A on.
+      const byte = (at: number) => (at % 2 ? 4 + (at - 1) / 2 : 0);
+      const start = high * 256 + low;
+      return [0x12, high, low, size, ...Array.from({ length: size }, (_, i) => byte(start + i))];
+    };
+    const saved: unknown[] = [];
+    Object.assign(window, {
+      saved,
+      isTauri: true,
+      __TAURI_INTERNALS__: {
+        transformCallback: () => 1,
+        invoke: async (command: string, args: Record<string, never>) => {
+          if (command === 'via_request') return via(args.command);
+          if (command === 'save_profiles') saved.push(args.config);
+          return answers[command] ?? null;
+        },
+      },
+      __TAURI_EVENT_PLUGIN_INTERNALS__: { unregisterListener: () => {} },
+    });
+  }, ANSWERS);
+}

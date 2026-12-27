@@ -1,6 +1,7 @@
 // Hide the console window of release builds on Windows.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod actions;
 mod background;
 mod color;
 mod commands;
@@ -9,12 +10,15 @@ mod engine;
 mod keys;
 mod lighting;
 mod macros;
+mod overlay;
 mod platform;
 mod plugins;
 mod profiles;
 mod screen;
+mod snippets;
 mod store;
 mod tray;
+mod typing;
 
 use std::sync::{Arc, Mutex, MutexGuard};
 
@@ -24,11 +28,16 @@ use background::Background;
 use device::{Connection, Model};
 use lighting::Lights;
 use plugins::{Context, Host};
+use typing::TypingStats;
 
 /// Launched at login: start in the tray instead of opening the window.
 const HIDDEN_ARG: &str = "--hidden";
 /// Run by Claude Code's status line and by task hooks, to report usage.
 const USAGE_ARG: &str = "--usage";
+/// Run by any script, to flash the lights.
+const SIGNAL_ARG: &str = "--signal";
+/// Run by any script, to have the running app do what a hotkey can.
+const DO_ARG: &str = "--do";
 
 pub fn show_main_window(app: &AppHandle) {
     if let Some(window) = app.get_webview_window("main") {
@@ -56,9 +65,7 @@ fn start(app: &AppHandle, connection: Arc<Connection>) -> anyhow::Result<()> {
         let _ = window.emit("keyboard-changed", active);
     });
 
-    let plugins = plugins::all(&path(commands::PLUGINS_FOLDER)?);
-    let ids: Vec<String> = plugins.iter().map(|p| p.manifest().id).collect();
-    let lights = Lights::start(path("lights.json")?, connection.clone(), ids);
+    let lights = Lights::start(path("lights.json")?, connection.clone());
 
     let presser = app.clone();
     let background = Background::start(
@@ -66,31 +73,53 @@ fn start(app: &AppHandle, connection: Arc<Connection>) -> anyhow::Result<()> {
         path("profiles.json")?,
         connection,
         lights.clone(),
-        move |switch| commands::toggle(&presser, switch),
+        move |act| commands::act(&presser, act),
     )?;
     let front = background.clone();
-    let host = Host::start(plugins, path("plugins.json")?, lights.clone(), move || {
-        let status = front.status();
-        Context {
-            app: status.app,
-            paused: status.paused,
-        }
-    });
+    let host = Host::start(
+        plugins::all(),
+        path("plugins")?,
+        path("plugins.json")?,
+        lights.clone(),
+        move || {
+            let status = front.status();
+            Context {
+                app: status.app,
+                paused: status.paused,
+            }
+        },
+    );
 
+    app.manage(TypingStats::start(
+        path("typing.json")?,
+        background.engine(),
+    ));
     app.manage(lights);
+    app.manage(commands::KeepAwake::default());
     app.manage(background);
     app.manage(host);
     tray::create(app)?;
     Ok(())
 }
 
+/// Leaves word for the running app, when started for that by a script. This needs
+/// neither a window nor the app to run.
+fn leave_word() -> Option<anyhow::Result<()>> {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let word = |i: usize| args.get(i).map_or("", String::as_str);
+    match word(0) {
+        USAGE_ARG => Some(plugins::usage::bridge(word(1), word(2))),
+        SIGNAL_ARG => Some(plugins::signals::send(&args[1..])),
+        // Starting the app again hands the words to the one that runs: see `main`.
+        DO_ARG => background::parse_action(&args[1..]).err().map(Err),
+        _ => None,
+    }
+}
+
 fn main() {
-    // Status lines and hooks run without a window or single-instance activation.
-    let mut args = std::env::args().skip(1);
-    if args.next().as_deref() == Some(USAGE_ARG) {
-        let mut next = || args.next().unwrap_or_default();
-        if let Err(error) = plugins::usage::bridge(&next(), &next()) {
-            eprintln!("{error}");
+    if let Some(result) = leave_word() {
+        if let Err(error) = result {
+            eprintln!("{error:#}");
             std::process::exit(1);
         }
         return;
@@ -99,9 +128,17 @@ fn main() {
     let for_exit = connection.clone();
 
     let app = tauri::Builder::default()
-        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
-            show_main_window(app)
-        }))
+        .plugin(tauri_plugin_single_instance::init(
+            |app, args, _cwd| match args.iter().position(|arg| arg == DO_ARG) {
+                Some(at) => {
+                    // Not there yet while the app starts.
+                    if let Some(background) = app.try_state::<Arc<Background>>() {
+                        background.act_for_script(&args[at + 1..]);
+                    }
+                }
+                None => show_main_window(app),
+            },
+        ))
         .plugin(tauri_plugin_autostart::init(
             tauri_plugin_autostart::MacosLauncher::LaunchAgent,
             Some(vec![HIDDEN_ARG]),
@@ -116,14 +153,24 @@ fn main() {
             commands::save_profiles,
             commands::profiles_status,
             commands::pause_profiles,
+            commands::stay_with_profile,
+            commands::end_scene,
             commands::screen_displays,
             commands::lights_status,
+            commands::typing_stats,
+            commands::enable_typing_stats,
+            commands::clear_typing_stats,
+            commands::fix_double_presses,
+            commands::sound_outputs,
+            commands::quiet_lights,
+            commands::configure_quiet_lights,
             commands::turn_lights_off,
             commands::plugins,
             commands::configure_plugin,
             commands::enable_plugin,
             commands::order_plugins,
             commands::plugins_folder,
+            commands::send_signal,
         ])
         .on_window_event(|window, event| {
             // Closing the window keeps the app running in the tray; Quit there exits.
@@ -133,6 +180,10 @@ fn main() {
             }
         })
         .setup(move |app| {
+            if std::env::args().any(|arg| arg == DO_ARG) {
+                eprintln!("rust-via is not running");
+                std::process::exit(1);
+            }
             start(app.handle(), connection)?;
             if !std::env::args().any(|arg| arg == HIDDEN_ARG) {
                 show_main_window(app.handle());
@@ -145,6 +196,7 @@ fn main() {
     app.run(move |app, event| {
         if let RunEvent::Exit = event {
             app.state::<Arc<Lights>>().stop(&for_exit);
+            let _ = app.state::<Arc<TypingStats>>().save();
         }
     });
 }

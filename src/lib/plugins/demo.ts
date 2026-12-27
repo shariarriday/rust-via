@@ -7,10 +7,18 @@ import {
   type LightsStatus,
   type MusicSettings,
   type PluginBackend,
+  type PluginFolder,
   type PluginStatus,
 } from './model';
+import { DEFAULT_QUIET, type QuietSettings } from '$lib/lighting/quiet';
+import type { Field } from './fields';
+import { DEFAULT_LANGUAGE, type LanguageReadings } from './language';
+import { DEFAULT_MICROPHONE } from './microphone';
+import { DEFAULT_NOTIFICATIONS, type NotificationReadings } from './notifications';
 import { DEFAULT_PROGRESS, progressFrame, type Activity, type ProgressSettings } from './progress';
+import { DEFAULT_SIGNALS } from './signals';
 import { DEFAULT_SYSTEM, systemFrame, type SystemSettings, type Vitals } from './system';
+import { DEFAULT_TIMER, timerFrame, type TimerReadings, type TimerSettings } from './timer';
 import {
   DEFAULT_USAGE,
   meters,
@@ -58,6 +66,8 @@ const SAMPLE_VITALS: Vitals = {
 
 /** What each plugin would draw, made up from the clock instead of music or a screen. */
 const DRAWINGS: Readonly<Record<string, (plugin: PluginStatus, ms: number) => Frame | null>> = {
+  timer: ({ settings, readings }) =>
+    timerFrame(settings as TimerSettings, readings as TimerReadings),
   progress: ({ settings, readings }) =>
     progressFrame(settings as ProgressSettings, readings as Activity),
   system: ({ settings, readings }) => systemFrame(settings as SystemSettings, readings as Vitals),
@@ -74,12 +84,14 @@ function builtin(
   description: string,
   settings: object,
   readings: object = {},
+  fields: readonly Field[] = [],
 ): PluginStatus {
   return {
     id,
     name,
     description,
     program: null,
+    fields,
     enabled: false,
     settings,
     readings,
@@ -90,8 +102,100 @@ function builtin(
 /** Plugins without a desktop app behind them, for trying their settings in the demo. */
 export class DemoPlugins implements PluginBackend {
   private off = false;
+  private quiet = DEFAULT_QUIET;
   private readonly listeners = new Set<(off: boolean) => void>();
   private list: PluginStatus[] = [
+    builtin(
+      'signals',
+      'Signals',
+      'Any script flashes the lights with one command: a build is done, a question waits.',
+      DEFAULT_SIGNALS,
+      { executable: 'rust-via' },
+    ),
+    builtin(
+      'volume',
+      'Volume',
+      'The lights show the volume for a moment, whenever it changes.',
+      { color: '#30ff90', mutedColor: '#ff2020', keys: true, row: false },
+      {},
+      [
+        { key: 'color', label: 'Volume colour', type: 'color' },
+        { key: 'mutedColor', label: 'Muted colour', type: 'color' },
+        { key: 'keys', label: 'Light the keys too: brighter when louder', type: 'switch' },
+        {
+          key: 'row',
+          label: 'Show it on the keys 1 to 0 (needs the firmware extension)',
+          type: 'switch',
+        },
+      ],
+    ),
+    builtin(
+      'microphone',
+      'Microphone',
+      'The lights turn red while a program listens to your microphone.',
+      DEFAULT_MICROPHONE,
+      { used: false, muted: false },
+    ),
+    builtin(
+      'notifications',
+      'Notifications',
+      'The lights flash when a program wants your attention, until you look at it.',
+      DEFAULT_NOTIFICATIONS,
+      { recent: ['Discord.exe', 'OUTLOOK.EXE'], waiting: [] } satisfies NotificationReadings,
+    ),
+    builtin(
+      'caps-lock',
+      'Caps Lock',
+      'The lights change colour while Caps Lock is on.',
+      { color: '#ffffff', bar: true, keys: true, key: false },
+      {},
+      [
+        { key: 'color', label: 'Colour', type: 'color' },
+        { key: 'bar', label: 'Light the bar', type: 'switch' },
+        { key: 'keys', label: 'Light all keys', type: 'switch' },
+        {
+          key: 'key',
+          label: 'Light the Caps Lock key (needs the firmware extension)',
+          type: 'switch',
+        },
+      ],
+    ),
+    builtin(
+      'timer',
+      'Focus timer',
+      'The light bar drains while you work, then while you rest. Turning it on starts it.',
+      DEFAULT_TIMER,
+      { resting: false, left: 17 * 60 } satisfies TimerReadings,
+    ),
+    builtin(
+      'breaks',
+      'Break reminder',
+      'The lights change colour when you have worked for long, until you have rested.',
+      { work: 50, rest: 5, color: '#ff9000', keys: true },
+      {},
+      [
+        {
+          key: 'work',
+          label: 'Remind me after',
+          type: 'number',
+          min: 10,
+          max: 180,
+          step: 5,
+          unit: ' min',
+        },
+        {
+          key: 'rest',
+          label: 'A rest takes',
+          type: 'number',
+          min: 2,
+          max: 60,
+          step: 1,
+          unit: ' min',
+        },
+        { key: 'color', label: 'Colour', type: 'color' },
+        { key: 'keys', label: 'Light the keys too', type: 'switch' },
+      ],
+    ),
     builtin(
       'progress',
       'Progress',
@@ -122,6 +226,13 @@ export class DemoPlugins implements PluginBackend {
       SAMPLE_VITALS,
     ),
     builtin(
+      'language',
+      'Keyboard language',
+      'The lights have a colour for each language you type in.',
+      DEFAULT_LANGUAGE,
+      { now: { code: 'en-US', name: 'English (United States)' } } satisfies LanguageReadings,
+    ),
+    builtin(
       'ambient',
       'Ambient screen light',
       'The light bar shows the colours along the bottom of your screen.',
@@ -148,11 +259,22 @@ export class DemoPlugins implements PluginBackend {
   }
 
   async orderPlugins(ids: readonly string[]): Promise<void> {
-    this.list = ids.flatMap((id) => this.list.filter((plugin) => plugin.id === id));
+    const rest = this.list.filter(({ id }) => !ids.includes(id));
+    this.list = [...ids.flatMap((id) => this.list.filter((plugin) => plugin.id === id)), ...rest];
   }
 
-  async pluginsFolder(): Promise<string | null> {
+  async pluginsFolder(): Promise<PluginFolder | null> {
     return null;
+  }
+
+  async sendSignal(_words: readonly string[]): Promise<void> {}
+
+  async quietLights(): Promise<QuietSettings> {
+    return { ...this.quiet };
+  }
+
+  async configureQuietLights(settings: QuietSettings): Promise<void> {
+    this.quiet = settings;
   }
 
   async lightsStatus(): Promise<LightsStatus> {

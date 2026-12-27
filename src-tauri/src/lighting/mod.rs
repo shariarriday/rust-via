@@ -7,7 +7,9 @@
 
 mod overrides;
 mod painter;
+mod quiet;
 
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread;
@@ -16,11 +18,13 @@ use std::time::{Duration, Instant};
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
 
-use crate::color::Rgb;
+use crate::color::{self, Rgb};
 use crate::device::{Backlight, Connection};
+use crate::keys::Key;
 use crate::profiles::{Setting, overlay};
 use crate::{lock, store};
 use painter::Painter;
+pub use quiet::Quiet;
 
 /// How often to look again without a change: keeps drawings from expiring and
 /// notices a new keyboard.
@@ -43,12 +47,37 @@ pub struct Meter {
     pub color: Rgb,
 }
 
+impl Frame {
+    /// With `percent` of its brightness.
+    fn dimmed(mut self, percent: u8) -> Self {
+        let dim = |color: &mut Rgb| *color = color::dimmed(*color, percent);
+        match &mut self {
+            Self::Meters(meters) => meters.iter_mut().for_each(|meter| dim(&mut meter.color)),
+            Self::Colors(colors) => colors.iter_mut().for_each(dim),
+        }
+        self
+    }
+}
+
+/// Colours of single keys, for keyboards that can light them one by one.
+pub type Marks = BTreeMap<Key, Rgb>;
+
 /// What a plugin wants to show. Whatever it leaves out stays free for others.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Paint {
     pub strip: Option<Frame>,
     /// One colour for all the keys.
     pub keys: Option<Rgb>,
+    pub marks: Marks,
+}
+
+/// What the profile in use wants the keys to look like.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Look {
+    pub settings: Vec<Setting>,
+    pub marks: Marks,
+    /// Keeps the keys without a mark dark.
+    pub only_marks: bool,
 }
 
 /// Whether the keyboard has a light bar this app can draw on.
@@ -76,17 +105,24 @@ pub struct Status {
     pub frame: Option<Frame>,
     /// The colour a plugin gives the keys.
     pub keys: Option<Rgb>,
+    /// Whether single keys can be lit.
+    pub single_keys: bool,
     pub problem: Option<String>,
 }
 
 /// Everybody's wishes.
 #[derive(Debug, Clone, Default)]
 struct Wanted {
+    /// Turned off by the user.
     off: bool,
+    /// Nobody is there to see the lights.
+    unseen: bool,
+    /// Percent of the usual brightness at night.
+    dimmed: Option<u8>,
     /// This app's window is in front: the keys show the keyboard's own lighting,
     /// so it can be edited.
     resting: bool,
-    profile: Vec<Setting>,
+    profile: Look,
     /// By rank: the first one with something to show wins.
     plugins: Vec<(String, Paint)>,
     stopped: bool,
@@ -96,8 +132,11 @@ struct Wanted {
 #[derive(Debug, Clone, Default, PartialEq)]
 struct Scene {
     off: bool,
+    dimmed: Option<u8>,
     profile: Vec<Setting>,
     keys: Option<Rgb>,
+    marks: Marks,
+    only_marks: bool,
     strip: Option<(String, Frame)>,
 }
 
@@ -106,22 +145,34 @@ impl Wanted {
         if self.stopped {
             return Scene::default();
         }
-        if self.off {
+        if self.off || self.unseen {
             return Scene {
                 off: true,
                 ..Scene::default()
             };
         }
+        let mut plugins = self.plugins.iter();
+        let strip = plugins.find_map(|(id, paint)| Some((id, paint.strip.clone()?)));
+        let dim = |frame: Frame| match self.dimmed {
+            Some(percent) => frame.dimmed(percent),
+            None => frame,
+        };
         let mut scene = Scene {
-            strip: self
-                .plugins
-                .iter()
-                .find_map(|(id, paint)| Some((id.clone(), paint.strip.clone()?))),
+            strip: strip.map(|(id, frame)| (id.clone(), dim(frame))),
             ..Scene::default()
         };
         if !self.resting {
-            scene.profile = self.profile.clone();
+            let marked = |paint: &&Paint| !paint.marks.is_empty();
+            let marks = self.plugins.iter().map(|(_, paint)| paint).find(marked);
+            scene.dimmed = self.dimmed;
+            scene.profile = self.profile.settings.clone();
             scene.keys = self.plugins.iter().find_map(|(_, paint)| paint.keys);
+            scene.only_marks = self.profile.only_marks;
+            // A plugin's marks go over the profile's.
+            scene.marks = self.profile.marks.clone();
+            scene
+                .marks
+                .extend(marks.iter().flat_map(|paint| &paint.marks));
         }
         scene
     }
@@ -144,15 +195,17 @@ impl Scene {
     }
 }
 
-/// Remembers "RGB off" across restarts.
-#[derive(Debug, Default, Serialize, Deserialize)]
+/// Kept across restarts.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 struct Saved {
     off: bool,
+    quiet: Quiet,
 }
 
 pub struct Lights {
     path: PathBuf,
+    saved: Mutex<Saved>,
     wanted: Mutex<Wanted>,
     changed: Condvar,
     painter: Mutex<Painter>,
@@ -160,17 +213,13 @@ pub struct Lights {
 }
 
 impl Lights {
-    /// Starts showing what is wanted. `plugins` lists their ids, most important first.
-    pub fn start(path: PathBuf, keyboard: Arc<Connection>, plugins: Vec<String>) -> Arc<Self> {
+    /// Starts showing what is wanted.
+    pub fn start(path: PathBuf, keyboard: Arc<Connection>) -> Arc<Self> {
         let (saved, _) = store::load_or_default::<Saved>(&path);
         let this = Arc::new(Self {
             path,
             wanted: Mutex::new(Wanted {
                 off: saved.off,
-                plugins: plugins
-                    .into_iter()
-                    .map(|id| (id, Paint::default()))
-                    .collect(),
                 ..Wanted::default()
             }),
             changed: Condvar::new(),
@@ -179,9 +228,11 @@ impl Lights {
                 off: saved.off,
                 ..Status::default()
             }),
+            saved: Mutex::new(saved),
         });
         let worker = this.clone();
         thread::spawn(move || worker.work(&keyboard));
+        quiet::follow(this.clone());
         this
     }
 
@@ -195,14 +246,37 @@ impl Lights {
 
     /// Turns every light off, or back to what it would show.
     pub fn set_off(&self, off: bool) -> Result<()> {
-        store::save(&self.path, &Saved { off })?;
+        self.save(|saved| saved.off = off)?;
         self.change(|wanted| wanted.off = off);
         lock(&self.status).off = off;
         Ok(())
     }
 
-    /// The settings of the profile in use, and whether this app's window is in front.
-    pub fn set_profile(&self, profile: Vec<Setting>, resting: bool) {
+    /// When the lights go out or dim by themselves.
+    pub fn quiet(&self) -> Quiet {
+        lock(&self.saved).quiet.clone()
+    }
+
+    pub fn configure_quiet(&self, quiet: Quiet) -> Result<()> {
+        quiet.check()?;
+        self.save(|saved| saved.quiet = quiet)
+    }
+
+    fn set_quiet(&self, unseen: bool, dimmed: Option<u8>) {
+        self.change(|wanted| (wanted.unseen, wanted.dimmed) = (unseen, dimmed));
+    }
+
+    fn save(&self, change: impl FnOnce(&mut Saved)) -> Result<()> {
+        let mut saved = lock(&self.saved);
+        let mut next = saved.clone();
+        change(&mut next);
+        store::save(&self.path, &next)?;
+        *saved = next;
+        Ok(())
+    }
+
+    /// What the profile in use wants, and whether this app's window is in front.
+    pub fn set_profile(&self, profile: Look, resting: bool) {
         self.change(|wanted| (wanted.profile, wanted.resting) = (profile, resting));
     }
 
@@ -214,13 +288,14 @@ impl Lights {
         });
     }
 
-    /// Sets which plugins go first, by id.
+    /// Sets which plugins there are, by id, the most important first.
     pub fn rank(&self, ids: &[String]) {
-        let place = |id: &String| ids.iter().position(|other| other == id);
         self.change(|wanted| {
-            wanted
-                .plugins
-                .sort_by_key(|(id, _)| place(id).unwrap_or(usize::MAX));
+            let mut known = BTreeMap::from_iter(wanted.plugins.drain(..));
+            wanted.plugins = ids
+                .iter()
+                .map(|id| (id.clone(), known.remove(id).unwrap_or_default()))
+                .collect();
         });
     }
 
@@ -255,20 +330,24 @@ impl Lights {
     fn paint(&self, keyboard: &Connection) -> Scene {
         let mut painter = lock(&self.painter);
         // Read under the painter's lock, so the last word always wins.
-        let scene = lock(&self.wanted).scene();
+        let (scene, off) = {
+            let wanted = lock(&self.wanted);
+            (wanted.scene(), wanted.off)
+        };
         let painted = keyboard
             .with(|via, info, opened| painter.paint(via, info, opened, &scene, Instant::now()))
             .ok()
             .flatten();
-        let (strip, problem) = painted.unwrap_or_default();
+        let painted = painted.unwrap_or_default();
         let (owner, frame) = scene.strip.clone().unzip();
         *lock(&self.status) = Status {
-            off: scene.off,
-            strip,
+            off,
+            strip: painted.strip,
             owner,
             frame,
             keys: scene.keys,
-            problem,
+            single_keys: painted.single_keys,
+            problem: painted.problem,
         };
         scene
     }
@@ -283,9 +362,16 @@ mod tests {
     }
 
     fn wanted() -> Wanted {
-        let paint = |strip, keys| Paint { strip, keys };
+        let paint = |strip, keys| Paint {
+            strip,
+            keys,
+            ..Paint::default()
+        };
         Wanted {
-            profile: vec![Setting::new([3, 1], [9]), Setting::new([3, 3], [7])],
+            profile: Look {
+                settings: vec![Setting::new([3, 1], [9]), Setting::new([3, 3], [7])],
+                ..Look::default()
+            },
             plugins: vec![
                 ("usage".into(), Paint::default()),
                 ("music".into(), paint(colors([1; 3]), None)),
@@ -345,14 +431,45 @@ mod tests {
     }
 
     #[test]
+    fn goes_dark_while_nobody_is_there_and_dims_at_night() {
+        let mut wanted = Wanted {
+            unseen: true,
+            ..wanted()
+        };
+        assert!(wanted.scene().off);
+        (wanted.unseen, wanted.dimmed) = (false, Some(50));
+        wanted.plugins[1].1.strip = colors([200, 100, 1]);
+        let scene = wanted.scene();
+        assert_eq!(scene.strip.unwrap().1, Frame::Colors(vec![[100, 50, 1]]));
+        assert_eq!(scene.dimmed, Some(50));
+        wanted.resting = true;
+        assert_eq!(wanted.scene().dimmed, None, "the keys are being edited");
+    }
+
+    #[test]
+    fn a_plugin_marks_keys_over_the_profile() {
+        let [a, b] = ["A", "B"].map(|name| Key::parse(name).unwrap());
+        let mut wanted = wanted();
+        wanted.profile.marks = Marks::from([(a, [1; 3]), (b, [1; 3])]);
+        wanted.profile.only_marks = true;
+        wanted.plugins[2].1.marks = Marks::from([(b, [2; 3])]);
+        let scene = wanted.scene();
+        assert_eq!(scene.marks, Marks::from([(a, [1; 3]), (b, [2; 3])]));
+        assert!(scene.only_marks);
+        wanted.resting = true;
+        assert!(wanted.scene().marks.is_empty());
+    }
+
+    #[test]
     fn the_order_of_plugins_can_change() {
         let ids = |ids: &[&str]| ids.iter().map(|id| id.to_string()).collect::<Vec<_>>();
         let path = std::env::temp_dir().join("rust-via-no-lights.json");
-        let lights = Lights::start(path, Arc::default(), ids(&["usage", "music"]));
+        let lights = Lights::start(path, Arc::default());
+        lights.rank(&ids(&["usage", "music"]));
         for (plugin, color) in [("usage", [1; 3]), ("music", [2; 3])] {
             let paint = Paint {
                 strip: colors(color),
-                keys: None,
+                ..Paint::default()
             };
             lights.set_paint(plugin, paint);
         }
@@ -360,25 +477,28 @@ mod tests {
         assert_eq!(owner(), "usage");
         lights.rank(&ids(&["music", "usage"]));
         assert_eq!(owner(), "music");
+        lights.rank(&ids(&["new", "usage"]));
+        assert_eq!(owner(), "usage", "music is gone, and new shows nothing yet");
         lights.stop(&Connection::default());
     }
 
     #[test]
     fn remembers_off() {
         let dir = std::env::temp_dir().join(format!("rust-via-lights-{}", std::process::id()));
-        let start = || {
-            Lights::start(
-                dir.join("lights.json"),
-                Arc::default(),
-                vec!["music".into()],
-            )
-        };
+        let start = || Lights::start(dir.join("lights.json"), Arc::default());
         let lights = start();
         assert!(!lights.is_off());
         lights.set_off(true).unwrap();
         assert!(lights.status().off);
+        let quiet = Quiet {
+            idle: 9,
+            ..Quiet::default()
+        };
+        lights.configure_quiet(quiet.clone()).unwrap();
         lights.stop(&Connection::default());
-        assert!(start().is_off());
+        let again = start();
+        assert!(again.is_off());
+        assert_eq!(again.quiet(), quiet);
         std::fs::remove_dir_all(dir).unwrap();
     }
 }

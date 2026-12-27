@@ -33,6 +33,10 @@ keyboard's VIA definition, so another VIA keyboard needs only its definition. Co
   - **any keycode:** type an expression such as `LCTL(KC_C)` or `LT(1,KC_SPC)`. Errors are
     explained as you type;
   - **press to assign:** press a key on the computer's keyboard.
+- **Undo and redo:** the last 100 changes, with buttons or Ctrl+Z and Ctrl+Y. A reset, a restored backup
+  or another keyboard starts afresh.
+- **Swap:** select a key, choose _Swap_, then click the key it should trade places with.
+- **Copy layer to…** makes another layer the same as this one, and shows it. It is one step to undo.
 - **Encoding:** QMK keycodes are encoded for the keyboard's protocol: the legacy layout below
   protocol 12, the QMK 0.19 layout from 12. Unknown values are shown in hex and kept as they are.
 
@@ -64,13 +68,17 @@ keyboard's VIA definition, so another VIA keyboard needs only its definition. Co
   The demo and [compatible firmware](via-protocol.md#the-light-bar) also expose the bar's own mode,
   brightness and microphone input. On stock firmware the preview leaves the separate bar blank and
   says so, because the app cannot read its state.
+- **Lighting scenes** (desktop app only): saves the look of the keyboard under a name, at once. See
+  [profiles.md](profiles.md#lighting-scenes).
+- **Lights out:** off while the computer is locked, its screen is off or nobody uses it, and dimmer
+  between two times of day. See [architecture.md](architecture.md#lights).
 - **RGB off:** while every light is off, the controls are locked, since saving an edit would save
   "off" on the keyboard along with it.
 
 ### Plugins
 
-What draws on the lights: progress, Claude and Codex limits, music, temperatures, ambient screen
-light and programs of your own. See [plugins.md](plugins.md). Each has a switch, its settings, which
+What draws on the lights: signals, a focus timer, progress, limits, music, temperatures and more, and
+programs of your own. See [plugins.md](plugins.md). Each has a switch, its settings, which
 apply by themselves, and any problem it has. Arrows move it up or down: the first with something to
 show gets the lights.
 
@@ -101,6 +109,16 @@ Only in the desktop app. See [profiles.md](profiles.md#hotkeys-tab).
 - **Unmapped positions:** matrix positions not drawn in the layout are listed, so a stuck or
   hidden switch is still visible.
 - **Demo:** the computer's keyboard drives the simulated one.
+- **Typing statistics** (desktop app only, off until turned on): how often each key was pressed, as a
+  heatmap on the first layer, and keys that fire twice for one press. A press counts as a second one
+  when it comes within 25 ms of letting go, which no finger does; keys with three or more are listed.
+  - Only counts per key are kept, in `typing.json`: never the order, the time or the text. _Forget
+    them_ clears the counts.
+  - On Windows every keyboard counts, because the hook cannot tell them apart. On Linux only the VIA
+    keyboard does, and without hotkeys it is only read along with, not taken over.
+
+- **Ignore the second press** keeps those double presses from the apps, with or without counting. It
+  works while profiles are not paused. On Linux this takes the keyboard over, as hotkeys do.
 
 ### Settings
 
@@ -110,10 +128,13 @@ Only in the desktop app. See [profiles.md](profiles.md#hotkeys-tab).
   - layers as QMK keycode names, so it moves between firmware versions;
   - macros as text;
   - layout options;
-  - custom menu values.
+  - custom menu values;
+  - in the desktop app, also `desktop`: the profiles with their hotkeys, macros, text shortcuts and scenes, the plugins with
+    their settings and order, and the lights-out settings.
 
   The core fields match VIA's own saved layouts. A restore reports, rather than skips silently,
-  keys or macros it could not apply.
+  keys or macros it could not apply, and plugins that are not installed here. Because hotkeys can start
+  programs, the question before a restore names every program the file's hotkeys can start.
 
 - **Layout options:** for keyboards with physical variants, written to the keyboard.
 - **Keyboard definitions:** add a VIA definition JSON, for a new keyboard or a firmware variant,

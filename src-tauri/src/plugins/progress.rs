@@ -2,21 +2,19 @@
 
 use std::time::Duration;
 
-use anyhow::{Result, ensure};
+use anyhow::Result;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use super::{Context, Effect, Settings, Tick};
+use super::{Context, Effect, Settings, Tick, number_row, shaded};
 use crate::color::{self, Rgb};
-use crate::lighting::{Frame, Meter, Paint};
+use crate::lighting::{Frame, Marks, Meter, Paint};
 use crate::platform::{Progress as Item, Watcher};
 
 /// Often enough for a bar that takes a minute to fill up, and little work.
 const LOOK: Duration = Duration::from_secs(1);
 /// As many as the light bar can show.
 const MOST: usize = 2;
-/// How bright the keys are when something has just begun.
-const DIM: f32 = 0.15;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -29,6 +27,8 @@ pub struct ProgressSettings {
     pub media_color: String,
     /// Brighten the keys as it goes on.
     pub keys: bool,
+    /// Show it on the number row, where the firmware can light single keys.
+    pub row: bool,
 }
 
 impl Default for ProgressSettings {
@@ -39,19 +39,14 @@ impl Default for ProgressSettings {
             task_color: "#18d860".into(),
             media_color: "#b040ff".into(),
             keys: false,
+            row: false,
         }
     }
 }
 
 impl Settings for ProgressSettings {
     fn check(&self) -> Result<()> {
-        for text in [&self.task_color, &self.media_color] {
-            ensure!(
-                color::parse_hex(text).is_some(),
-                "choose a colour such as #18d860"
-            );
-        }
-        Ok(())
+        color::check([&self.task_color, &self.media_color])
     }
 }
 
@@ -110,11 +105,16 @@ fn draw(activity: &Activity, settings: &ProgressSettings) -> Paint {
         fill: item.done.map(|done| (done * 100.0).round() as u8),
         color,
     };
-    let light = DIM + (1.0 - DIM) * first.done.unwrap_or(0.5);
-    let keys = color::from_unit(color::to_unit(color).map(|part| part * light));
+    let meters: Vec<Meter> = items.iter().map(meter).collect();
     Paint {
-        strip: Some(Frame::Meters(items.iter().map(meter).collect())),
-        keys: settings.keys.then_some(keys),
+        marks: match settings.row {
+            true => number_row(&meters),
+            false => Marks::default(),
+        },
+        strip: Some(Frame::Meters(meters)),
+        keys: settings
+            .keys
+            .then(|| shaded(color, first.done.unwrap_or(0.5))),
     }
 }
 

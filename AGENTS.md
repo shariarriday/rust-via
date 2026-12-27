@@ -54,28 +54,30 @@ for Windows, prefix commands with `MSYS_NO_PATHCONV=1` so container paths are no
 
 ## Where things are
 
-| Path                     | What                                                                    |
-| ------------------------ | ----------------------------------------------------------------------- |
-| `src-tauri/src/`         | Rust core: profile engine, background service, tray                     |
-| `src-tauri/src/device`   | HID, and a driver for each keyboard that needs one                      |
-| `src-tauri/src/lighting` | Who gets the lights; the only code that sends lighting to the keyboard  |
-| `src-tauri/src/plugins`  | Plugins: progress, limits, music, temperatures, ambient light, programs |
-| `src-tauri/src/platform` | Windows and Linux: keys, screen, sound, sensors, what is under way      |
-| `src/lib/via`            | VIA protocol client in TypeScript                                       |
-| `src/lib/definition`     | VIA definition parsing, layouts, menus; built-in definitions            |
-| `src/lib/device`         | What is special about a keyboard model; the simulated keyboard          |
-| `src/lib/lighting`       | QMK's effects in TypeScript, and the preview that uses them             |
-| `src/lib/plugins`        | Plugin settings and readings; stand-ins for the demo                    |
-| `src/lib/keycodes`       | QMK keycode names and encoding for both keycode generations             |
-| `src/lib/state`          | UI state: keyboard controller, profiles, plugins, toasts, confirmations |
-| `src/lib/native`         | Bridge to the Rust core (Tauri commands and events)                     |
-| `src/components`         | Svelte components, one folder per tab                                   |
-| `src/test`               | Test helpers: simulated keyboard fixtures, `FakeNative`                 |
-| `e2e/`                   | Playwright tests against the browser build                              |
-| `examples/plugins`       | An external plugin to start from                                        |
-| `firmware/nut65`         | Optional firmware extension: drawing on the light bar, reading the LEDs |
-| `udev/`                  | Linux udev rule shipped in the deb and rpm packages                     |
-| `spec/`                  | What is implemented, and how                                            |
+| Path                     | What                                                                     |
+| ------------------------ | ------------------------------------------------------------------------ |
+| `src-tauri/src/`         | Rust core: profile engine, background service, tray                      |
+| `src-tauri/src/device`   | HID, and a driver for each keyboard that needs one                       |
+| `src-tauri/src/lighting` | Who gets the lights; the only code that sends lighting to the keyboard   |
+| `src-tauri/src/plugins`  | Plugins, built in and external: signals, timer, progress, music and more |
+| `src-tauri/src/platform` | Windows and Linux: keys, windows, screen, sound, sensors, presence       |
+| `src/lib/via`            | VIA protocol client in TypeScript                                        |
+| `src/lib/definition`     | VIA definition parsing, layouts, menus; built-in definitions             |
+| `src/lib/device`         | What is special about a keyboard model; the simulated keyboard           |
+| `src/lib/lighting`       | QMK's effects in TypeScript, and the preview that uses them              |
+| `src/lib/plugins`        | Plugin settings and readings; stand-ins for the demo                     |
+| `src/lib/profiles`       | Profiles and hotkeys, and what hotkeys can do                            |
+| `src/lib/typing`         | Typing statistics                                                        |
+| `src/lib/keycodes`       | QMK keycode names and encoding for both keycode generations              |
+| `src/lib/state`          | UI state: keyboard controller, profiles, plugins, toasts, confirmations  |
+| `src/lib/native`         | Bridge to the Rust core (Tauri commands and events)                      |
+| `src/components`         | Svelte components, one folder per tab                                    |
+| `src/test`               | Test helpers: simulated keyboard fixtures, `FakeNative`                  |
+| `e2e/`                   | Playwright tests against the browser build, some with a stand-in core    |
+| `examples/plugins`       | An external plugin to start from                                         |
+| `firmware/nut65`         | Optional firmware extension: drawing on the light bar, reading the LEDs  |
+| `udev/`                  | Linux udev rule shipped in the deb and rpm packages                      |
+| `spec/`                  | What is implemented, and how                                             |
 
 [spec/architecture.md](spec/architecture.md) explains how the pieces fit together.
 

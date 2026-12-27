@@ -1,7 +1,9 @@
 import { invoke, isTauri } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
-import type { LightsStatus, PluginBackend, PluginStatus } from '$lib/plugins/model';
-import type { DisplayInfo, ProfilesConfig, ProfilesStatus } from '$lib/profiles/model';
+import type { QuietSettings } from '$lib/lighting/quiet';
+import type { LightsStatus, PluginBackend, PluginFolder, PluginStatus } from '$lib/plugins/model';
+import type { DisplayInfo, ProfilesConfig, ProfilesStatus, SoundOutput } from '$lib/profiles/model';
+import type { TypingBackend, TypingCounts } from '$lib/typing/stats';
 
 /** A VIA keyboard found by the desktop app. */
 export interface NativeKeyboardInfo {
@@ -34,15 +36,23 @@ export interface ProfilesBackend {
   pauseProfiles(paused: boolean): Promise<void>;
   profilesStatus(): Promise<ProfilesStatus>;
   onProfilesStatus(listener: (status: ProfilesStatus) => void): Promise<() => void>;
+  /** Stays with a profile, whatever app is in front; null follows apps again. */
+  stayWithProfile(name: string | null): Promise<void>;
+  /** Goes back to the profile's lighting. */
+  endScene(): Promise<void>;
+  /** Called in the overlay's window each time it appears. */
+  onOverlayShown(listener: () => void): Promise<() => void>;
   /** The displays the keyboard's colour can follow, the primary one first. */
   screenDisplays(): Promise<DisplayInfo[]>;
+  /** The devices that can play sound. */
+  soundOutputs(): Promise<SoundOutput[]>;
 }
 
 /**
  * What the desktop app's Rust core offers the UI. Absent when the UI runs in a
  * plain browser (development and demo), where only the simulated keyboard works.
  */
-export interface Native extends KeyboardBackend, ProfilesBackend, PluginBackend {}
+export interface Native extends KeyboardBackend, ProfilesBackend, PluginBackend, TypingBackend {}
 
 /** Listens to an event of the core. */
 const on =
@@ -67,14 +77,25 @@ export function tauriNative(): Native | null {
     pauseProfiles: (paused) => invoke('pause_profiles', { paused }),
     profilesStatus: () => invoke('profiles_status'),
     onProfilesStatus: on<ProfilesStatus>('profiles-status'),
+    stayWithProfile: (name) => invoke('stay_with_profile', { name }),
+    endScene: () => invoke('end_scene'),
+    onOverlayShown: on<void>('overlay-shown'),
     screenDisplays: () => invoke('screen_displays'),
+    soundOutputs: () => invoke('sound_outputs'),
     plugins: () => invoke<PluginStatus[]>('plugins'),
     configurePlugin: (id, settings) => invoke('configure_plugin', { id, settings }),
     enablePlugin: (id, enabled) => invoke('enable_plugin', { id, enabled }),
     orderPlugins: (ids) => invoke('order_plugins', { ids }),
-    pluginsFolder: () => invoke<string>('plugins_folder'),
+    pluginsFolder: () => invoke<PluginFolder>('plugins_folder'),
+    sendSignal: (words) => invoke('send_signal', { words }),
     lightsStatus: () => invoke<LightsStatus>('lights_status'),
     turnLightsOff: (off) => invoke('turn_lights_off', { off }),
     onLightsOff: on<boolean>('lights-off'),
+    quietLights: () => invoke<QuietSettings>('quiet_lights'),
+    configureQuietLights: (quiet) => invoke('configure_quiet_lights', { quiet }),
+    typingStats: () => invoke<TypingCounts>('typing_stats'),
+    enableTypingStats: (enabled) => invoke('enable_typing_stats', { enabled }),
+    fixDoublePresses: (fix) => invoke('fix_double_presses', { fix }),
+    clearTypingStats: () => invoke('clear_typing_stats'),
   };
 }

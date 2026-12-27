@@ -40,9 +40,13 @@
   {#if store.problem || store.lights.problem}
     <p class="error-text" role="alert">{store.problem || store.lights.problem}</p>
   {/if}
+  {#if store.folder?.notice}
+    <p class="error-text" role="alert">{store.folder.notice}</p>
+  {/if}
 </section>
 
-{#each store.plugins as plugin, index (plugin.id)}
+<!-- A plugin that changed on disk begins anew. -->
+{#each store.plugins as plugin, index (`${plugin.id} ${JSON.stringify(plugin.fields)}`)}
   <PluginCard
     {plugin}
     {store}
@@ -53,9 +57,15 @@
 {/each}
 
 {#if store.folder}
-  <p class="muted folder">
-    To add a plugin of your own, put its folder in <code>{store.folder}</code> and start the app again.
-  </p>
+  <div class="folder">
+    <p class="muted">
+      To add a plugin of your own, put its folder in <code>{store.folder.path}</code>. It shows up
+      here by itself.
+    </p>
+    {#each store.folder.problems as problem (problem)}
+      <p class="error-text">Not used: {problem}</p>
+    {/each}
+  </div>
 {/if}
 
 <style>

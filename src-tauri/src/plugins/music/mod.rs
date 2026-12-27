@@ -128,6 +128,7 @@ fn draw(levels: &Levels, settings: &MusicSettings) -> Paint {
     Paint {
         strip: Some(strip),
         keys: settings.keys.then_some(beat),
+        ..Paint::default()
     }
 }
 

@@ -4,21 +4,24 @@
 //! reads one JSON object per line from its standard input, and prints one per
 //! line for each picture it wants to show. See `spec/plugins.md`.
 
+use std::collections::BTreeMap;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Stdio};
 use std::sync::mpsc::{self, Receiver, TryRecvError};
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 use std::{fs, thread};
 
 use anyhow::{Context as _, Result, bail, ensure};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+use super::fields::Field;
 use super::{Context, Manifest, Plugin, Tick};
 use crate::color::{self, Rgb};
 use crate::device::MAX_COLORS;
-use crate::lighting::{Frame, Meter, Paint};
+use crate::keys::Key;
+use crate::lighting::{Frame, Marks, Meter, Paint};
 use crate::platform;
 
 /// How often to look for something new to show.
@@ -38,6 +41,9 @@ struct Description {
     /// The settings to start with.
     #[serde(default)]
     settings: Value,
+    /// What the settings are, to show a form for them.
+    #[serde(default)]
+    fields: Vec<Field>,
 }
 
 /// One line a plugin prints. Whatever it leaves out stays free for others.
@@ -47,6 +53,8 @@ struct Picture {
     colors: Option<Vec<String>>,
     meters: Option<Vec<MeterLine>>,
     keys: Option<String>,
+    /// Colours of single keys, by their names such as `F1`.
+    marks: BTreeMap<String, String>,
     /// Shown to the user in the plugin's card.
     problem: Option<String>,
 }
@@ -91,34 +99,40 @@ impl Picture {
             }
             (None, None) => None,
         };
-        let keys = self.keys.as_ref().map(color).transpose()?;
-        Ok(Paint { strip, keys })
+        let marks = self.marks.iter().map(|(name, text)| {
+            let key = Key::parse(name).with_context(|| format!("there is no key \"{name}\""))?;
+            Ok((key, color(text)?))
+        });
+        Ok(Paint {
+            strip,
+            keys: self.keys.as_ref().map(color).transpose()?,
+            marks: marks.collect::<Result<Marks>>()?,
+        })
     }
 }
 
-/// The plugins in `folder`, by name. Broken ones are left out.
-pub fn find(folder: &Path) -> Vec<Box<dyn Plugin>> {
-    let Ok(entries) = fs::read_dir(folder) else {
-        return Vec::new();
+/// Where a plugin is, and when its description changed last.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Stamp {
+    pub folder: PathBuf,
+    changed: SystemTime,
+}
+
+/// Every folder in `folder` that describes a plugin.
+pub fn stamps(folder: &Path) -> Vec<Stamp> {
+    let entries = fs::read_dir(folder).into_iter().flatten().flatten();
+    let stamp = |folder: PathBuf| {
+        let about = fs::metadata(folder.join("plugin.json")).ok()?;
+        let changed = about.modified().ok()?;
+        Some(Stamp { folder, changed })
     };
-    let mut found: Vec<External> = Vec::new();
-    for folder in entries.flatten().map(|entry| entry.path()) {
-        if !folder.join("plugin.json").is_file() {
-            continue;
-        }
-        match External::load(&folder) {
-            Ok(plugin) if found.iter().any(|p| p.about.id == plugin.about.id) => {
-                eprintln!("plugin {}: its id is taken", folder.display());
-            }
-            Ok(plugin) => found.push(plugin),
-            Err(error) => eprintln!("plugin {}: {error:#}", folder.display()),
-        }
-    }
-    found.sort_by(|a, b| a.about.name.cmp(&b.about.name));
-    found
-        .into_iter()
-        .map(|plugin| Box::new(plugin) as Box<dyn Plugin>)
-        .collect()
+    let mut stamps: Vec<Stamp> = entries.filter_map(|entry| stamp(entry.path())).collect();
+    stamps.sort_by(|a, b| a.folder.cmp(&b.folder));
+    stamps
+}
+
+pub fn load(folder: &Path) -> Result<Box<dyn Plugin>> {
+    Ok(Box::new(External::load(folder)?))
 }
 
 struct External {
@@ -155,12 +169,10 @@ impl External {
             !about.id.is_empty() && about.id.chars().all(plain),
             "the id may only have a-z, 0-9 and -"
         );
-        ensure!(
-            !["progress", "usage", "music", "system", "ambient"].contains(&about.id.as_str()),
-            "the id \"{}\" belongs to a built-in plugin",
-            about.id
-        );
         ensure!(!about.command.is_empty(), "the command is missing");
+        for field in &about.fields {
+            field.check(&about.settings).context("settings")?;
+        }
         Ok(Self {
             settings: about.settings.clone(),
             about,
@@ -217,6 +229,7 @@ impl Plugin for External {
             name: self.about.name.clone(),
             description: self.about.description.clone(),
             program: Some(self.program().display().to_string()),
+            fields: self.about.fields.clone(),
         }
     }
 
@@ -225,7 +238,16 @@ impl Plugin for External {
     }
 
     fn configure(&mut self, settings: Value) -> Result<()> {
-        self.settings = settings;
+        let mut next = self.about.settings.clone();
+        match (next.as_object_mut(), settings) {
+            // Settings that are new in the plugin start as it says.
+            (Some(next), Value::Object(edited)) => next.extend(edited),
+            (_, edited) => next = edited,
+        }
+        for field in &self.about.fields {
+            field.check(&next)?;
+        }
+        self.settings = next;
         Ok(())
     }
 
@@ -294,6 +316,12 @@ mod tests {
             Some(Frame::Colors(vec![[255, 0, 0], [0, 0, 255]]))
         );
         assert_eq!(paint.keys, Some([0, 255, 0]));
+        let marked = picture(r##"{"marks":{"F1":"#ff0000","KC_A":"#00ff00"}}"##).unwrap();
+        let key = |name| Key::parse(name).unwrap();
+        assert_eq!(
+            marked.marks,
+            Marks::from([(key("A"), [0, 255, 0]), (key("F1"), [255, 0, 0])])
+        );
         let busy = picture(r##"{"meters":[{"color":"#ffffff"}]}"##).unwrap();
         assert_eq!(
             busy.strip,
@@ -307,11 +335,47 @@ mod tests {
             r#"{"colours":[]}"#,
             r#"{"colors":[]}"#,
             r#"{"keys":"red"}"#,
+            r##"{"marks":{"F99":"#ff0000"}}"##,
             r##"{"meters":[{"fill":101,"color":"#ffffff"}]}"##,
             r##"{"meters":[{"color":"#ffffff"}],"colors":["#ffffff"]}"##,
         ] {
             assert!(picture(wrong).is_err(), "{wrong}");
         }
+    }
+
+    #[test]
+    fn the_example_can_be_used() {
+        let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("../examples/plugins/clock");
+        let clock = load(&folder).unwrap().manifest();
+        assert_eq!((clock.id.as_str(), clock.fields.len()), ("clock", 2));
+    }
+
+    #[test]
+    fn checks_settings_against_the_fields_it_describes() {
+        let dir = std::env::temp_dir().join(format!("rust-via-fields-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let describe = |settings: Value| {
+            let about = json!({
+                "id": "x", "name": "X", "command": ["x"], "settings": settings,
+                "fields": [{ "key": "tint", "label": "Tint", "type": "color" }],
+            });
+            fs::write(dir.join("plugin.json"), about.to_string()).unwrap();
+            load(&dir)
+        };
+        let error = describe(json!({})).err().unwrap();
+        assert!(format!("{error:#}").starts_with("settings: \"Tint\" must be a colour"));
+
+        let mut plugin = describe(json!({ "tint": "#ff0000", "new": 1 })).unwrap();
+        assert_eq!(plugin.manifest().fields[0].key, "tint");
+        assert!(plugin.configure(json!({ "tint": "red" })).is_err());
+        plugin.configure(json!({ "tint": "#00ff00" })).unwrap();
+        let expected = json!({ "tint": "#00ff00", "new": 1 });
+        assert_eq!(
+            plugin.settings(),
+            expected,
+            "keeps what is new in the plugin"
+        );
+        fs::remove_dir_all(dir).unwrap();
     }
 
     #[cfg(unix)]
@@ -332,11 +396,11 @@ mod tests {
         });
         write("echo", &echo.to_string());
         write("broken", r#"{"id":"Not OK","name":"x","command":["x"]}"#);
-        write("copycat", r#"{"id":"music","name":"x","command":["x"]}"#);
 
-        let mut plugins = find(&dir);
-        assert_eq!(plugins.len(), 1, "only the valid one");
-        let plugin = &mut plugins[0];
+        let found = stamps(&dir);
+        assert_eq!(found.len(), 2);
+        assert!(load(&found[0].folder).is_err());
+        let mut plugin = load(&found[1].folder).unwrap();
         assert_eq!(plugin.manifest().program.as_deref(), Some("sh"));
         let mut context = Context::default();
         let mut tick = |context: &Context| {

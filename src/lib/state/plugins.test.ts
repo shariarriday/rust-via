@@ -30,14 +30,16 @@ describe('PluginsStore', () => {
     const store = new PluginsStore(new DemoPlugins());
     await store.refresh();
     const ids = () => store.plugins.map(({ id }) => id);
-    expect(ids()).toEqual(['progress', 'usage', 'music', 'system', 'ambient']);
-    await store.move('usage', -1);
+    const middle = ids().slice(2, -2);
+    expect(ids()).toEqual(['signals', 'volume', ...middle, 'language', 'ambient']);
+    await store.move('volume', -1);
     await store.move('ambient', -1);
-    expect(ids()).toEqual(['usage', 'progress', 'music', 'ambient', 'system']);
+    const moved = ['volume', 'signals', ...middle, 'ambient', 'language'];
+    expect(ids()).toEqual(moved);
     // At the ends there is nowhere to go.
-    await store.move('usage', -1);
-    await store.move('system', 1);
-    expect(ids()).toEqual(['usage', 'progress', 'music', 'ambient', 'system']);
+    await store.move('volume', -1);
+    await store.move('language', 1);
+    expect(ids()).toEqual(moved);
   });
 
   it('knows which plugin has the light bar', async () => {

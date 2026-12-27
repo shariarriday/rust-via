@@ -4,26 +4,21 @@ import { ConfirmStore } from '$lib/state/confirm.svelte';
 import { PluginsStore } from '$lib/state/plugins.svelte';
 import { ProfilesStore } from '$lib/state/profiles.svelte';
 import { ToastStore } from '$lib/state/toasts.svelte';
-import { FakeNative } from '../../test/fake-native';
+import { FakeNative, newProfile } from '../../test/fake-native';
 import HotkeysTab from './HotkeysTab.svelte';
 
 async function setup() {
   const native = new FakeNative();
   native.profiles.profiles = [
-    {
-      name: 'Default',
-      apps: [],
-      bindings: [{ trigger: 'F1', action: 'run', value: 'calc', enabled: true }],
-      lighting: [],
-      matchScreen: false,
-    },
-    {
-      name: 'Code',
+    newProfile('Default', {
+      bindings: [{ trigger: 'F1', action: 'run', value: 'calc', when: 'press', enabled: true }],
+    }),
+    newProfile('Code', {
       apps: ['code'],
-      bindings: [{ trigger: 'F1', action: 'play', value: 'Greeting', enabled: true }],
-      lighting: [],
-      matchScreen: false,
-    },
+      bindings: [
+        { trigger: 'F1', action: 'play', value: 'Greeting', when: 'press', enabled: true },
+      ],
+    }),
   ];
   native.profiles.macros = [{ name: 'Greeting', text: 'Hello' }];
   const toasts = new ToastStore();
@@ -73,10 +68,83 @@ describe('HotkeysTab', () => {
     await save();
     await waitFor(() => expect(toasts.items.at(-1)?.message).toBe('Hotkeys saved.'));
     expect(native.profiles.profiles[0]?.bindings).toEqual([
-      { trigger: 'F1', action: 'run', value: 'calc', enabled: false },
-      { trigger: 'Ctrl+F12', action: 'toggle', value: 'rgb', enabled: true },
+      { trigger: 'F1', action: 'run', value: 'calc', when: 'press', enabled: false },
+      { trigger: 'Ctrl+F12', action: 'toggle', value: 'rgb', when: 'press', enabled: true },
     ]);
     expect(warn).not.toHaveBeenCalled();
+  });
+
+  it('turns text shortcuts into longer text', async () => {
+    const { native, save, toasts } = await setup();
+    const card = within(screen.getByRole('region', { name: 'Text shortcuts' }));
+    expect(card.getByText('No text shortcuts yet.')).toBeInTheDocument();
+    for (const [typed, text] of [
+      [';mail', 'me@example.com'],
+      [';now', '{date} {time}'],
+    ]) {
+      await fireEvent.click(card.getByRole('button', { name: 'New text shortcut' }));
+      await fireEvent.input(card.getAllByLabelText('What you type').at(-1)!, {
+        target: { value: typed },
+      });
+      await fireEvent.input(card.getAllByLabelText('What takes its place').at(-1)!, {
+        target: { value: text },
+      });
+    }
+    await fireEvent.click(card.getByLabelText('Use ;now'));
+    await save();
+    await waitFor(() => expect(toasts.items.at(-1)?.message).toBe('Hotkeys saved.'));
+    expect(native.profiles.snippets).toEqual([
+      { typed: ';mail', text: 'me@example.com', enabled: true },
+      { typed: ';now', text: '{date} {time}', enabled: false },
+    ]);
+    await fireEvent.click(card.getByRole('button', { name: 'Remove ;mail' }));
+    expect(card.getAllByLabelText('What you type')).toHaveLength(1);
+  });
+
+  it('lists the devices sound can play through', async () => {
+    await setup();
+    await fireEvent.change(hotkeys().getAllByLabelText('Action')[0]!, {
+      target: { value: 'output' },
+    });
+    const value = hotkeys().getAllByLabelText('Action value')[0]!;
+    expect(value).toHaveValue('next');
+    expect(await within(value).findByRole('option', { name: 'Headset' })).toBeInTheDocument();
+  });
+
+  it('gives one key a tap and a hold, and says when they cannot be told apart', async () => {
+    const { native, save } = await setup();
+    const how = () => hotkeys().getAllByLabelText('How it is pressed');
+    await fireEvent.change(how()[0]!, { target: { value: 'tap' } });
+    await fireEvent.change(screen.getByLabelText('Profile of the new hotkey'), {
+      target: { value: '0' },
+    });
+    await fireEvent.click(screen.getByRole('button', { name: 'Add hotkey' }));
+    await fireEvent.input(hotkeys().getAllByLabelText('Key or shortcut')[1]!, {
+      target: { value: 'F1' },
+    });
+    expect(hotkeys().getAllByText(/cannot be told apart/)).toHaveLength(2);
+    await fireEvent.change(how()[1]!, { target: { value: 'hold' } });
+    expect(hotkeys().queryByText(/cannot be told apart/)).not.toBeInTheDocument();
+
+    const action = hotkeys().getAllByLabelText('Action')[1]!;
+    await fireEvent.change(action, { target: { value: 'overlay' } });
+    expect(hotkeys().getByText(/as long as the key is held/)).toBeInTheDocument();
+    await fireEvent.change(action, { target: { value: 'volume' } });
+    const kind = hotkeys().getAllByLabelText('Action value')[1]!;
+    expect(kind).toHaveValue('+');
+    await fireEvent.change(kind, { target: { value: 'mute' } });
+    expect(hotkeys().queryByLabelText('Volume in percent')).not.toBeInTheDocument();
+    await fireEvent.change(kind, { target: { value: '-' } });
+    await fireEvent.input(hotkeys().getByLabelText('Volume in percent'), {
+      target: { value: '10' },
+    });
+    await fireEvent.input(screen.getByLabelText(/Held after/), { target: { value: '150' } });
+    await save();
+    await waitFor(() => expect(native.profiles.tapTime).toBe(150));
+    expect(native.profiles.profiles[0]?.bindings).toEqual([
+      { trigger: 'F1', action: 'run', value: 'calc', when: 'tap', enabled: true },
+      { trigger: 'F1', action: 'volume', value: '-10', when: 'hold', enabled: true },
+    ]);
   });
 
   it('records a macro and renames it everywhere', async () => {

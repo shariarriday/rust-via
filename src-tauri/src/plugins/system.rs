@@ -81,13 +81,7 @@ impl Settings for SystemSettings {
             self.cool < self.hot,
             "the cool temperature must be below the hot one"
         );
-        for text in [&self.cool_color, &self.hot_color] {
-            ensure!(
-                color::parse_hex(text).is_some(),
-                "choose a colour such as #0090ff"
-            );
-        }
-        Ok(())
+        color::check([&self.cool_color, &self.hot_color])
     }
 }
 
@@ -145,6 +139,7 @@ impl System {
         Paint {
             strip: hottest.map(|_| Frame::Meters(shown.iter().map(meter).collect())),
             keys: hottest.filter(|_| settings.keys).map(shade),
+            ..Paint::default()
         }
     }
 }

@@ -1,5 +1,7 @@
+import type { QuietSettings } from '$lib/lighting/quiet';
 import type { Color, Frame } from '$lib/lighting/strip';
 import type { DisplayInfo } from '$lib/profiles/model';
+import type { Field } from './fields';
 
 /** A plugin as the app's core reports it (src-tauri/src/plugins). */
 export interface PluginStatus {
@@ -8,6 +10,8 @@ export interface PluginStatus {
   readonly description: string;
   /** The program of an external plugin; null for built-in ones. */
   readonly program: string | null;
+  /** What its settings are, when it says so instead of having an editor. */
+  readonly fields: readonly Field[];
   readonly enabled: boolean;
   readonly settings: object;
   /** Live data for the plugin's settings, such as usage limits. */
@@ -24,6 +28,8 @@ export interface LightsStatus {
   readonly frame: Frame | null;
   /** The colour a plugin gives the keys. */
   readonly keys: Color | null;
+  /** Whether single keys can be lit. */
+  readonly singleKeys: boolean;
   readonly problem: string | null;
 }
 
@@ -33,8 +39,18 @@ export const NO_LIGHTS: LightsStatus = {
   owner: null,
   frame: null,
   keys: null,
+  singleKeys: false,
   problem: null,
 };
+
+/** Where the user puts plugins of their own. */
+export interface PluginFolder {
+  readonly path: string;
+  /** What is wrong with those that cannot be used. */
+  readonly problems: readonly string[];
+  /** Why the settings of all plugins had to start afresh. */
+  readonly notice: string | null;
+}
 
 /** Runs plugins and the lights: the desktop app's core, or `DemoPlugins` in the demo. */
 export interface PluginBackend {
@@ -44,10 +60,15 @@ export interface PluginBackend {
   enablePlugin(id: string, enabled: boolean): Promise<void>;
   /** Sets which plugins go first when several want the same lights. */
   orderPlugins(ids: readonly string[]): Promise<void>;
-  /** Where the user puts plugins of their own; null when that is not possible. */
-  pluginsFolder(): Promise<string | null>;
+  /** Null when there can be none. */
+  pluginsFolder(): Promise<PluginFolder | null>;
+  /** Flashes the lights, as `rust-via --signal` does with these words. */
+  sendSignal(words: readonly string[]): Promise<void>;
   lightsStatus(): Promise<LightsStatus>;
   turnLightsOff(off: boolean): Promise<void>;
+  /** When the lights go out or dim by themselves. */
+  quietLights(): Promise<QuietSettings>;
+  configureQuietLights(settings: QuietSettings): Promise<void>;
   /** Called when the lights go off or on, also from the tray or a hotkey. */
   onLightsOff(listener: (off: boolean) => void): Promise<() => void>;
   /** The displays the lights can follow, the primary one first. */

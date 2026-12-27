@@ -1,20 +1,45 @@
 import { describe, expect, it } from 'vitest';
-import { listHotkeys, sameKeys } from './hotkeys';
-import type { Profile } from './model';
+import { hotkeysNow, keyOf, listHotkeys, sameKeys } from './hotkeys';
+import type { Binding, Profile } from './model';
+import { newProfile } from '../../test/fake-native';
 
-const profile = (name: string, apps: string[], ...triggers: string[]): Profile => ({
-  name,
-  apps,
-  bindings: triggers.map((trigger) => ({ trigger, action: 'run', value: 'x', enabled: true })),
-  lighting: [],
-  matchScreen: false,
-});
+const profile = (name: string, apps: string[], ...triggers: string[]): Profile => {
+  const bindings = triggers.map((trigger): Binding => {
+    return { trigger, action: 'run', value: 'x', when: 'press', enabled: true };
+  });
+  return newProfile(name, { apps, bindings });
+};
 
 describe('hotkeys', () => {
   it('compares keys however they are written', () => {
     expect(sameKeys('shift+CTRL+KC_A')).toBe(sameKeys('Control + Shift + a'));
     expect(sameKeys('Super+A')).toBe(sameKeys('Win+A'));
     expect(sameKeys('F1')).not.toBe(sameKeys('Ctrl+F1'));
+    expect(keyOf('Ctrl+Shift+KC_F1')).toBe('f1');
+  });
+
+  it('knows which ones work in a profile', () => {
+    const profiles = [profile('Default', [], 'F1', 'F2'), profile('Code', ['code'], 'kc_f1', 'F3')];
+    profiles[1]!.bindings[1]!.enabled = false;
+    const triggers = (name: string | null) =>
+      hotkeysNow(profiles, name).map(({ trigger }) => trigger);
+    expect(triggers('Code')).toEqual(['kc_f1', 'F2']);
+    expect(triggers('Default')).toEqual(['F1', 'F2']);
+    expect(triggers(null)).toEqual(['F1', 'F2']);
+  });
+
+  it('lets one key be tapped, held and double-tapped', () => {
+    const caps = profile('Default', [], 'CAPS', 'CAPS', 'CAPS');
+    const [first, second, third] = caps.bindings;
+    first!.when = 'tap';
+    second!.when = 'hold';
+    third!.when = 'double';
+    const clashes = () => listHotkeys([caps]).map(({ note }) => note?.clash ?? false);
+    expect(clashes()).toEqual([false, false, false]);
+    third!.when = 'press';
+    expect(clashes()).toEqual([true, true, true]);
+    third!.when = 'tap';
+    expect(listHotkeys([caps])[0]?.note?.text).toBe('Used twice in this profile');
   });
 
   it('points out keys used twice and keys that stand in for the default ones', () => {

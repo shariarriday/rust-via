@@ -9,7 +9,7 @@ import { KeyboardController } from '$lib/state/keyboard-controller.svelte';
 import { PluginsStore } from '$lib/state/plugins.svelte';
 import { ProfilesStore } from '$lib/state/profiles.svelte';
 import { ToastStore } from '$lib/state/toasts.svelte';
-import { FakeNative } from '../../test/fake-native';
+import { FakeNative, newProfile } from '../../test/fake-native';
 
 async function setup(prepare: (native: FakeNative) => void = () => {}) {
   const native = new FakeNative();
@@ -24,6 +24,7 @@ async function setup(prepare: (native: FakeNative) => void = () => {}) {
   const store = new ProfilesStore(native);
   await store.load();
   const plugins = new PluginsStore(native);
+  await plugins.refresh();
   render(ProfilesTab, { props: { controller, store, plugins, toasts, confirm } });
   const toast = () => toasts.items.at(-1)?.message;
   await screen.findByRole('navigation', { name: 'Profiles' });
@@ -49,6 +50,23 @@ describe('ProfilesTab', () => {
 
     native.setStatus({ resting: true });
     await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('Resting'));
+  });
+
+  it('says which scene is shown, and takes the lighting of one', async () => {
+    const lighting = [{ command: [3, 1], value: [40] }];
+    const { native, toast } = await setup((native) => {
+      native.profiles.scenes = [{ name: 'Calm', lighting }];
+      native.status.scene = 'Calm';
+    });
+    expect(screen.getByRole('status')).toHaveTextContent('with the scene Calm.');
+    const scenes = screen.getByLabelText('Use a scene');
+    await fireEvent.change(scenes, { target: { value: '0' } });
+    expect(screen.getByText('brightness 16%')).toBeInTheDocument();
+    expect(scenes).toHaveValue('');
+    await fireEvent.click(saveButton());
+    await waitFor(() => expect(toast()).toBe('Profiles saved.'));
+    expect(native.profiles.profiles[0]?.lighting).toEqual(lighting);
+    expect(native.profiles.scenes).toHaveLength(1);
   });
 
   it('pauses and resumes profiles', async () => {
@@ -95,15 +113,13 @@ describe('ProfilesTab', () => {
     expect(screen.getByText('Unsaved changes')).toBeInTheDocument();
     await fireEvent.click(saveButton());
     await waitFor(() => expect(toast()).toBe('Profiles saved.'));
-    expect(native.profiles.profiles[1]).toEqual({
-      name: 'firefox',
-      apps: ['Code.exe'],
-      bindings: [
-        { trigger: 'Ctrl+Shift+M', action: 'macro', value: 'Hello{KC_ENT}', enabled: true },
-      ],
-      lighting: [],
-      matchScreen: false,
-    });
+    const binding = { trigger: 'Ctrl+Shift+M', action: 'macro', value: 'Hello{KC_ENT}' } as const;
+    expect(native.profiles.profiles[1]).toEqual(
+      newProfile('firefox', {
+        apps: ['Code.exe'],
+        bindings: [{ ...binding, when: 'press', enabled: true }],
+      }),
+    );
     expect(saveButton()).toBeDisabled();
   });
 
@@ -127,6 +143,50 @@ describe('ProfilesTab', () => {
       within(screen.getByRole('navigation')).queryByText('New profile', { selector: '.name' }),
     ).toBeNull();
     expect(saveButton()).toBeDisabled();
+  });
+
+  it('stays with a profile until told otherwise', async () => {
+    const { native, toast } = await setup((native) => {
+      native.profiles.profiles.push(newProfile('Games', { apps: ['game'] }));
+    });
+    const use = screen.getByRole('combobox', { name: 'Use' });
+    await fireEvent.change(use, { target: { value: 'Games' } });
+    await waitFor(() =>
+      expect(screen.getByRole('status')).toHaveTextContent('Staying with Games for Code.exe.'),
+    );
+    await fireEvent.change(use, { target: { value: '' } });
+    await waitFor(() => expect(native.status.pinned).toBe(false));
+    native.rejectSave = 'busy';
+    await fireEvent.change(use, { target: { value: 'Games' } });
+    await waitFor(() => expect(toast()).toBe('busy'));
+  });
+
+  it('lights the keys with hotkeys when the firmware can', async () => {
+    const { native } = await setup((native) => {
+      const { lightsStatus } = native;
+      native.lightsStatus = async () => ({
+        ...(await lightsStatus.call(native)),
+        singleKeys: true,
+      });
+    });
+    await fireEvent.click(screen.getByLabelText('Light the keys that have hotkeys'));
+    await fireEvent.click(screen.getByLabelText('Keep the others dark'));
+    await fireEvent.click(saveButton());
+    await waitFor(() =>
+      expect(native.profiles.profiles[0]?.hotkeyLight).toEqual({ color: '#ffffff', only: false }),
+    );
+  });
+
+  it('keeps hotkeys that switch to a profile when it is renamed', async () => {
+    const { native } = await setup((native) => {
+      native.profiles.profiles[0]!.bindings = [
+        { trigger: 'F9', action: 'profile', value: 'Default', when: 'press', enabled: true },
+      ];
+    });
+    await fireEvent.input(screen.getByLabelText('Name'), { target: { value: 'Everywhere' } });
+    expect(screen.getByLabelText('Action value')).toHaveValue('Everywhere');
+    await fireEvent.click(saveButton());
+    await waitFor(() => expect(native.profiles.profiles[0]?.bindings[0]?.value).toBe('Everywhere'));
   });
 
   it('captures the current lighting for a profile', async () => {

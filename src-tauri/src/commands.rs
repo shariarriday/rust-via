@@ -2,18 +2,20 @@
 //! core that does it, and errors reach the user as text.
 
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use serde_json::Value;
 use tauri::{AppHandle, Emitter, Manager, State};
 
+use crate::actions::{Act, Switch};
 use crate::background::{Background, Status};
 use crate::device::{Connection, DeviceInfo, Model, Via};
-use crate::lighting::{self, Lights};
-use crate::platform::{self, Display};
+use crate::lighting::{self, Lights, Quiet};
+use crate::platform::{self, Awake, Display, SoundOutput};
 use crate::plugins::{self, Host};
-use crate::profiles::{Config, Switch};
-use crate::{store, tray};
+use crate::profiles::Config;
+use crate::typing::{Counts, TypingStats};
+use crate::{lock, overlay, store, tray};
 
 type Answer<T> = Result<T, String>;
 
@@ -81,10 +83,51 @@ pub fn pause_profiles(app: AppHandle, paused: bool) -> Answer<()> {
     answer(set_paused(&app, paused))
 }
 
+/// Stays with a profile, whatever app is in front; without one, follows apps again.
+#[tauri::command]
+pub fn stay_with_profile(background: State<Arc<Background>>, name: Option<String>) {
+    background.stay_with(name);
+}
+
 /// The displays the lights can follow, the primary one first.
 #[tauri::command(async)]
 pub fn screen_displays() -> Answer<Vec<Display>> {
     answer(platform::displays())
+}
+
+/// Goes back to the profile's lighting.
+#[tauri::command(async)]
+pub fn end_scene(background: State<Arc<Background>>) {
+    lock(&background.engine()).show_scene(None);
+}
+
+/// The devices that can play sound.
+#[tauri::command(async)]
+pub fn sound_outputs() -> Answer<Vec<SoundOutput>> {
+    answer(platform::sound_outputs())
+}
+
+// Typing statistics
+
+#[tauri::command]
+pub fn typing_stats(stats: State<Arc<TypingStats>>) -> Counts {
+    stats.counts()
+}
+
+#[tauri::command(async)]
+pub fn enable_typing_stats(stats: State<Arc<TypingStats>>, enabled: bool) -> Answer<()> {
+    answer(stats.enable(enabled))
+}
+
+/// Keeps second presses of keys that fire twice from the apps.
+#[tauri::command(async)]
+pub fn fix_double_presses(stats: State<Arc<TypingStats>>, fix: bool) -> Answer<()> {
+    answer(stats.fix(fix))
+}
+
+#[tauri::command(async)]
+pub fn clear_typing_stats(stats: State<Arc<TypingStats>>) -> Answer<()> {
+    answer(stats.clear())
 }
 
 // Lights and plugins
@@ -92,6 +135,17 @@ pub fn screen_displays() -> Answer<Vec<Display>> {
 #[tauri::command]
 pub fn lights_status(lights: State<Arc<Lights>>) -> lighting::Status {
     lights.status()
+}
+
+/// When the lights go out or dim by themselves.
+#[tauri::command]
+pub fn quiet_lights(lights: State<Arc<Lights>>) -> Quiet {
+    lights.quiet()
+}
+
+#[tauri::command(async)]
+pub fn configure_quiet_lights(lights: State<Arc<Lights>>, quiet: Quiet) -> Answer<()> {
+    answer(lights.configure_quiet(quiet))
 }
 
 #[tauri::command(async)]
@@ -122,11 +176,15 @@ pub fn order_plugins(host: State<Arc<Host>>, ids: Vec<String>) -> Answer<()> {
 
 /// Where the user puts plugins of their own.
 #[tauri::command]
-pub fn plugins_folder(app: AppHandle) -> Answer<PathBuf> {
-    answer(settings_path(&app, PLUGINS_FOLDER))
+pub fn plugins_folder(host: State<Arc<Host>>) -> plugins::Folder {
+    host.folder()
 }
 
-pub const PLUGINS_FOLDER: &str = "plugins";
+/// Flashes the lights, as `rust-via --signal` does.
+#[tauri::command(async)]
+pub fn send_signal(words: Vec<String>) -> Answer<()> {
+    answer(plugins::signals::send(&words))
+}
 
 // Things that can also be done from the tray or with a key
 
@@ -145,13 +203,38 @@ pub fn set_lights_off(app: &AppHandle, off: bool) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Carries out a key bound to a feature of the app.
-pub fn toggle(app: &AppHandle, switch: Switch) {
-    let result = match &switch {
-        Switch::Rgb => set_lights_off(app, !app.state::<Arc<Lights>>().is_off()),
-        Switch::Plugin(id) => app.state::<Arc<Host>>().toggle(id),
+/// Keeps the computer awake for as long as it holds something.
+#[derive(Default)]
+pub struct KeepAwake(Mutex<Option<Awake>>);
+
+/// Keeps the computer awake or lets it sleep again, keeping the tray in step.
+pub fn toggle_awake(app: &AppHandle) -> anyhow::Result<()> {
+    let state = app.state::<KeepAwake>();
+    let mut awake = lock(&state.0);
+    *awake = match awake.take() {
+        Some(_) => None,
+        None => Some(Awake::start()?),
     };
-    if let Err(error) = result {
-        eprintln!("could not switch {switch:?}: {error:#}");
+    tray::show_awake(app, awake.is_some());
+    Ok(())
+}
+
+/// Does what a hotkey asks of this app.
+pub fn act(app: &AppHandle, act: Act) -> anyhow::Result<()> {
+    match act {
+        Act::Toggle(Switch::Rgb) => set_lights_off(app, !app.state::<Arc<Lights>>().is_off()),
+        Act::Toggle(Switch::Plugin(id)) => app.state::<Arc<Host>>().toggle(&id),
+        Act::Toggle(Switch::Microphone) => platform::toggle_microphone(),
+        Act::Toggle(Switch::Awake) => toggle_awake(app),
+        Act::Scene(name) => {
+            app.state::<Arc<Background>>().show_scene(&name);
+            Ok(())
+        }
+        Act::Profile(name) => {
+            app.state::<Arc<Background>>().switch_to(name);
+            Ok(())
+        }
+        Act::Overlay(shown) => overlay::show(app, shown),
+        _ => Ok(()),
     }
 }

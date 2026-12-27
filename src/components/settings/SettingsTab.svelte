@@ -1,6 +1,16 @@
 <script lang="ts">
   import { untrack } from 'svelte';
   import type { DefinitionRegistry } from '$lib/definition/registry';
+  import {
+    collectDesktop,
+    programsIn,
+    readDesktop,
+    restoreDesktop,
+    type DesktopBackup,
+  } from '$lib/backup/desktop';
+  import type { Native } from '$lib/native';
+  import type { PluginsStore } from '$lib/state/plugins.svelte';
+  import type { ProfilesStore } from '$lib/state/profiles.svelte';
   import type { ConfirmStore } from '$lib/state/confirm.svelte';
   import type { KeyboardController } from '$lib/state/keyboard-controller.svelte';
   import type { ToastStore } from '$lib/state/toasts.svelte';
@@ -14,9 +24,21 @@
     toasts: ToastStore;
     confirm: ConfirmStore;
     registry: DefinitionRegistry;
+    /** The desktop app's core, whose settings go into backups too. */
+    native?: Native | null;
+    profiles?: ProfilesStore | null;
+    plugins?: PluginsStore | null;
   }
 
-  let { controller, toasts, confirm, registry }: Props = $props();
+  let {
+    controller,
+    toasts,
+    confirm,
+    registry,
+    native = null,
+    profiles = null,
+    plugins = null,
+  }: Props = $props();
 
   let busy = $state(false);
   let definitions = $state.raw(untrack(() => registry.list()));
@@ -39,13 +61,34 @@
     }
   }
 
-  function exportBackup() {
+  async function exportBackup() {
     if (!definition) return;
     try {
-      downloadJson(backupFilename(definition.name), controller.exportBackup());
+      const desktop = native && { desktop: await collectDesktop(native) };
+      downloadJson(backupFilename(definition.name), { ...controller.exportBackup(), ...desktop });
     } catch (error) {
       toasts.push('error', `Export failed: ${errorMessage(error)}`);
     }
+  }
+
+  /** What restoring replaces, for the user to agree to. */
+  function describeRestore(file: string, desktop: DesktopBackup | null): string {
+    const what = desktop
+      ? 'The keymap, macros and lighting on the keyboard, and the profiles, hotkeys and plugin settings on this computer,'
+      : 'The keymap, macros and lighting on the keyboard';
+    const programs = desktop ? programsIn(desktop) : [];
+    const starts = programs.length ? ` Its hotkeys can start: ${programs.join(', ')}.` : '';
+    return `${what} will be replaced with the contents of “${file}”.${starts}`;
+  }
+
+  async function restore(json: unknown, desktop: DesktopBackup | null) {
+    const warnings = await controller.importBackup(json);
+    if (native && desktop) {
+      warnings.push(...(await restoreDesktop(native, desktop)));
+      await Promise.all([profiles?.reload(), plugins?.refresh()]);
+    }
+    toasts.push('success', 'Backup restored.');
+    for (const warning of warnings) toasts.push('info', warning);
   }
 
   async function importBackup(event: Event) {
@@ -53,16 +96,15 @@
     const file = input.files?.[0];
     input.value = '';
     if (!file) return;
-    const ok = await confirm.ask({
-      title: 'Restore this backup?',
-      message: `The keymap, macros and lighting on the keyboard will be replaced with the contents of “${file.name}”.`,
-      confirmLabel: 'Restore',
-    });
-    if (!ok) return;
     await run('Restore', async () => {
-      const warnings = await controller.importBackup(await readJsonFile(file));
-      toasts.push('success', 'Backup restored.');
-      for (const warning of warnings) toasts.push('info', warning);
+      const json = await readJsonFile(file);
+      const desktop = native && readDesktop(json);
+      const ok = await confirm.ask({
+        title: 'Restore this backup?',
+        message: describeRestore(file.name, desktop),
+        confirmLabel: 'Restore',
+      });
+      if (ok) await restore(json, desktop);
     });
   }
 
@@ -163,8 +205,9 @@
     <section class="card">
       <h2>Backup</h2>
       <p class="muted">
-        Save the keymap, macros and lighting to a file, or restore them from one. Backups use QMK
-        keycode names, so they stay readable.
+        Save the keymap, macros and lighting to a file{native
+          ? ', with your profiles, hotkeys and plugin settings,'
+          : ''} or restore them from one. Backups use QMK keycode names, so they stay readable.
       </p>
       <div class="row">
         <button class="btn btn-primary" onclick={exportBackup} disabled={busy}>

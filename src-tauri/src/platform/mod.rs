@@ -1,19 +1,28 @@
-//! What differs between operating systems: which app is in front, watching the
-//! keyboard's keys, pressing keys for the user, sampling the screen, hearing the
-//! sound, reading sensors and seeing what is under way. Each OS module offers
-//! `Foreground`, `Output`, `watch_keys`, `Capture`, `monitors`, `Recording`,
-//! `Sensors` and `Watcher`.
+//! What differs between operating systems. Each OS module offers:
+//!
+//! - keys: `watch_keys` and `Output`, which presses them for the user;
+//! - windows: `Foreground`, `raise`, `start` and `place_window`;
+//! - the screen: `monitors` and `Capture`;
+//! - sound: `Recording`, `set_volume`, `VolumeWatcher`, `sound_outputs`, `use_sound_output`,
+//!   `microphone` and `toggle_microphone`;
+//! - the computer: `Sensors`, `Watcher` for what is under way, `Alerts` for programs
+//!   that want attention, `Presence`, `clock`, `caps_lock`, `Languages`, `power` and
+//!   `Awake`.
 
 use std::ffi::OsStr;
 use std::process::Command;
 use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 use std::{io, thread};
 
-use anyhow::{Result, anyhow};
+use anyhow::{Context as _, Result, anyhow, ensure};
 use serde::Serialize;
 
-use crate::engine::{self, Step};
+use crate::actions::{self, Act, Move, Part};
+use crate::engine::Step;
+use crate::macros::Fill;
+use crate::profiles::app_id;
 
 #[cfg(target_os = "linux")]
 mod linux;
@@ -67,7 +76,65 @@ pub struct Progress {
     pub done: Option<f32>,
 }
 
-/// Where a display is on the desktop, in pixels.
+/// Signs that nobody is at the computer, as far as it can tell.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct Away {
+    pub locked: bool,
+    pub screen_off: bool,
+    /// Since the last key or movement of the mouse, where the system tells.
+    pub idle: Option<Duration>,
+}
+
+/// Whether something listens to the computer's microphone, and hears anything.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize)]
+pub struct Microphone {
+    pub used: bool,
+    pub muted: bool,
+}
+
+/// A device that plays sound, such as speakers or a headset.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct SoundOutput {
+    /// What the system calls it.
+    #[serde(skip)]
+    pub id: String,
+    pub name: String,
+    /// The one in use.
+    pub current: bool,
+}
+
+/// How loud the computer is.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Loudness {
+    pub percent: u8,
+    pub muted: bool,
+}
+
+/// A language the computer can type in.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Language {
+    /// Such as `en-US`, or `us` on Linux.
+    pub code: String,
+    pub name: String,
+}
+
+/// The time here and now.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Clock {
+    pub year: u16,
+    pub month: u8,
+    pub day: u8,
+    pub hour: u8,
+    pub minute: u8,
+}
+
+/// Minutes since midnight.
+pub fn minute_of_day() -> u16 {
+    let now = clock();
+    u16::from(now.hour) * 60 + u16::from(now.minute)
+}
+
+/// Where a display or a window is on the desktop, in pixels.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Area {
     pub x: i32,
@@ -84,6 +151,59 @@ impl Area {
             height,
             ..self
         }
+    }
+
+    fn part(self, [left, top, width, height]: Part) -> Self {
+        let x = |halves| self.x + self.width * halves / 2;
+        let y = |halves| self.y + self.height * halves / 2;
+        Self {
+            x: x(left),
+            y: y(top),
+            width: x(left + width) - x(left),
+            height: y(top + height) - y(top),
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    fn within(self, other: Self) -> Self {
+        let (x, y) = (self.x.max(other.x), self.y.max(other.y));
+        Self {
+            x,
+            y,
+            width: (self.x + self.width).min(other.x + other.width) - x,
+            height: (self.y + self.height).min(other.y + other.height) - y,
+        }
+    }
+
+    /// The same place on another display, and the same share of it.
+    fn carried(self, from: Self, to: Self) -> Self {
+        Self {
+            x: to.x + (self.x - from.x) * to.width / from.width,
+            y: to.y + (self.y - from.y) * to.height / from.height,
+            width: self.width * to.width / from.width,
+            height: self.height * to.height / from.height,
+        }
+    }
+
+    fn overlap(self, other: Self) -> i64 {
+        let shared = |a: i32, a_size: i32, b: i32, b_size: i32| {
+            i64::from(((a + a_size).min(b + b_size) - a.max(b)).max(0))
+        };
+        shared(self.x, self.width, other.x, other.width)
+            * shared(self.y, self.height, other.y, other.height)
+    }
+}
+
+/// Where a window goes, given the usable part of each display.
+fn destination(window: Area, displays: &[Area], to: Move) -> Option<Area> {
+    let on = (0..displays.len()).max_by_key(|&i| displays[i].overlap(window))?;
+    match to {
+        Move::To(part) => Some(displays[on].part(part)),
+        Move::NextDisplay => {
+            let next = displays[(on + 1) % displays.len()];
+            Some(window.carried(displays[on], next))
+        }
+        Move::Maximize | Move::Minimize => None,
     }
 }
 
@@ -119,41 +239,95 @@ fn grid(area: Area, (columns, rows): (i32, i32), size: i32) -> impl Iterator<Ite
     })
 }
 
-/// Carries out one step.
+/// Carries out one step about keys. Others go to whoever knows about them.
 pub fn perform(output: &mut Output, step: Step) {
     match step {
         Step::Key(key, press) => output.key(key, press),
         Step::Text(text) => output.text(&text),
         Step::Mask => output.mask(),
         Step::Wait(time) => thread::sleep(time),
-        Step::Run(command) => {
-            if let Err(error) = run(&command) {
-                eprintln!("could not run \"{command}\": {error}");
-            }
+        Step::Fill(_) | Step::Act(_) | Step::Later(_) => {}
+    }
+}
+
+/// Text that is only known now.
+pub fn filled(fill: Fill) -> Result<String> {
+    // Longer texts are pasted, not typed.
+    const LONGEST: usize = 10_000;
+    if fill == Fill::Clipboard {
+        let text = arboard::Clipboard::new()
+            .and_then(|mut clipboard| clipboard.get_text())
+            .context("there is no text in the clipboard")?;
+        ensure!(
+            text.len() <= LONGEST,
+            "the text in the clipboard is too long to type"
+        );
+        // Enter once for each line.
+        return Ok(text.replace("\r\n", "\n"));
+    }
+    Ok(at(clock(), fill))
+}
+
+fn at(now: Clock, fill: Fill) -> String {
+    let (year, month, day) = (now.year, now.month, now.day);
+    match fill {
+        Fill::Time => format!("{:02}:{:02}", now.hour, now.minute),
+        Fill::Year => format!("{year}"),
+        Fill::Month => format!("{month:02}"),
+        Fill::Day => format!("{day:02}"),
+        Fill::Date | Fill::Clipboard => format!("{year}-{month:02}-{day:02}"),
+    }
+}
+
+/// Carries out steps at once, so remapped keys keep their place among other keys
+/// and Win or Alt is masked before it is let go. What takes time goes to the worker.
+fn dispatch(steps: Vec<Step>, output: &mut Output, later: &Sender<Vec<Step>>) {
+    for step in steps {
+        match step {
+            Step::Later(steps) => _ = later.send(steps),
+            step => perform(output, step),
         }
-        // Not about keys: `background` does it.
-        Step::Toggle(_) => {}
     }
 }
 
-/// Carries out quick steps at once, so remapped keys keep their place among
-/// other keys and Win or Alt is masked before it is let go. Steps that wait or
-/// start programs go to the worker instead.
-fn dispatch(mut steps: Vec<Step>, output: &mut Output, later: &Sender<Vec<Step>>) {
-    let quick = match engine::instant(&steps) {
-        true => steps.len(),
-        false => steps.iter().take_while(|step| **step == Step::Mask).count(),
-    };
-    let rest = steps.split_off(quick);
-    steps.into_iter().for_each(|step| perform(output, step));
-    if !rest.is_empty() {
-        let _ = later.send(rest);
+/// Does something to the computer. Returns acts that are about this app.
+pub fn act(act: Act) -> Result<Option<Act>> {
+    match act {
+        Act::Run(command) => {
+            spawn(shell(&command)).with_context(|| format!("could not run \"{command}\""))?
+        }
+        Act::Open(program) => open(&program)?,
+        Act::Volume(volume) => set_volume(volume)?,
+        Act::Output(name) => switch_sound_output(&name)?,
+        Act::Window(to) => place_window(to)?,
+        Act::System(what) => power(what)?,
+        act => return Ok(Some(act)),
     }
+    Ok(None)
 }
 
-/// Runs a command line through the system shell, without waiting for it.
-pub fn run(command: &str) -> io::Result<()> {
-    let mut child = shell(command).spawn()?;
+/// Plays sound through the device with this name, or through the `next` one.
+fn switch_sound_output(wanted: &str) -> Result<()> {
+    let all = sound_outputs()?;
+    let names: Vec<&str> = all.iter().map(|output| output.name.as_str()).collect();
+    let current = all.iter().find(|output| output.current);
+    let name = actions::pick(&names, wanted, current.map(|output| output.name.as_str()));
+    let output = all.iter().find(|output| Some(output.name.as_str()) == name);
+    use_sound_output(output.with_context(|| format!("\"{wanted}\" is not connected"))?)
+}
+
+/// Brings a program's window to the front, or starts it. Also opens links.
+fn open(program: &str) -> Result<()> {
+    let file = program.rsplit(['/', '\\']).next().unwrap_or(program);
+    if !program.contains("://") && raise(&app_id(file))? {
+        return Ok(());
+    }
+    start(program).with_context(|| format!("could not open \"{program}\""))
+}
+
+/// Starts a program without waiting for it.
+fn spawn(mut command: Command) -> io::Result<()> {
+    let mut child = command.spawn()?;
     // Reap it when it ends.
     thread::spawn(move || child.wait());
     Ok(())
@@ -225,5 +399,49 @@ mod tests {
 
         let lower = area.lower_half();
         assert_eq!((lower.x, lower.y, lower.height), (1920, 450, 450));
+    }
+
+    #[test]
+    fn tells_the_time() {
+        let now = Clock {
+            year: 2026,
+            month: 3,
+            day: 7,
+            hour: 9,
+            minute: 5,
+        };
+        assert_eq!(at(now, Fill::Date), "2026-03-07");
+        assert_eq!(at(now, Fill::Time), "09:05");
+        let day = [Fill::Day, Fill::Month, Fill::Year].map(|fill| at(now, fill));
+        assert_eq!(day.join("."), "07.03.2026");
+        assert!(clock().year >= 2026);
+        assert!(minute_of_day() < 24 * 60);
+    }
+
+    #[test]
+    fn places_windows() {
+        let area = |x, y, width, height| Area {
+            x,
+            y,
+            width,
+            height,
+        };
+        let displays = [area(0, 0, 1921, 1040), area(1921, 0, 1000, 520)];
+        let window = area(100, 104, 960, 520);
+        let to = |to| destination(window, &displays, to);
+        let left = to(Move::To([0, 0, 1, 2])).unwrap();
+        let right = to(Move::To([1, 0, 1, 2])).unwrap();
+        assert_eq!(left, area(0, 0, 960, 1040));
+        assert_eq!(right, area(960, 0, 961, 1040), "no gap between halves");
+        assert_eq!(
+            to(Move::NextDisplay),
+            Some(area(1921 + 52, 52, 499, 260)),
+            "as large a part of the smaller display"
+        );
+        let there = area(2000, 0, 100, 100);
+        let back = destination(there, &displays, Move::NextDisplay).unwrap();
+        assert!(back.x < 1921);
+        assert_eq!(to(Move::Maximize), None);
+        assert_eq!(destination(window, &[], Move::NextDisplay), None);
     }
 }

@@ -98,7 +98,7 @@
   <AppHeader {controller} {plugins} {toasts} {keyboards} {plugged} onchoose={choose} />
   <main>
     {#if controller.connection.status === 'ready'}
-      <Workspace {controller} {toasts} {confirm} {registry} {profiles} {plugins} />
+      <Workspace {controller} {toasts} {confirm} {registry} {profiles} {plugins} {native} />
     {:else}
       <ConnectScreen {controller} desktop={native !== null} {plugged} onconnect={connect} />
     {/if}

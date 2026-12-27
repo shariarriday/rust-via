@@ -115,6 +115,7 @@ impl Ambient {
                 self.shown.iter().map(|&c| color::from_unit(c)).collect(),
             )),
             keys: settings.keys.then(|| color::from_unit(average)),
+            ..Paint::default()
         }
     }
 }

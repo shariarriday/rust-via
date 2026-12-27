@@ -9,10 +9,11 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use anyhow::Result;
-use serde_json::{Value, json};
+use serde_json::Value;
 
-use super::{Context, Effect, Tick};
+use super::{Context, Effect, Tick, this_program};
 use crate::lighting::Paint;
+use crate::store;
 use model::{Metric, Mode, Readings, UsageSettings};
 use sources::Limits;
 pub use sources::bridge;
@@ -35,7 +36,7 @@ impl Effect for Usage {
         "The light bar fills up as you use your Claude and Codex limits.";
 
     fn tick(&mut self, settings: &UsageSettings, context: &Context) -> Result<Tick> {
-        let (dir, time) = (sources::dir()?, sources::now());
+        let (dir, time) = (store::mailbox()?, sources::now());
         let tasks = settings.metric == Metric::Task;
         let mut readings = Readings::default();
         if !tasks && settings.mode != Mode::Codex {
@@ -54,7 +55,7 @@ impl Effect for Usage {
         readings.select(context.app.as_deref());
         let paint = Paint {
             strip: readings.frame(settings),
-            keys: None,
+            ..Paint::default()
         };
         self.readings = readings;
         Ok(Tick {
@@ -65,9 +66,7 @@ impl Effect for Usage {
 
     fn readings(&self) -> Value {
         let mut value = serde_json::to_value(&self.readings).unwrap_or_default();
-        // Claude Code's status line runs this program: the setup guide shows how.
-        let program = std::env::current_exe().unwrap_or_default();
-        value["executable"] = json!(program.to_string_lossy());
+        value["executable"] = this_program();
         value
     }
 }

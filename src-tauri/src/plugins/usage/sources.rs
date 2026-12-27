@@ -1,27 +1,23 @@
 //! Local bridge for Claude Code's status line and both tools' task hooks.
 //! Only percentages and times cross the file boundary.
 
-use anyhow::{Context, Result, bail, ensure};
+use anyhow::{Result, bail, ensure};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{
     fs,
     io::{self, Read},
-    path::{Path, PathBuf},
+    path::Path,
     time::SystemTime,
 };
+
+use crate::store::{self, post};
 
 pub fn now() -> u64 {
     SystemTime::now()
         .duration_since(SystemTime::UNIX_EPOCH)
         .unwrap_or_default()
         .as_secs()
-}
-
-pub fn dir() -> Result<PathBuf> {
-    Ok(std::env::home_dir()
-        .context("No home directory for usage data")?
-        .join(".rust-via"))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -103,21 +99,12 @@ pub fn task(dir: &Path, provider: &str, time: u64) -> Option<Task> {
         .then_some(task)
 }
 
-fn write(dir: &Path, name: &str, data: &impl Serialize) -> Result<()> {
-    fs::create_dir_all(dir)?;
-    let path = dir.join(name);
-    let temp = path.with_extension(format!("{}.tmp", std::process::id()));
-    fs::write(&temp, serde_json::to_vec(data)?)?;
-    fs::rename(temp, path)?;
-    Ok(())
-}
-
 pub fn bridge(provider: &str, action: &str) -> Result<()> {
-    let dir = dir()?;
+    let dir = store::mailbox()?;
     if provider == "claude" && action == "status" {
         let input: Value = serde_json::from_reader(io::stdin().lock().take(1024 * 1024))?;
         let limits = Limits::claude(&input, now());
-        write(&dir, "claude.json", &limits)?;
+        post(&dir, "claude.json", &limits)?;
         let usage = |w: Option<Window>| w.map_or_else(|| "—".into(), |w| format!("{}%", w.used));
         println!(
             "Claude · 5h {} · 7d {}",
@@ -133,13 +120,13 @@ pub fn bridge(provider: &str, action: &str) -> Result<()> {
     let name = format!("{provider}-task.json");
     let progress = match action {
         "busy" => None,
-        "done" => return write(&dir, &name, &Value::Null),
+        "done" => return post(&dir, &name, &Value::Null),
         _ => match action.parse::<u8>() {
             Ok(n @ 0..=100) => Some(n),
             _ => bail!("Expected busy, done or a percentage from 0 to 100"),
         },
     };
-    write(
+    post(
         &dir,
         &name,
         &Task {
@@ -162,7 +149,7 @@ mod tests {
         }});
         let limits = Limits::claude(&input, 100);
         let dir = std::env::temp_dir().join(format!("rust-via-usage-{}", std::process::id()));
-        write(&dir, "claude.json", &limits).unwrap();
+        post(&dir, "claude.json", &limits).unwrap();
         assert!(
             !fs::read_to_string(dir.join("claude.json"))
                 .unwrap()
@@ -172,7 +159,7 @@ mod tests {
         assert!(claude(&dir, 123).primary.is_none());
         assert_eq!(claude(&dir, 123).secondary.unwrap().used, 99);
         assert!(claude(&dir, 1000).secondary.is_none());
-        write(
+        post(
             &dir,
             "codex-task.json",
             &Task {

@@ -2,7 +2,7 @@
 
 use std::fs;
 use std::io::Write;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
 use serde::Serialize;
@@ -31,6 +31,22 @@ pub fn load_or_default<T: DeserializeOwned + Default>(path: &Path) -> (T, Option
             (T::default(), Some(format!("{error:#}")))
         }
     }
+}
+
+/// Where programs that others run leave word for the running app.
+pub fn mailbox() -> Result<PathBuf> {
+    let home = std::env::home_dir().context("there is no home folder")?;
+    Ok(home.join(".rust-via"))
+}
+
+/// Leaves word in one step. Several programs may do so at the same time.
+pub fn post(dir: &Path, name: &str, data: &impl Serialize) -> Result<()> {
+    fs::create_dir_all(dir)?;
+    let path = dir.join(name);
+    let temp = path.with_extension(format!("{}.tmp", std::process::id()));
+    fs::write(&temp, serde_json::to_vec(data)?)?;
+    fs::rename(temp, path)?;
+    Ok(())
 }
 
 /// Writes a settings file in one step, so a crash cannot leave half a file.

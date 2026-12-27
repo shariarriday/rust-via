@@ -13,6 +13,8 @@
     tested?: boolean;
     /** Backlight colour shining through the key (any CSS colour). */
     glow?: string | null;
+    /** Colour of the cap itself (any CSS colour). */
+    tint?: string | null;
     /** Makes the key a button. */
     onclick?: () => void;
     testId?: string;
@@ -28,6 +30,7 @@
     pressed = false,
     tested = false,
     glow = null,
+    tint = null,
     onclick,
     testId,
   }: Props = $props();
@@ -47,8 +50,10 @@
   class:long
   class:short
   class:glowing={glow !== null}
+  class:tinted={tint !== null}
   style={box.style}
   style:--glow={glow}
+  style:--tint={tint}
   title={title || undefined}
   aria-label={label || undefined}
   aria-pressed={onclick ? selected : undefined}
@@ -201,6 +206,10 @@
       color-mix(in srgb, var(--accent) 38%, var(--key-face-hi)),
       color-mix(in srgb, var(--accent) 26%, var(--key-face))
     );
+  }
+
+  .tinted .face {
+    background: var(--tint);
   }
 
   .tested .cap,

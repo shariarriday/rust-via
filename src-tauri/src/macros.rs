@@ -6,6 +6,8 @@
 //! {KC_LCTL,KC_C}   chord: presses the keys in order, releases them in reverse
 //! {+KC_LSFT}       holds a key down; {-KC_LSFT} releases it
 //! {250}            waits 250 ms
+//! {date} {time}    types them; also {year}, {month} and {day}
+//! {clipboard}      types the text in the clipboard
 //! \{  \\           a literal "{" or "\"
 //! ```
 
@@ -17,6 +19,28 @@ use crate::engine::{Press, Step};
 use crate::keys::Key;
 
 const MAX_DELAY_MS: u64 = 60_000;
+
+/// Text that is only known when the macro plays.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Fill {
+    /// Such as `2026-12-27`.
+    Date,
+    /// Such as `22:30`.
+    Time,
+    Year,
+    Month,
+    Day,
+    Clipboard,
+}
+
+const FILLS: [(&str, Fill); 6] = [
+    ("date", Fill::Date),
+    ("time", Fill::Time),
+    ("year", Fill::Year),
+    ("month", Fill::Month),
+    ("day", Fill::Day),
+    ("clipboard", Fill::Clipboard),
+];
 
 pub fn parse(text: &str) -> Result<Vec<Step>> {
     let mut steps = Vec::new();
@@ -55,6 +79,9 @@ fn token(body: &str) -> Result<Vec<Step>> {
             bail!("waits must be 1 to {MAX_DELAY_MS} ms");
         }
         return Ok(vec![Step::Wait(Duration::from_millis(ms))]);
+    }
+    if let Some((_, fill)) = FILLS.iter().find(|(name, _)| *name == body) {
+        return Ok(vec![Step::Fill(*fill)]);
     }
     if let Some(name) = body.strip_prefix('+') {
         return Ok(vec![Step::Key(key(name)?, Press::Down)]);
@@ -114,6 +141,18 @@ mod tests {
         );
         assert!(parse("").unwrap().is_empty());
         assert_eq!(parse("a\\b").unwrap(), vec![Step::Text("a\\b".into())]);
+    }
+
+    #[test]
+    fn leaves_room_for_what_is_only_known_later() {
+        assert_eq!(
+            parse("{date} {clipboard}").unwrap(),
+            vec![
+                Step::Fill(Fill::Date),
+                Step::Text(" ".into()),
+                Step::Fill(Fill::Clipboard),
+            ]
+        );
     }
 
     #[test]

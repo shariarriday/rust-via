@@ -1,93 +1,49 @@
-//! Linux: X11 says which app is in front and shows the screen; the keyboard's
-//! keys are taken over with evdev and passed on, changed or not, through a
-//! uinput virtual keyboard.
-//!
-//! Wayland neither tells apps which window is in front nor lets them read the
-//! screen, so there only the default profile applies, without screen colours.
+//! Linux: the keyboard's keys are taken over with evdev and passed on, changed
+//! or not, through a uinput virtual keyboard.
 
 use std::os::fd::AsRawFd;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use anyhow::{Result, bail};
 use evdev::uinput::VirtualDevice;
 use evdev::{AttributeSet, Device, EventType, InputEvent, KeyCode};
-use x11rb::connection::Connection as _;
-use x11rb::protocol::randr::ConnectionExt as _;
-use x11rb::protocol::xproto::{AtomEnum, ConnectionExt, ImageFormat, ImageOrder, Window};
-use x11rb::rust_connection::RustConnection;
 
-use super::{Area, Display, Problem};
-use crate::color::Rgb;
+use super::Problem;
 use crate::device::Connection;
-use crate::engine::{Engine, Press, Step};
+use crate::engine::{Engine, Press, Step, Watch};
 use crate::keys::{self, Key};
 use crate::lock;
 
 mod activity;
+mod alerts;
 mod audio;
+mod desktop;
+mod idle;
+mod language;
+mod power;
+mod presence;
+mod screen;
 mod sensors;
+mod sound;
 pub use activity::Watcher;
+pub use alerts::Alerts;
 pub use audio::Recording;
+pub use desktop::{Foreground, place_window, raise, start};
+pub use language::{Languages, caps_lock};
+pub use power::{Awake, power};
+pub use presence::{Presence, clock};
+pub use screen::{Capture, monitors};
 pub use sensors::{CPU_TEMPERATURE_HELP, Sensors};
+pub use sound::{
+    VolumeWatcher, microphone, set_volume, sound_outputs, toggle_microphone, use_sound_output,
+};
 
-pub struct Foreground(Option<X11>);
-
-struct X11 {
-    connection: RustConnection,
-    root: Window,
-    active_window: u32,
-    window_pid: u32,
-}
-
-impl Foreground {
-    pub fn new() -> Self {
-        if std::env::var_os("WAYLAND_DISPLAY").is_some() {
-            return Self(None);
-        }
-        Self(X11::connect().ok())
-    }
-
-    /// The program file name of the app in front, such as `firefox`.
-    pub fn app(&self) -> Option<String> {
-        self.0.as_ref()?.app()
-    }
-}
-
-impl X11 {
-    fn connect() -> Result<Self> {
-        let (connection, screen) = x11rb::connect(None)?;
-        let root = connection.setup().roots[screen].root;
-        let atom =
-            |name: &[u8]| -> Result<u32> { Ok(connection.intern_atom(false, name)?.reply()?.atom) };
-        let (active_window, window_pid) = (atom(b"_NET_ACTIVE_WINDOW")?, atom(b"_NET_WM_PID")?);
-        Ok(Self {
-            connection,
-            root,
-            active_window,
-            window_pid,
-        })
-    }
-
-    fn app(&self) -> Option<String> {
-        let window = self.property(self.root, self.active_window, AtomEnum::WINDOW)?;
-        let pid = self.property(window, self.window_pid, AtomEnum::CARDINAL)?;
-        let exe = std::fs::read_link(format!("/proc/{pid}/exe")).ok()?;
-        Some(exe.file_name()?.to_string_lossy().into_owned())
-    }
-
-    fn property(&self, window: Window, name: u32, kind: AtomEnum) -> Option<u32> {
-        let reply = self
-            .connection
-            .get_property(false, window, name, kind, 0, 1)
-            .ok()?
-            .reply()
-            .ok()?;
-        reply.value32()?.next()
-    }
+fn on_wayland() -> bool {
+    std::env::var_os("WAYLAND_DISPLAY").is_some()
 }
 
 /// The virtual keyboard, present while the real one is taken over.
@@ -145,8 +101,9 @@ fn key_event(key: Key, value: i32) -> InputEvent {
     InputEvent::new(EventType::KEY.0, key.evdev(), value)
 }
 
-/// The keyboard taken over: one reader thread per input device.
+/// The keyboard being read: one reader thread per input device.
 struct Grab {
+    watch: Watch,
     stop: Arc<AtomicBool>,
     readers: Vec<JoinHandle<()>>,
 }
@@ -166,7 +123,8 @@ impl Grab {
     }
 }
 
-/// Takes over the connected keyboard's keys whenever a profile binds any.
+/// Takes over the connected keyboard's keys whenever a profile binds any. For
+/// counting them, reading along is enough.
 pub fn watch_keys(
     engine: Arc<Mutex<Engine>>,
     keyboard: Arc<Connection>,
@@ -178,16 +136,17 @@ pub fn watch_keys(
     thread::spawn(move || {
         let mut grab: Option<Grab> = None;
         loop {
-            let wants_keys = lock(&engine).wants_keys();
-            let wanted = if wants_keys { keyboard.info() } else { None };
-            if let Some(current) = grab.take_if(|g| g.ended() || wanted.is_none()) {
+            let wanted = lock(&engine).wants_keys().zip(keyboard.info());
+            let watch = wanted.as_ref().map(|(watch, _)| *watch);
+            if let Some(current) = grab.take_if(|g| g.ended() || Some(g.watch) != watch) {
                 current.release();
                 *lock(&out.0) = None;
                 lock(&engine).forget_held();
             }
             match (&wanted, &grab) {
-                (Some(info), None) => {
-                    match take_over(info.vendor_id, info.product_id, &engine, &later, &out) {
+                (Some((watch, info)), None) => {
+                    let model = (info.vendor_id, info.product_id);
+                    match take_over(model, *watch, &engine, &later, &out) {
                         Ok(taken) => grab = taken,
                         Err(error) => {
                             *lock(&problem) = Some(format!("Key bindings are off: {error}"))
@@ -206,17 +165,18 @@ pub fn watch_keys(
     output
 }
 
-/// Grabs the keyboard's input devices; `None` while keys are held, to try again later.
+/// Reads the keyboard's input devices, and keeps their keys from everyone else to
+/// change them; `None` while keys are held, to try again later.
 fn take_over(
-    vendor: u16,
-    product: u16,
+    model: (u16, u16),
+    watch: Watch,
     engine: &Arc<Mutex<Engine>>,
     later: &Sender<Vec<Step>>,
     out: &Output,
 ) -> Result<Option<Grab>> {
     let mut devices: Vec<Device> = evdev::enumerate()
         .map(|(_, device)| device)
-        .filter(|d| d.input_id().vendor() == vendor && d.input_id().product() == product)
+        .filter(|d| (d.input_id().vendor(), d.input_id().product()) == model)
         // Keys and media keys, but not its mouse: only key events are passed on.
         .filter(|d| {
             d.supported_keys().is_some()
@@ -236,6 +196,29 @@ fn take_over(
         return Ok(None);
     }
 
+    if watch == Watch::Change {
+        *lock(&out.0) = Some(grab(&mut devices)?);
+    }
+    lock(engine).forget_held();
+
+    let stop = Arc::new(AtomicBool::new(false));
+    let readers = devices
+        .into_iter()
+        .map(|device| {
+            let (stop, engine, later, out) =
+                (stop.clone(), engine.clone(), later.clone(), out.clone());
+            thread::spawn(move || read_keys(device, &stop, &engine, &later, out))
+        })
+        .collect();
+    Ok(Some(Grab {
+        watch,
+        stop,
+        readers,
+    }))
+}
+
+/// Keeps the keys from everyone else. Returns the keyboard that passes them on.
+fn grab(devices: &mut [Device]) -> Result<VirtualDevice> {
     // The virtual keyboard can press every key the real one has, and every key a macro may use.
     let mut supported = AttributeSet::<KeyCode>::new();
     for code in devices
@@ -252,22 +235,10 @@ fn take_over(
         .with_keys(&supported)?
         .build()?;
     // Grab all before reading any: if one fails, dropping them all lets go again.
-    for device in &mut devices {
+    for device in devices {
         device.grab()?;
     }
-    *lock(&out.0) = Some(virtual_keyboard);
-    lock(engine).forget_held();
-
-    let stop = Arc::new(AtomicBool::new(false));
-    let readers = devices
-        .into_iter()
-        .map(|device| {
-            let (stop, engine, later, out) =
-                (stop.clone(), engine.clone(), later.clone(), out.clone());
-            thread::spawn(move || read_keys(device, &stop, &engine, &later, out))
-        })
-        .collect();
-    Ok(Some(Grab { stop, readers }))
+    Ok(virtual_keyboard)
 }
 
 fn read_keys(
@@ -283,9 +254,15 @@ fn read_keys(
         revents: 0,
     };
     while !stop.load(Ordering::Relaxed) {
-        // Wakes up now and then to notice `stop`.
+        let deadline = lock(engine).deadline();
+        let left = deadline.map(|at| at.saturating_duration_since(Instant::now()));
+        // Wakes up now and then to notice `stop`, and when a held key is due.
+        let wait = left.map_or(200, |left| left.as_millis().min(199) as i32 + 1);
         // SAFETY: `poll` points at one valid pollfd for the duration of the call.
-        if unsafe { libc::poll(&mut poll, 1, 200) } <= 0 {
+        let ready = unsafe { libc::poll(&mut poll, 1, wait) } > 0;
+        let decided = lock(engine).on_time(Instant::now());
+        super::dispatch(decided, &mut out, later);
+        if !ready {
             continue;
         }
         let events: Vec<InputEvent> = match device.fetch_events() {
@@ -297,7 +274,8 @@ fn read_keys(
         let mut passed = Vec::new();
         for event in events {
             let key = Key::from_evdev(event.code());
-            match key.and_then(|key| lock(engine).on_key(key, event.value() != 0)) {
+            let down = event.value() != 0;
+            match key.and_then(|key| lock(engine).on_key(key, down, Instant::now())) {
                 None => passed.push(event),
                 Some(steps) => {
                     // Keys before this one go first.
@@ -311,119 +289,4 @@ fn read_keys(
     // The keyboard is gone or no longer watched: stop the other readers too.
     // Dropping `device` lets go of it.
     stop.store(true, Ordering::Relaxed);
-}
-
-/// Pixels across each sampled patch of the screen.
-const PATCH: i32 = 8;
-
-fn x11() -> Result<(RustConnection, Window)> {
-    if std::env::var_os("WAYLAND_DISPLAY").is_some() {
-        bail!("following the screen needs an X11 session; Wayland does not allow it");
-    }
-    let (connection, screen) = x11rb::connect(None)?;
-    let root = connection.setup().roots[screen].root;
-    Ok((connection, root))
-}
-
-/// The displays, as X11 (RandR) knows them.
-pub fn monitors() -> Result<Vec<(Display, Area)>> {
-    let (connection, root) = x11()?;
-    let monitors = connection.randr_get_monitors(root, true)?.reply()?.monitors;
-    monitors
-        .iter()
-        .map(|m| {
-            let name = connection.get_atom_name(m.name)?.reply()?.name;
-            let display = Display {
-                name: String::from_utf8_lossy(&name).into_owned(),
-                width: m.width.into(),
-                height: m.height.into(),
-                primary: m.primary,
-            };
-            let area = Area {
-                x: m.x.into(),
-                y: m.y.into(),
-                width: m.width.into(),
-                height: m.height.into(),
-            };
-            Ok((display, area))
-        })
-        .collect()
-}
-
-/// Samples a display: the average colour of small patches spread over it.
-pub struct Capture {
-    connection: RustConnection,
-    root: Window,
-    area: Area,
-    grid: (i32, i32),
-}
-
-impl Capture {
-    /// Samples `grid` places across and down `area`.
-    pub fn new(area: Area, grid: (i32, i32)) -> Result<Self> {
-        let (connection, root) = x11()?;
-        if connection.setup().image_byte_order != ImageOrder::LSB_FIRST {
-            bail!("this screen's pixel format is not supported");
-        }
-        Ok(Self {
-            connection,
-            root,
-            area,
-            grid,
-        })
-    }
-
-    /// One colour per grid cell, row by row. Only the patches are read, all
-    /// requests are sent before any answer is awaited, so it stays cheap.
-    pub fn sample(&mut self) -> Result<Vec<Rgb>> {
-        let size = PATCH as u16;
-        let requests = super::grid(self.area, self.grid, PATCH)
-            .map(|(x, y)| {
-                let image = self.connection.get_image(
-                    ImageFormat::Z_PIXMAP,
-                    self.root,
-                    x as i16,
-                    y as i16,
-                    size,
-                    size,
-                    !0,
-                );
-                Ok(image?)
-            })
-            .collect::<Result<Vec<_>>>()?;
-        requests
-            .into_iter()
-            .map(|request| {
-                let image = request.reply()?;
-                // 24-bit colour comes as 32-bit pixels: blue, green, red, unused.
-                if image.data.len() != (PATCH * PATCH * 4) as usize {
-                    bail!("this screen's pixel format is not supported");
-                }
-                Ok(average_bgrx(&image.data))
-            })
-            .collect()
-    }
-}
-
-fn average_bgrx(pixels: &[u8]) -> Rgb {
-    let mut sum = [0u32; 3];
-    for &[blue, green, red, _] in pixels.as_chunks::<4>().0 {
-        [red, green, blue]
-            .iter()
-            .zip(&mut sum)
-            .for_each(|(&c, total)| *total += u32::from(c));
-    }
-    let count = (pixels.len() / 4).max(1) as u32;
-    sum.map(|c| (c / count) as u8)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn averages_x11_pixels() {
-        // Blue, green, red, unused: one red pixel and one blue one.
-        assert_eq!(average_bgrx(&[0, 0, 200, 0, 100, 0, 0, 0]), [100, 0, 50]);
-    }
 }

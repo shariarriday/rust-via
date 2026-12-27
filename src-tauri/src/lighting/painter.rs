@@ -6,14 +6,23 @@ use anyhow::Result;
 use hidapi::HidError;
 
 use super::overrides::Overrides;
-use super::{Frame, Meter, Scene, StripState};
-use crate::device::{Backlight, DeviceInfo, Strip, Via, driver_for};
-use crate::profiles::Setting;
+use super::{Frame, Marks, Meter, Scene, StripState};
+use crate::device::{Backlight, DeviceInfo, KeyLights, Strip, Via, driver_for};
+use crate::profiles::{Setting, overlay};
 
 /// Firmware lets go of a drawing after six seconds without news.
 const RENEW: Duration = Duration::from_secs(2);
 /// How long to leave a light bar alone after it refused something.
 const RETRY: Duration = Duration::from_secs(5);
+
+/// How painting went.
+#[derive(Debug, Default, PartialEq)]
+pub struct Painted {
+    pub strip: StripState,
+    /// Whether single keys can be lit.
+    pub single_keys: bool,
+    pub problem: Option<String>,
+}
 
 #[derive(Default)]
 pub struct Painter {
@@ -30,6 +39,8 @@ struct Attached {
     strip: Option<Box<dyn Strip>>,
     drawn: Option<(Frame, Instant)>,
     failed: Option<Instant>,
+    key_lights: Option<Box<dyn KeyLights>>,
+    marked: Option<(Marks, bool, Instant)>,
 }
 
 impl Painter {
@@ -41,7 +52,7 @@ impl Painter {
         opened: Instant,
         scene: &Scene,
         now: Instant,
-    ) -> Result<(StripState, Option<String>)> {
+    ) -> Result<Painted> {
         // A new connection starts afresh: the keyboard shows its own lighting again.
         if self.keyboard.as_ref().is_none_or(|k| k.opened != opened) {
             self.keyboard = None;
@@ -54,11 +65,18 @@ impl Painter {
                 strip: driver.strip(via)?,
                 drawn: None,
                 failed: None,
+                key_lights: driver.key_lights(via)?,
+                marked: None,
             });
         }
         let keyboard = self.keyboard.as_mut().expect("attached above");
         let problem = keyboard.apply(via, scene)?;
-        Ok((keyboard.draw(via, scene, now)?, problem))
+        let marking = keyboard.mark(via, scene, now)?;
+        Ok(Painted {
+            strip: keyboard.draw(via, scene, now)?,
+            single_keys: keyboard.key_lights.is_some(),
+            problem: problem.or(marking),
+        })
     }
 }
 
@@ -70,7 +88,11 @@ impl Attached {
                 "This keyboard's lighting cannot be changed over VIA.".into(),
             ));
         }
-        let settings = scene.settings(self.backlight);
+        let settings = match self.settings(via, scene) {
+            Err(error) if error.is::<HidError>() => return Err(error),
+            Err(error) => return Ok(Some(format!("Lighting: {error}"))),
+            Ok(settings) => settings,
+        };
         if self.refused.as_ref().is_none_or(|(s, _)| *s != settings) {
             self.refused = match self.overrides.apply(via, &settings) {
                 Err(error) if error.is::<HidError>() => return Err(error),
@@ -79,6 +101,45 @@ impl Attached {
             };
         }
         Ok(self.refused.as_ref().map(|(_, reason)| reason.clone()))
+    }
+
+    /// The settings that show the scene, as bright as it is meant to be now.
+    fn settings(&self, via: &dyn Via, scene: &Scene) -> Result<Vec<Setting>> {
+        let mut settings = scene.settings(self.backlight);
+        if let (Some(percent), Some(backlight)) = (scene.dimmed, self.backlight) {
+            let command = backlight.brightness;
+            let usual = match settings.iter().find(|s| s.command == command) {
+                Some(setting) => setting.value.clone(),
+                None => self.overrides.own(via, &command, 1)?,
+            };
+            let value = u16::from(usual[0]) * u16::from(percent) / 100;
+            overlay(&mut settings, vec![Setting::new(command, [value as u8])]);
+        }
+        Ok(settings)
+    }
+
+    /// Lights single keys, or lets go of them. Returns why, when the keyboard refuses.
+    fn mark(&mut self, via: &dyn Via, scene: &Scene, now: Instant) -> Result<Option<String>> {
+        let Some(lights) = &mut self.key_lights else {
+            return Ok(None);
+        };
+        let wanted = !scene.marks.is_empty() || scene.only_marks;
+        let result = match &self.marked {
+            None if !wanted => return Ok(None),
+            Some((marks, only, at))
+                if (marks, *only) == (&scene.marks, scene.only_marks) && now - *at < RENEW =>
+            {
+                return Ok(None);
+            }
+            _ if wanted => lights.show(via, &scene.marks, scene.only_marks),
+            _ => lights.clear(via),
+        };
+        self.marked = wanted.then(|| (scene.marks.clone(), scene.only_marks, now));
+        match result {
+            Err(error) if error.is::<HidError>() => Err(error),
+            Err(error) => Ok(Some(format!("Single keys: {error}"))),
+            Ok(()) => Ok(None),
+        }
     }
 
     /// Draws on the light bar, or hands it back.
@@ -166,7 +227,10 @@ mod tests {
         let mut paint = |scene: &Scene, seconds: u64| {
             let now = start + Duration::from_secs(seconds);
             let state = painter.paint(&keyboard, &nut65(), start, scene, now);
-            (state.unwrap().0, keyboard.sets.borrow_mut().split_off(0))
+            (
+                state.unwrap().strip,
+                keyboard.sets.borrow_mut().split_off(0),
+            )
         };
         assert_eq!(paint(&Scene::default(), 0), (StripState::Ready, vec![]));
         assert_eq!(paint(&bar([255, 0, 0]), 0).1.len(), 1);
@@ -199,13 +263,38 @@ mod tests {
     }
 
     #[test]
+    fn dims_the_keyboards_own_brightness_and_puts_it_back() {
+        let (keyboard, mut painter, now) = (extended(), Painter::default(), Instant::now());
+        let mut brightness = |scene: &Scene| {
+            painter.paint(&keyboard, &nut65(), now, scene, now).unwrap();
+            keyboard.value([3, 1])
+        };
+        let night = Scene {
+            dimmed: Some(30),
+            ..Scene::default()
+        };
+        assert_eq!(brightness(&night), [60]);
+        assert_eq!(brightness(&night), [60], "not dimmed twice");
+        let profile = Scene {
+            profile: vec![Setting::new([3, 1], [100])],
+            ..night
+        };
+        assert_eq!(brightness(&profile), [30]);
+        assert_eq!(brightness(&Scene::default()), [200]);
+    }
+
+    #[test]
     fn leaves_stock_firmware_alone() {
         let keyboard = FakeKeyboard::with(&[(&[3, 2], &[13])]);
         let now = Instant::now();
-        let (state, problem) = Painter::default()
+        let painted = Painter::default()
             .paint(&keyboard, &nut65(), now, &bar([1; 3]), now)
             .unwrap();
-        assert_eq!((state, problem), (StripState::Unsupported, None));
+        let nothing = Painted {
+            strip: StripState::Unsupported,
+            ..Painted::default()
+        };
+        assert_eq!(painted, nothing);
         assert!(keyboard.sets.borrow().is_empty());
     }
 
@@ -221,7 +310,7 @@ mod tests {
             painter
                 .paint(&FakeKeyboard::default(), &unknown, now, scene, now)
                 .unwrap()
-                .1
+                .problem
         };
         let off = Scene {
             off: true,

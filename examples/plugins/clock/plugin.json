@@ -3,5 +3,9 @@
   "name": "Clock",
   "description": "The light bar fills up over the hour, in a colour for the time of day.",
   "command": ["python", "clock.py"],
-  "settings": { "day": "#ffb429", "night": "#3355ff" }
+  "settings": { "day": "#ffb429", "night": "#3355ff" },
+  "fields": [
+    { "key": "day", "label": "Day colour", "type": "color" },
+    { "key": "night", "label": "Night colour", "type": "color" }
+  ]
 }

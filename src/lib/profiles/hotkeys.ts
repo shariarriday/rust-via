@@ -28,6 +28,22 @@ export function sameKeys(trigger: string): string {
   return [...parts.map((part) => MODIFIERS[part] ?? part).sort(), key].join('+');
 }
 
+/** The key of a shortcut without its modifiers, such as `f1`. */
+export const keyOf = (trigger: string): string => sameKeys(trigger).split('+').at(-1) ?? '';
+
+/** The hotkeys that work in a profile: its own, and the default ones it does not replace. */
+export function hotkeysNow(profiles: readonly Profile[], name: string | null): Binding[] {
+  const used = (profile?: Profile) => profile?.bindings.filter(({ enabled }) => enabled) ?? [];
+  const own = profiles.find((profile) => profile.name === name && profile.apps.length > 0);
+  const general = profiles.find((profile) => profile.apps.length === 0);
+  const taken = new Set(used(own).map(({ trigger }) => sameKeys(trigger)));
+  return [...used(own), ...used(general).filter(({ trigger }) => !taken.has(sameKeys(trigger)))];
+}
+
+/** Whether one key can tell the two apart, by how it is pressed. */
+const apart = (a: Binding, b: Binding) =>
+  a.when !== b.when && a.when !== 'press' && b.when !== 'press';
+
 /** Every hotkey of every profile, and which of them get in each other's way. */
 export function listHotkeys(profiles: readonly Profile[]): Hotkey[] {
   const all = profiles.flatMap((profile) =>
@@ -43,8 +59,14 @@ export function listHotkeys(profiles: readonly Profile[]): Hotkey[] {
         sameKeys(other.binding.trigger) === keys,
     );
     if (!keys || !binding.enabled) return { ...hotkey, note: null };
-    if (rivals.some((other) => other.profile === profile)) {
-      return { ...hotkey, note: { text: 'Used twice in this profile', clash: true } };
+    const clashes = rivals.filter(
+      (other) => other.profile === profile && !apart(other.binding, binding),
+    );
+    if (clashes.length) {
+      const text = clashes.some((other) => other.binding.when === binding.when)
+        ? 'Used twice in this profile'
+        : 'Also tapped, held or double-tapped in this profile, so "Pressed" cannot be told apart';
+      return { ...hotkey, note: { text, clash: true } };
     }
     const general = rivals.find((other) => other.profile.apps.length === 0);
     return {

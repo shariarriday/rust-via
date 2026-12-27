@@ -8,6 +8,7 @@ export interface ProgressSettings {
   taskColor: string;
   mediaColor: string;
   keys: boolean;
+  row: boolean;
 }
 
 export interface Underway {
@@ -28,6 +29,7 @@ export const DEFAULT_PROGRESS: ProgressSettings = {
   taskColor: '#18d860',
   mediaColor: '#b040ff',
   keys: false,
+  row: false,
 };
 
 /** As many as the light bar can show. */

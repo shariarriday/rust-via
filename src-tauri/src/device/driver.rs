@@ -9,7 +9,7 @@ use hidapi::HidError;
 use super::nut65::Nut65;
 use super::{DeviceInfo, GET_VALUE, Report, UNHANDLED, Via};
 use crate::color::{self, Rgb};
-use crate::lighting::Frame;
+use crate::lighting::{Frame, Marks};
 use crate::profiles::Setting;
 
 /// Every driver, most specific first. Add new keyboards here.
@@ -41,6 +41,18 @@ pub trait Driver: Send + Sync {
     fn strip(&self, _via: &dyn Via) -> Result<Option<Box<dyn Strip>>> {
         Ok(None)
     }
+
+    /// Single keys this app can light.
+    fn key_lights(&self, _via: &dyn Via) -> Result<Option<Box<dyn KeyLights>>> {
+        Ok(None)
+    }
+}
+
+/// Keys the firmware lets this app light one by one, for as long as it keeps asking.
+pub trait KeyLights: Send {
+    /// Lights these keys. The others stay as they are, or go dark with `only`.
+    fn show(&mut self, via: &dyn Via, marks: &Marks, only: bool) -> Result<()>;
+    fn clear(&mut self, via: &dyn Via) -> Result<()>;
 }
 
 /// A row of lights the firmware lets this app draw on. What is drawn is
@@ -123,7 +135,7 @@ pub fn probe(via: &dyn Via, [channel, id]: [u8; 2]) -> Result<Option<Report>> {
 /// Sends a command that the keyboard confirms by repeating it.
 pub fn confirmed(via: &dyn Via, command: &[u8]) -> Result<()> {
     if !via.request(command)?.starts_with(command) {
-        bail!("the keyboard did not accept the light bar's colours");
+        bail!("the keyboard did not accept the colours");
     }
     Ok(())
 }

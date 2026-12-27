@@ -95,16 +95,20 @@ The deb and rpm install the rule to `/usr/lib/udev/rules.d/`. After installing, 
 reloads the rules and re-triggers only the `hidraw`, `input` and `misc` subsystems. To support
 another keyboard, add its two id lines.
 
-The packages also recommend `pulseaudio-utils`, for `parec`: the music plugin needs it to hear the
-computer's sound. Everything else works without it.
+The packages also recommend, and work without:
+
+- `pulseaudio-utils`: `parec` lets the music plugin hear the computer's sound, and `pactl` sets and
+  follows the volume, switches the sound output and tells whether the microphone is in use;
+- GStreamer with its PipeWire plugin: reading the screen on Wayland.
 
 ## Files on the user's machine
 
-| What               | Windows                                                     | Linux                                       |
-| ------------------ | ----------------------------------------------------------- | ------------------------------------------- |
-| Profiles           | `%APPDATA%\io.github.rustvia\profiles.json`                 | `~/.config/io.github.rustvia/profiles.json` |
-| Set-aside profiles | `profiles.json.broken`, same folder                         | same                                        |
-| Other settings     | `plugins.json`, `lights.json`, `keyboard.json`, same folder | same                                        |
-| External plugins   | `plugins\`, same folder                                     | `plugins/`, same folder                     |
-| Added definitions  | The web view's local storage                                | same                                        |
-| Start at login     | Registry run key, from the autostart plugin                 | `~/.config/autostart/` entry                |
+| What               | Windows                                                                    | Linux                                       |
+| ------------------ | -------------------------------------------------------------------------- | ------------------------------------------- |
+| Profiles           | `%APPDATA%\io.github.rustvia\profiles.json`                                | `~/.config/io.github.rustvia/profiles.json` |
+| Set-aside profiles | `profiles.json.broken`, same folder                                        | same                                        |
+| Other settings     | `plugins.json`, `lights.json`, `keyboard.json`, `typing.json`, same folder | same, and `screen-token` on Wayland         |
+| Word from scripts  | `%USERPROFILE%\.rust-via\`                                                 | `~/.rust-via/`                              |
+| External plugins   | `plugins\`, same folder                                                    | `plugins/`, same folder                     |
+| Added definitions  | The web view's local storage                                               | same                                        |
+| Start at login     | Registry run key, from the autostart plugin                                | `~/.config/autostart/` entry                |

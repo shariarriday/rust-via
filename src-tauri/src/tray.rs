@@ -8,13 +8,14 @@ use tauri::{AppHandle, Manager, Wry};
 use tauri_plugin_autostart::ManagerExt;
 
 use crate::background::Background;
-use crate::commands::{set_lights_off, set_paused};
+use crate::commands::{set_lights_off, set_paused, toggle_awake};
 use crate::lighting::Lights;
 
 /// Menu items kept to show changes made elsewhere.
 struct Items {
     pause: CheckMenuItem<Wry>,
     lights_off: CheckMenuItem<Wry>,
+    awake: CheckMenuItem<Wry>,
 }
 
 pub fn create(app: &AppHandle) -> tauri::Result<()> {
@@ -25,6 +26,7 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
         |id, text, checked| CheckMenuItem::with_id(app, id, text, true, checked, None::<&str>);
     let lights_off = check("lights-off", "Turn off RGB", off)?;
     let pause = check("pause", "Pause profiles and plugins", paused)?;
+    let awake = check("awake", "Keep the computer awake", false)?;
     let autostart = check("autostart", "Start at login", login)?;
     let menu = Menu::with_items(
         app,
@@ -32,6 +34,7 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
             &MenuItem::with_id(app, "open", "Open rust-via", true, None::<&str>)?,
             &lights_off,
             &pause,
+            &awake,
             &autostart,
             &PredefinedMenuItem::separator(app)?,
             &MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?,
@@ -56,6 +59,8 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
                     show_lights_off(app, !off);
                 }
             }
+            // The item has changed by itself: put it back when that was wrong.
+            "awake" if toggle_awake(app).is_err() => show_awake(app, false),
             "autostart" => {
                 let login = app.autolaunch();
                 let enabled = login.is_enabled().unwrap_or(false);
@@ -84,13 +89,23 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
         tray = tray.icon(icon.clone());
     }
     tray.build(app)?;
-    app.manage(Items { pause, lights_off });
+    app.manage(Items {
+        pause,
+        lights_off,
+        awake,
+    });
     Ok(())
 }
 
 pub fn show_paused(app: &AppHandle, paused: bool) {
     if let Some(items) = app.try_state::<Items>() {
         let _ = items.pause.set_checked(paused);
+    }
+}
+
+pub fn show_awake(app: &AppHandle, awake: bool) {
+    if let Some(items) = app.try_state::<Items>() {
+        let _ = items.awake.set_checked(awake);
     }
 }
 

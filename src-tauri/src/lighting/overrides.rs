@@ -47,6 +47,14 @@ impl Overrides {
         }
         Ok(())
     }
+
+    /// The keyboard's own value of a setting, whether it is overridden or not.
+    pub fn own(&self, via: &dyn Via, command: &[u8], len: usize) -> Result<Vec<u8>> {
+        match self.original.get(command) {
+            Some(own) => Ok(own.clone()),
+            None => get(via, command, len),
+        }
+    }
 }
 
 fn get(via: &dyn Via, command: &[u8], len: usize) -> Result<Vec<u8>> {

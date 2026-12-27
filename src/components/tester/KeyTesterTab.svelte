@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte';
+  import TypingCard from './TypingCard.svelte';
   import KeyboardView from '../keyboard/KeyboardView.svelte';
   import KeyCap from '../keyboard/KeyCap.svelte';
   import { gridLayout, resolveLayout } from '$lib/definition/layout';
@@ -7,15 +8,18 @@
   import { UnsupportedCommandError } from '$lib/hid/errors';
   import type { KeycodeCodec } from '$lib/keycodes/codec';
   import type { KeyboardController } from '$lib/state/keyboard-controller.svelte';
+  import type { TypingBackend } from '$lib/typing/stats';
   import { errorMessage, sleep } from '$lib/utils/async';
 
   interface Props {
     controller: KeyboardController;
     /** Pause between matrix reads, in milliseconds. */
     intervalMs?: number;
+    /** Counts key presses; only the desktop app can. */
+    typing?: TypingBackend | null;
   }
 
-  let { controller, intervalMs = 25 }: Props = $props();
+  let { controller, intervalMs = 25, typing = null }: Props = $props();
 
   /** The key's base-layer legend, so presses are easy to match to keys. */
   function legend(key: LayoutKey): string {
@@ -144,6 +148,8 @@
     <code>VIA_INSECURE</code>; in that case the tester cannot see presses.
   </p>
 {/if}
+
+{#if typing}<TypingCard {controller} {layout} {typing} />{/if}
 
 <style>
   .toolbar {

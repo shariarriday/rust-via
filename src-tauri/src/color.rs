@@ -1,5 +1,7 @@
 //! Colours, and the difference between how screens and LEDs show them.
 
+use anyhow::{Result, ensure};
+
 /// A colour as screens use it: red, green and blue.
 pub type Rgb = [u8; 3];
 
@@ -46,6 +48,22 @@ pub fn between(from: Rgb, to: Rgb, part: f32) -> Rgb {
     }
     let mix = |a: f32, b: f32| a + (b - a) * part;
     from_hsv(mix(h1, h2), mix(s1, s2), mix(v1, v2))
+}
+
+/// A colour with `percent` of its brightness; never quite black unless it was.
+pub fn dimmed(color: Rgb, percent: u8) -> Rgb {
+    color.map(|c| (u16::from(c) * u16::from(percent)).div_ceil(100) as u8)
+}
+
+/// Checks colours that settings hold as text.
+pub fn check<'a>(colors: impl IntoIterator<Item = &'a String>) -> Result<()> {
+    for text in colors {
+        ensure!(
+            parse_hex(text).is_some(),
+            "\"{text}\" is not a colour such as #18d860"
+        );
+    }
+    Ok(())
 }
 
 /// Parses `#rrggbb`.

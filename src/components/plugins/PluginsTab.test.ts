@@ -11,6 +11,7 @@ const EXTERNAL: PluginStatus = {
   name: 'Clock',
   description: 'Shows the time.',
   program: 'python clock.py',
+  fields: [],
   enabled: true,
   settings: { hours: 12 },
   readings: null,
@@ -107,6 +108,88 @@ describe('PluginsTab', () => {
     expect(await screen.findByText(/rust-via\/plugins/)).toBeInTheDocument();
   });
 
+  it('shows a form for plugins that describe their settings', async () => {
+    const native = new WithExternal();
+    native.clock = {
+      ...EXTERNAL,
+      settings: { tint: '#ff0000', speed: 5, blink: false, face: 'round', title: 'Now' },
+      fields: [
+        { key: 'tint', label: 'Tint', type: 'color' },
+        { key: 'speed', label: 'Speed', type: 'number', min: 0, max: 10, step: 1, unit: 'x' },
+        { key: 'blink', label: 'Blink', type: 'switch' },
+        {
+          key: 'face',
+          label: 'Face',
+          type: 'choice',
+          choices: [
+            { value: 'round', label: 'Round' },
+            { value: 'square', label: 'Square' },
+          ],
+        },
+        { key: 'title', label: 'Title', type: 'text' },
+      ],
+    };
+    native.folder = {
+      path: '/plugins',
+      problems: ['/plugins/old: the command is missing'],
+      notice: null,
+    };
+    const { card, saved } = await setup(native);
+    const clock = await card('Clock');
+    expect(clock.queryByLabelText('Settings of Clock')).not.toBeInTheDocument();
+    await fireEvent.input(clock.getByLabelText('Tint'), { target: { value: '#00ff00' } });
+    await fireEvent.input(clock.getByLabelText('Speed: 5x'), { target: { value: '7' } });
+    await fireEvent.click(clock.getByLabelText('Blink'));
+    await fireEvent.change(clock.getByLabelText('Face'), { target: { value: 'square' } });
+    await fireEvent.input(clock.getByLabelText('Title'), { target: { value: 'Time' } });
+    await waitFor(async () =>
+      expect((await saved('clock')).settings).toEqual({
+        tint: '#00ff00',
+        speed: 7,
+        blink: true,
+        face: 'square',
+        title: 'Time',
+      }),
+    );
+    expect(screen.getByText(/the command is missing/)).toBeInTheDocument();
+  });
+
+  it('flashes the lights to try a signal', async () => {
+    const { native, card } = await setup();
+    const signals = await card('Signals');
+    await fireEvent.click(signals.getByRole('switch'));
+    await fireEvent.change(await signals.findByLabelText('Signal colour'), {
+      target: { value: 'blue' },
+    });
+    for (const name of ['Flash', 'Flash and stay', 'End it']) {
+      await fireEvent.click(signals.getByRole('button', { name }));
+    }
+    expect(native.signals).toEqual(['blue', 'blue stay', 'off']);
+    expect(signals.getByLabelText<HTMLTextAreaElement>('Signal hooks JSON').value).toContain(
+      '--signal green',
+    );
+    native.rejectSave = 'the disk is full';
+    await fireEvent.click(signals.getByRole('button', { name: 'Flash' }));
+    expect(await signals.findByRole('alert')).toHaveTextContent('the disk is full');
+  });
+
+  it('runs a focus timer and watches the microphone', async () => {
+    const { card, saved } = await setup();
+    const timer = await card('Focus timer');
+    await fireEvent.click(timer.getByRole('switch'));
+    expect(await timer.findByRole('status')).toHaveTextContent('Work · 17:00 left');
+    // Nothing to show there without the firmware extension.
+    expect(timer.queryByLabelText(/keys 1 to 0/)).not.toBeInTheDocument();
+    await fireEvent.input(timer.getByLabelText(/^Work:/), { target: { value: '50' } });
+    await waitFor(async () => expect((await saved('timer')).settings).toMatchObject({ work: 50 }));
+
+    const microphone = await card('Microphone');
+    await fireEvent.click(microphone.getByRole('switch'));
+    expect(await microphone.findByRole('status')).toHaveTextContent('No program listens.');
+    await fireEvent.click(microphone.getByLabelText('Show it while muted too'));
+    expect(microphone.queryByLabelText('Muted colour')).not.toBeInTheDocument();
+  });
+
   it('shows temperatures and colours the lights by them', async () => {
     const { card, saved } = await setup();
     const system = await card('System monitor');
@@ -138,6 +221,61 @@ describe('PluginsTab', () => {
     expect(await progress.findByText(/Nothing is under way/)).toBeInTheDocument();
   });
 
+  it('says why plugins are off, also those that are not in use', async () => {
+    const native = new WithExternal();
+    native.clock = { ...EXTERNAL, enabled: false, problem: 'speed must be a number' };
+    native.folder = {
+      ...native.folder,
+      notice: 'Every plugin is off, because its settings could not be read',
+    };
+    const { card } = await setup(native);
+    expect((await card('Clock')).getByRole('alert')).toHaveTextContent('speed must be a number');
+    expect(screen.getByText(/^Every plugin is off/)).toBeInTheDocument();
+  });
+
+  it('gives programs that want attention a colour', async () => {
+    const { card, saved } = await setup();
+    const plugin = await card('Notifications');
+    await fireEvent.click(plugin.getByRole('switch'));
+    expect(await plugin.findByRole('status')).toHaveTextContent('Nothing waits for you.');
+    await fireEvent.click(plugin.getByRole('button', { name: '+ Discord.exe' }));
+    expect(plugin.queryByRole('button', { name: '+ Discord.exe' })).not.toBeInTheDocument();
+    await fireEvent.input(plugin.getByLabelText('Colour of Discord.exe'), {
+      target: { value: '#0000ff' },
+    });
+    const add = plugin.getByLabelText('Program to add');
+    await fireEvent.input(add, { target: { value: 'discord' } });
+    await fireEvent.submit(add.closest('form')!);
+    await fireEvent.input(add, { target: { value: 'Mail' } });
+    await fireEvent.submit(add.closest('form')!);
+    await fireEvent.click(plugin.getByRole('button', { name: 'Remove Mail' }));
+    await fireEvent.click(plugin.getByLabelText('Show every other program too'));
+    expect(plugin.queryByLabelText('Colour of the others')).not.toBeInTheDocument();
+    await waitFor(async () =>
+      expect((await saved('notifications')).settings).toMatchObject({
+        apps: [{ app: 'Discord.exe', color: '#0000ff' }],
+        others: false,
+      }),
+    );
+  });
+
+  it('gives the language in use a colour', async () => {
+    const { card, saved } = await setup();
+    const plugin = await card('Keyboard language');
+    await fireEvent.click(plugin.getByRole('switch'));
+    expect(await plugin.findByRole('status')).toHaveTextContent(
+      'You type in English (United States).',
+    );
+    await fireEvent.click(plugin.getByRole('button', { name: 'Give it a colour' }));
+    expect(plugin.queryByRole('button', { name: 'Give it a colour' })).not.toBeInTheDocument();
+    expect(plugin.getByLabelText('Colour of English (United States)')).toBeInTheDocument();
+    await waitFor(async () =>
+      expect((await saved('language')).settings).toMatchObject({
+        languages: [{ language: 'en-US', color: '#00a0ff' }],
+      }),
+    );
+  });
+
   it('gives the lights to the plugin that is higher in the list', async () => {
     const { native, toasts, card } = await setup();
     const music = await card('Music light');
@@ -148,12 +286,12 @@ describe('PluginsTab', () => {
     expect(await system.findByText('On the light bar')).toBeInTheDocument();
     expect(music.queryByText('On the light bar')).not.toBeInTheDocument();
 
-    const progress = await card('Progress');
-    expect(progress.getByRole('button', { name: 'Move Progress up' })).toBeDisabled();
+    const signals = await card('Signals');
+    expect(signals.getByRole('button', { name: 'Move Signals up' })).toBeDisabled();
     native.orderPlugins = async () => {
       throw new Error('the disk is full');
     };
-    await fireEvent.click(progress.getByRole('button', { name: 'Move Progress down' }));
+    await fireEvent.click(signals.getByRole('button', { name: 'Move Signals down' }));
     await waitFor(() => expect(toasts.items[0]?.message).toBe('the disk is full'));
   });
 

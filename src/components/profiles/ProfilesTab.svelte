@@ -43,18 +43,40 @@
 
   const forApp = $derived(store.status?.app ? ` for ${store.status.app}` : '');
   const following = $derived(store.status?.screen ? ', following the screen' : '');
+  const scene = $derived(store.status?.scene ? `, with the scene ${store.status.scene}` : '');
   /** The profile used for every app without one of its own. */
   const defaultIndex = $derived(store.profiles.findIndex((p) => p.apps.length === 0));
 
+  const references = $derived(store.references(plugins.plugins));
+  const LIGHT = { color: '#ffffff', only: true };
+
   let newApp = $state('');
 
-  onMount(() => void store.loadDisplays());
+  onMount(() => {
+    void store.loadDisplays();
+    void store.loadOutputs();
+  });
+
+  /** Copies the lighting of a scene: the profile keeps it when the scene changes. */
+  function takeScene(select: HTMLSelectElement) {
+    const scene = store.scenes[Number(select.value)];
+    if (scene) store.setLighting(structuredClone(scene.lighting));
+    select.value = '';
+  }
 
   async function setPaused(box: HTMLInputElement) {
     try {
       await store.setPaused(box.checked);
     } catch (error) {
       box.checked = store.status?.paused ?? false;
+      toasts.push('error', errorMessage(error));
+    }
+  }
+
+  async function stayWith(select: HTMLSelectElement) {
+    try {
+      await store.stayWith(select.value || null);
+    } catch (error) {
       toasts.push('error', errorMessage(error));
     }
   }
@@ -99,9 +121,24 @@
       {:else if store.status?.resting}
         Resting while this window is in front, so keys can be recorded and lighting edited.
       {:else}
-        Using <strong>{store.status?.profile ?? 'no profile'}</strong>{forApp}{following}.
+        {store.status?.pinned ? 'Staying with' : 'Using'}
+        <strong>{store.status?.profile ?? 'no profile'}</strong>{forApp}{following}{scene}.
       {/if}
     </p>
+    {#if store.profiles.length > 1 && !store.status?.paused}
+      <label class="check stay">
+        Use
+        <select
+          value={store.status?.pinned ? store.status.profile : ''}
+          onchange={(event) => stayWith(event.currentTarget)}
+        >
+          <option value="">the profile of the app in front</option>
+          {#each store.profiles as profile, index (index)}
+            <option value={profile.name}>always {profile.name}</option>
+          {/each}
+        </select>
+      </label>
+    {/if}
     {#each store.status?.problems ?? [] as problem (problem)}
       <p class="error-text">{problem}</p>
     {/each}
@@ -145,7 +182,11 @@
         <div class="row">
           <label class="grow">
             <span class="label">Name</span>
-            <input type="text" bind:value={profile.name} />
+            <input
+              type="text"
+              value={profile.name}
+              oninput={(event) => store.renameProfile(profile, event.currentTarget.value)}
+            />
           </label>
           <button class="btn btn-ghost btn-sm" onclick={() => removeProfile(profile.name)}>
             Delete profile
@@ -191,14 +232,37 @@
           <BindingEditor
             bind:binding={profile.bindings[index]!}
             name={`${index + 1}`}
-            macros={store.macros}
-            plugins={plugins.plugins}
+            {references}
             onremove={() => profile.bindings.splice(index, 1)}
           />
         {:else}
           <p class="muted">No keys changed.</p>
         {/each}
         <button class="btn btn-sm" onclick={() => store.addBinding()}>Add key</button>
+        {#if plugins.lights.singleKeys || profile.hotkeyLight}
+          <div class="row">
+            <label class="check">
+              <input
+                type="checkbox"
+                checked={profile.hotkeyLight !== null}
+                onchange={(event) =>
+                  (profile.hotkeyLight = event.currentTarget.checked ? { ...LIGHT } : null)}
+              />
+              Light the keys that have hotkeys
+            </label>
+            {#if profile.hotkeyLight}
+              <input
+                type="color"
+                aria-label="Colour of keys with hotkeys"
+                bind:value={profile.hotkeyLight.color}
+              />
+              <label class="check">
+                <input type="checkbox" bind:checked={profile.hotkeyLight.only} />
+                Keep the others dark
+              </label>
+            {/if}
+          </div>
+        {/if}
 
         <h3>Lighting</h3>
         <label class="check">
@@ -236,6 +300,14 @@
           >
             Use current lighting
           </button>
+          {#if store.scenes.length}
+            <select aria-label="Use a scene" onchange={(event) => takeScene(event.currentTarget)}>
+              <option value="">Use a scene…</option>
+              {#each store.scenes as scene, index (index)}
+                <option value={index}>{scene.name}</option>
+              {/each}
+            </select>
+          {/if}
           {#if profile.lighting.length}
             <button class="btn btn-ghost btn-sm" onclick={() => store.setLighting([])}>
               Clear lighting
@@ -315,6 +387,10 @@
     margin: 0;
   }
 
+  .stay {
+    margin-top: 0.6rem;
+  }
+
   .layout {
     display: grid;
     grid-template-columns: minmax(12rem, 16rem) 1fr;
@@ -325,6 +401,11 @@
 
   .layout .card + .card {
     margin-top: 0;
+  }
+
+  .layout + .card,
+  .editor > .btn {
+    margin-top: 1rem;
   }
 
   .list {

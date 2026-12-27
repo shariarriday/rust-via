@@ -1,0 +1,184 @@
+//! Windows on the desktop: which is in front, bringing one there and moving it.
+
+use std::{mem, ptr};
+
+use anyhow::{Result, bail, ensure};
+use windows_sys::Win32::Foundation::{CloseHandle, HWND, LPARAM, RECT};
+use windows_sys::Win32::Graphics::Dwm::{
+    DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS, DwmGetWindowAttribute,
+};
+use windows_sys::Win32::System::Threading::{
+    OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
+};
+use windows_sys::Win32::UI::Shell::ShellExecuteW;
+use windows_sys::Win32::UI::WindowsAndMessaging::{
+    EnumWindows, GW_OWNER, GetForegroundWindow, GetWindow, GetWindowRect, GetWindowTextLengthW,
+    GetWindowThreadProcessId, IsIconic, IsWindowVisible, IsZoomed, SW_MAXIMIZE, SW_MINIMIZE,
+    SW_RESTORE, SW_SHOWNORMAL, SWP_NOACTIVATE, SWP_NOZORDER, SetForegroundWindow, SetWindowPos,
+    ShowWindow,
+};
+
+use super::{Output, screens};
+use crate::actions::Move;
+use crate::platform::{Area, destination};
+use crate::profiles::app_id;
+
+pub struct Foreground;
+
+impl Foreground {
+    pub fn new() -> Self {
+        Self
+    }
+
+    /// The program file name of the app in front, such as `Code.exe`.
+    pub fn app(&mut self) -> Option<String> {
+        // SAFETY: a plain query.
+        program(unsafe { GetForegroundWindow() })
+    }
+
+    /// Windows always tells.
+    pub fn problem(&self) -> Option<String> {
+        None
+    }
+}
+
+/// The program file name of a window.
+pub(super) fn program(window: HWND) -> Option<String> {
+    if window.is_null() {
+        return None;
+    }
+    // SAFETY: plain Win32 calls; the buffer and its length match, and the handle is closed.
+    unsafe {
+        let mut pid = 0;
+        GetWindowThreadProcessId(window, &mut pid);
+        let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+        if process.is_null() {
+            return None;
+        }
+        let mut path = [0u16; 1024];
+        let mut len = path.len() as u32;
+        let found = QueryFullProcessImageNameW(process, 0, path.as_mut_ptr(), &mut len) != 0;
+        CloseHandle(process);
+        let path = String::from_utf16_lossy(&path[..len as usize]);
+        found.then(|| path.rsplit('\\').next().unwrap_or_default().to_owned())
+    }
+}
+
+/// Brings the last used window of a program to the front. `false` when it has none.
+pub fn raise(app: &str) -> Result<bool> {
+    let ours = |&window: &HWND| program(window).is_some_and(|name| app_id(&name) == app);
+    let Some(window) = windows().into_iter().find(ours) else {
+        return Ok(false);
+    };
+    // Windows only lets the program that had the last input choose the window in front.
+    Output.mask();
+    // SAFETY: plain calls; they do nothing to a window that is gone.
+    let raised = unsafe {
+        if IsIconic(window) != 0 {
+            ShowWindow(window, SW_RESTORE);
+        }
+        SetForegroundWindow(window) != 0
+    };
+    ensure!(raised, "Windows did not let {app} come to the front");
+    Ok(true)
+}
+
+/// The windows a user would switch between, the last used first.
+fn windows() -> Vec<HWND> {
+    unsafe extern "system" fn found(window: HWND, list: LPARAM) -> i32 {
+        // SAFETY: `list` is the vector passed to EnumWindows below, alive for the
+        // whole call; the rest are plain queries.
+        unsafe {
+            let mut cloaked = 0u32;
+            DwmGetWindowAttribute(window, DWMWA_CLOAKED as u32, (&raw mut cloaked).cast(), 4);
+            if IsWindowVisible(window) != 0
+                && GetWindow(window, GW_OWNER).is_null()
+                && GetWindowTextLengthW(window) > 0
+                && cloaked == 0
+            {
+                (*(list as *mut Vec<HWND>)).push(window);
+            }
+        }
+        1
+    }
+    let mut list: Vec<HWND> = Vec::new();
+    // SAFETY: the callback only runs during this call, while `list` is alive.
+    unsafe { EnumWindows(Some(found), (&raw mut list) as LPARAM) };
+    list
+}
+
+/// Starts a program by its name or path, or opens a link.
+pub fn start(program: &str) -> Result<()> {
+    let program: Vec<u16> = program.encode_utf16().chain([0]).collect();
+    // SAFETY: `program` ends with a zero; everything else may be null.
+    let answer = unsafe {
+        ShellExecuteW(
+            ptr::null_mut(),
+            ptr::null(),
+            program.as_ptr(),
+            ptr::null(),
+            ptr::null(),
+            SW_SHOWNORMAL,
+        )
+    };
+    // Up to 32 is an error.
+    ensure!(answer as usize > 32, "Windows cannot find it");
+    Ok(())
+}
+
+/// Moves the window in front.
+pub fn place_window(to: Move) -> Result<()> {
+    // SAFETY: plain calls; they do nothing to a window that is gone.
+    unsafe {
+        let window = GetForegroundWindow();
+        ensure!(!window.is_null(), "no window is in front");
+        let maximized = IsZoomed(window) != 0;
+        match to {
+            Move::Minimize => _ = ShowWindow(window, SW_MINIMIZE),
+            Move::Maximize if maximized => _ = ShowWindow(window, SW_RESTORE),
+            Move::Maximize => _ = ShowWindow(window, SW_MAXIMIZE),
+            _ => {
+                if maximized {
+                    ShowWindow(window, SW_RESTORE);
+                }
+                move_window(window, to)?;
+                if maximized && to == Move::NextDisplay {
+                    ShowWindow(window, SW_MAXIMIZE);
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+fn move_window(window: HWND, to: Move) -> Result<()> {
+    let usable: Vec<Area> = screens()?.iter().map(|screen| screen.usable).collect();
+    let (outer, seen) = bounds(window);
+    let Some(goal) = destination(seen, &usable, to) else {
+        return Ok(());
+    };
+    // Windows have invisible borders, which may stick out.
+    let (x, y) = (goal.x + outer.x - seen.x, goal.y + outer.y - seen.y);
+    let width = goal.width + outer.width - seen.width;
+    let height = goal.height + outer.height - seen.height;
+    let flags = SWP_NOZORDER | SWP_NOACTIVATE;
+    // SAFETY: a plain call; it fails for a window that is gone.
+    if unsafe { SetWindowPos(window, ptr::null_mut(), x, y, width, height, flags) } == 0 {
+        bail!("Windows did not let this window move; does it run as administrator?");
+    }
+    Ok(())
+}
+
+/// Where a window is: with its invisible borders, and as it looks.
+fn bounds(window: HWND) -> (Area, Area) {
+    // SAFETY: both calls fill in a RECT of the size they are told.
+    unsafe {
+        let mut outer: RECT = mem::zeroed();
+        GetWindowRect(window, &mut outer);
+        let mut seen = outer;
+        let attribute = DWMWA_EXTENDED_FRAME_BOUNDS as u32;
+        let size = mem::size_of::<RECT>() as u32;
+        DwmGetWindowAttribute(window, attribute, (&raw mut seen).cast(), size);
+        (outer.into(), seen.into())
+    }
+}

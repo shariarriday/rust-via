@@ -1,9 +1,12 @@
 import type { SimulatedKeyboard } from '$lib/device/simulated-keyboard';
 import type { Native, NativeKeyboardInfo } from '$lib/native';
 import { DemoPlugins } from '$lib/plugins/demo';
+import type { PluginFolder } from '$lib/plugins/model';
+import type { TypingCounts } from '$lib/typing/stats';
 import {
   DEFAULT_SCREEN,
   type DisplayInfo,
+  type Profile,
   type ProfilesConfig,
   type ProfilesStatus,
 } from '$lib/profiles/model';
@@ -27,6 +30,16 @@ class Listeners<T> {
   }
 }
 
+export const newProfile = (name: string, change: Partial<Profile> = {}): Profile => ({
+  name,
+  apps: [],
+  bindings: [],
+  lighting: [],
+  matchScreen: false,
+  hotkeyLight: null,
+  ...change,
+});
+
 /** The desktop app's Rust core, with simulated keyboards that can be plugged in and out. */
 export class FakeNative extends DemoPlugins implements Native {
   private current: Plugged | null = null;
@@ -34,11 +47,15 @@ export class FakeNative extends DemoPlugins implements Native {
   private readonly keyboardChanged = new Listeners<NativeKeyboardInfo | null>();
   private readonly keyboardsChanged = new Listeners<NativeKeyboardInfo[]>();
   private readonly statusChanged = new Listeners<ProfilesStatus>();
+  private readonly overlayShown = new Listeners<void>();
   profiles: ProfilesConfig = {
     paused: false,
-    profiles: [{ name: 'Default', apps: [], bindings: [], lighting: [], matchScreen: false }],
+    profiles: [newProfile('Default')],
     macros: [],
+    snippets: [],
+    scenes: [],
     screen: structuredClone(DEFAULT_SCREEN),
+    tapTime: 200,
   };
   displays: DisplayInfo[] = [
     { name: 'DP-1', width: 2560, height: 1440, primary: true },
@@ -52,6 +69,8 @@ export class FakeNative extends DemoPlugins implements Native {
     screen: false,
     app: 'Code.exe',
     profile: 'Default',
+    pinned: false,
+    scene: null,
     recentApps: ['Code.exe', 'firefox'],
     problems: [],
   };
@@ -61,6 +80,15 @@ export class FakeNative extends DemoPlugins implements Native {
   readonly onKeyboardChanged = this.keyboardChanged.add;
   readonly onKeyboardsChanged = this.keyboardsChanged.add;
   readonly onProfilesStatus = this.statusChanged.add;
+  readonly onOverlayShown = this.overlayShown.add;
+  /** What was sent to the signals plugin. */
+  readonly signals: string[] = [];
+  folder: PluginFolder = { path: '/home/me/.config/rust-via/plugins', problems: [], notice: null };
+  typing: TypingCounts = { enabled: false, since: 0, presses: {}, chatter: {}, fix: false };
+  outputs = [
+    { name: 'Speakers', current: true },
+    { name: 'Headset', current: false },
+  ];
 
   /** Plugs a keyboard in. The first one is used until another is chosen. */
   plug(keyboard: SimulatedKeyboard, name = keyboard.productName): NativeKeyboardInfo {
@@ -133,8 +161,49 @@ export class FakeNative extends DemoPlugins implements Native {
     return super.turnLightsOff(off);
   }
 
-  override async pluginsFolder(): Promise<string> {
-    return '/home/me/.config/rust-via/plugins';
+  override async pluginsFolder(): Promise<PluginFolder> {
+    return this.folder;
+  }
+
+  override async sendSignal(words: readonly string[]): Promise<void> {
+    this.failIfAsked();
+    this.signals.push(words.join(' '));
+  }
+
+  async stayWithProfile(name: string | null): Promise<void> {
+    this.failIfAsked();
+    this.setStatus({ pinned: name !== null, profile: name ?? 'Default' });
+  }
+
+  async endScene(): Promise<void> {
+    this.setStatus({ scene: null });
+  }
+
+  async soundOutputs() {
+    return this.outputs;
+  }
+
+  /** Shows the overlay, as holding its key does. */
+  showOverlay(): void {
+    this.overlayShown.emit();
+  }
+
+  async typingStats(): Promise<TypingCounts> {
+    return this.typing;
+  }
+
+  async enableTypingStats(enabled: boolean): Promise<void> {
+    this.failIfAsked();
+    this.typing = { ...this.typing, enabled };
+  }
+
+  async fixDoublePresses(fix: boolean): Promise<void> {
+    this.failIfAsked();
+    this.typing = { ...this.typing, fix };
+  }
+
+  async clearTypingStats(): Promise<void> {
+    this.typing = { ...this.typing, presses: {}, chatter: {} };
   }
 
   override async screenDisplays(): Promise<DisplayInfo[]> {

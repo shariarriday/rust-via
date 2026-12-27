@@ -8,17 +8,31 @@ import type { LightingControls } from '$lib/lighting/preview';
  * profile of the app in front adds to it.
  */
 
-export type Action = 'remap' | 'macro' | 'play' | 'run' | 'toggle';
+export type Action =
+  | 'remap'
+  | 'macro'
+  | 'play'
+  | 'run'
+  | 'open'
+  | 'volume'
+  | 'output'
+  | 'window'
+  | 'system'
+  | 'toggle'
+  | 'profile'
+  | 'scene'
+  | 'overlay';
+
+/** How a hotkey is pressed. Only `press` acts at once. */
+export type When = 'press' | 'tap' | 'hold' | 'double';
 
 export interface Binding {
   /** A key or shortcut, such as `Ctrl+Shift+F1` or `CAPS`. */
   trigger: string;
   action: Action;
-  /**
-   * The key to act as, the macro text, the name of a saved macro, the command
-   * line, or what to turn on and off: `rgb` or `plugin:<id>`.
-   */
+  /** What the action needs, such as a key, a command line or a name: see actions.ts. */
   value: string;
+  when: When;
   /** Off keeps the hotkey without using it. */
   enabled: boolean;
 }
@@ -29,10 +43,30 @@ export interface Macro {
   text: string;
 }
 
+/** Text that expands while typing: `typed` becomes `text`, which is written like a macro. */
+export interface Snippet {
+  typed: string;
+  text: string;
+  enabled: boolean;
+}
+
+/** Lighting with a name, which hotkeys show. */
+export interface Scene {
+  name: string;
+  lighting: Setting[];
+}
+
 /** A VIA custom value: `command` is `[channel, id]`. */
 export interface Setting {
   command: number[];
   value: number[];
+}
+
+/** Lights the keys that have hotkeys. */
+export interface HotkeyLight {
+  color: string;
+  /** Keeps the other keys dark. */
+  only: boolean;
 }
 
 export interface Profile {
@@ -43,6 +77,7 @@ export interface Profile {
   lighting: Setting[];
   /** The keyboard's colour follows the screen while this profile is in use. */
   matchScreen: boolean;
+  hotkeyLight: HotkeyLight | null;
 }
 
 /** How profiles that match the screen follow it (src-tauri/src/screen.rs). */
@@ -78,6 +113,13 @@ export const DEFAULT_SCREEN: ScreenSettings = {
   solid: { command: [3, 2], value: [1] },
 };
 
+/** A device that plays sound. */
+export interface SoundOutput {
+  readonly name: string;
+  /** The one in use. */
+  readonly current: boolean;
+}
+
 /** A display the keyboard's colour can follow. */
 export interface DisplayInfo {
   name: string;
@@ -91,7 +133,12 @@ export interface ProfilesConfig {
   profiles: Profile[];
   /** Macros that hotkeys of any profile can play. */
   macros: Macro[];
+  /** Text shortcuts for every app. */
+  snippets: Snippet[];
+  scenes: Scene[];
   screen: ScreenSettings;
+  /** Milliseconds that tell a tap from a hold. */
+  tapTime: number;
 }
 
 export interface ProfilesStatus {
@@ -101,6 +148,10 @@ export interface ProfilesStatus {
   /** The last app in front other than this one. */
   app: string | null;
   profile: string | null;
+  /** The user stays with this profile, whatever app is in front. */
+  pinned: boolean;
+  /** The lighting scene shown over the profile's lighting. */
+  scene: string | null;
   /** The keyboard's colour is following the screen. */
   screen: boolean;
   /** Apps seen in front lately, newest first. */
@@ -108,14 +159,6 @@ export interface ProfilesStatus {
   /** What keeps profiles from working fully. */
   problems: string[];
 }
-
-export const ACTIONS: readonly { value: Action; label: string; placeholder: string }[] = [
-  { value: 'remap', label: 'Act as key', placeholder: 'Key name, e.g. ESC' },
-  { value: 'macro', label: 'Type macro', placeholder: 'Text and keys, e.g. Hi{KC_ENT}' },
-  { value: 'play', label: 'Play saved macro', placeholder: '' },
-  { value: 'run', label: 'Run command', placeholder: 'Command line, e.g. calc' },
-  { value: 'toggle', label: 'Turn on or off', placeholder: '' },
-];
 
 /** Apps match by program name, ignoring case and `.exe`, as in the desktop app. */
 export function appId(name: string): string {
@@ -172,7 +215,9 @@ export function screenCommands(
 /** How a display is named in a list, such as `Display 1: DP-1, 2560×1440 (primary)`. */
 export function displayLabel(display: DisplayInfo, index: number): string {
   const primary = display.primary ? ' (primary)' : '';
-  return `Display ${index + 1}: ${display.name}, ${display.width}×${display.height}${primary}`;
+  // Wayland does not tell until the user has chosen one.
+  const size = display.width ? `, ${display.width}×${display.height}` : '';
+  return `Display ${index + 1}: ${display.name}${size}${primary}`;
 }
 
 /** A short description of lighting settings, such as `Breathing · brightness 50%`. */

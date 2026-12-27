@@ -3,12 +3,14 @@
 //!
 //! The hook sees every keyboard, so bindings also apply to a laptop's own keys.
 
+use std::cell::Cell;
 use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex, OnceLock};
+use std::time::Instant;
 use std::{mem, ptr, thread};
 
 use anyhow::{Result, bail};
-use windows_sys::Win32::Foundation::{CloseHandle, LPARAM, LRESULT, RECT, WPARAM};
+use windows_sys::Win32::Foundation::{LPARAM, LRESULT, RECT, WPARAM};
 use windows_sys::Win32::Graphics::Gdi::{
     BI_RGB, BITMAPINFO, BITMAPINFOHEADER, CreateCompatibleDC, CreateDIBSection, DIB_RGB_COLORS,
     DeleteDC, DeleteObject, EnumDisplayMonitors, GdiFlush, GetDC, GetMonitorInfoW, HALFTONE,
@@ -16,17 +18,14 @@ use windows_sys::Win32::Graphics::Gdi::{
     SetBrushOrgEx, SetStretchBltMode, StretchBlt,
 };
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
-use windows_sys::Win32::System::Threading::{
-    OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
-};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     GetAsyncKeyState, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_EXTENDEDKEY,
     KEYEVENTF_KEYUP, KEYEVENTF_SCANCODE, KEYEVENTF_UNICODE, SendInput,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    CallNextHookEx, GetForegroundWindow, GetMessageW, GetWindowThreadProcessId, HC_ACTION,
-    KBDLLHOOKSTRUCT, LLKHF_EXTENDED, LLKHF_INJECTED, MSG, SetWindowsHookExW, WH_KEYBOARD_LL,
-    WM_KEYDOWN, WM_SYSKEYDOWN,
+    CallNextHookEx, GetMessageW, HC_ACTION, KBDLLHOOKSTRUCT, KillTimer, LLKHF_EXTENDED,
+    LLKHF_INJECTED, MSG, SetTimer, SetWindowsHookExW, WH_KEYBOARD_LL, WM_KEYDOWN, WM_SYSKEYDOWN,
+    WM_TIMER,
 };
 
 use super::{Area, Display, Problem};
@@ -37,42 +36,25 @@ use crate::keys::Key;
 use crate::lock;
 
 mod activity;
+mod alerts;
 mod audio;
+mod desktop;
+mod language;
+mod power;
+mod presence;
 mod sensors;
+mod sound;
 pub use activity::Watcher;
+pub use alerts::Alerts;
 pub use audio::Recording;
+pub use desktop::{Foreground, place_window, raise, start};
+pub use language::{Languages, caps_lock};
+pub use power::{Awake, power};
+pub use presence::{Presence, clock};
 pub use sensors::{CPU_TEMPERATURE_HELP, Sensors};
-
-pub struct Foreground;
-
-impl Foreground {
-    pub fn new() -> Self {
-        Self
-    }
-
-    /// The program file name of the app in front, such as `Code.exe`.
-    pub fn app(&self) -> Option<String> {
-        // SAFETY: plain Win32 calls; the buffer and its length match, and the handle is closed.
-        unsafe {
-            let window = GetForegroundWindow();
-            if window.is_null() {
-                return None;
-            }
-            let mut pid = 0;
-            GetWindowThreadProcessId(window, &mut pid);
-            let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
-            if process.is_null() {
-                return None;
-            }
-            let mut path = [0u16; 1024];
-            let mut len = path.len() as u32;
-            let found = QueryFullProcessImageNameW(process, 0, path.as_mut_ptr(), &mut len) != 0;
-            CloseHandle(process);
-            let path = String::from_utf16_lossy(&path[..len as usize]);
-            found.then(|| path.rsplit('\\').next().unwrap_or_default().to_owned())
-        }
-    }
-}
+pub use sound::{
+    VolumeWatcher, microphone, set_volume, sound_outputs, toggle_microphone, use_sound_output,
+};
 
 /// Presses keys for the user.
 pub struct Output;
@@ -184,7 +166,11 @@ pub fn watch_keys(
                     return;
                 }
                 let mut msg: MSG = mem::zeroed();
-                while GetMessageW(&mut msg, ptr::null_mut(), 0, 0) > 0 {}
+                while GetMessageW(&mut msg, ptr::null_mut(), 0, 0) > 0 {
+                    if msg.message == WM_TIMER {
+                        on_time();
+                    }
+                }
             }
         });
     }
@@ -198,6 +184,33 @@ fn is_down(key: Key) -> bool {
     let vk = key.0.checked_sub(0xE0).and_then(|i| VK.get(usize::from(i)));
     // SAFETY: a plain query; the high bit is set while the key is down.
     vk.is_some_and(|&vk| unsafe { GetAsyncKeyState(vk) } < 0)
+}
+
+thread_local! {
+    /// The hook thread's only timer, once it has one.
+    static TIMER: Cell<usize> = const { Cell::new(0) };
+}
+
+/// Calls `on_time` when a key that is held has to be decided about. It runs on
+/// the hook's own thread, so it cannot get in the way of the next key.
+fn set_timer(deadline: Instant) {
+    let ms = deadline
+        .saturating_duration_since(Instant::now())
+        .as_millis() as u32;
+    // SAFETY: a timer without a window or a procedure: it only posts WM_TIMER to
+    // this thread. Passing its id again moves it.
+    TIMER.set(unsafe { SetTimer(ptr::null_mut(), TIMER.get(), ms + 1, None) });
+}
+
+fn on_time() {
+    let Some(hook) = HOOK.get() else { return };
+    let steps = lock(&hook.engine).on_time(Instant::now());
+    super::dispatch(steps, &mut Output, &hook.later);
+    match lock(&hook.engine).deadline() {
+        Some(deadline) => set_timer(deadline),
+        // SAFETY: stops this thread's own timer.
+        None => _ = unsafe { KillTimer(ptr::null_mut(), TIMER.take()) },
+    }
 }
 
 unsafe extern "system" fn on_key(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
@@ -214,13 +227,16 @@ unsafe extern "system" fn on_key(code: i32, wparam: WPARAM, lparam: LPARAM) -> L
             let down = matches!(wparam as u32, WM_KEYDOWN | WM_SYSKEYDOWN);
             let key = Key::from_scan_code(info.scanCode as u16 | extended);
             if let (Some(hook), Some(key)) = (HOOK.get(), key) {
-                let steps = {
+                let (steps, deadline) = {
                     let mut engine = lock(&hook.engine);
                     if down {
                         engine.forget_released(is_down);
                     }
-                    engine.on_key(key, down)
+                    (engine.on_key(key, down, Instant::now()), engine.deadline())
                 };
+                if let Some(deadline) = deadline {
+                    set_timer(deadline);
+                }
                 if let Some(steps) = steps {
                     super::dispatch(steps, &mut Output, &hook.later);
                     return 1;
@@ -235,8 +251,33 @@ unsafe extern "system" fn on_key(code: i32, wparam: WPARAM, lparam: LPARAM) -> L
 /// `MONITORINFOF_PRIMARY`: the display holding the taskbar and the start of the desktop.
 const PRIMARY: u32 = 1;
 
+struct Screen {
+    display: Display,
+    area: Area,
+    /// Without the taskbar.
+    usable: Area,
+}
+
+impl From<RECT> for Area {
+    fn from(r: RECT) -> Self {
+        Self {
+            x: r.left,
+            y: r.top,
+            width: r.right - r.left,
+            height: r.bottom - r.top,
+        }
+    }
+}
+
 /// The displays, as Windows knows them.
 pub fn monitors() -> Result<Vec<(Display, Area)>> {
+    let screens = screens()?.into_iter();
+    Ok(screens
+        .map(|screen| (screen.display, screen.area))
+        .collect())
+}
+
+fn screens() -> Result<Vec<Screen>> {
     unsafe extern "system" fn found(monitor: HMONITOR, _: HDC, _: *mut RECT, list: LPARAM) -> i32 {
         // SAFETY: `list` is the vector passed to EnumDisplayMonitors below, alive
         // for the whole call; `info` is sized for the extended structure.
@@ -244,15 +285,9 @@ pub fn monitors() -> Result<Vec<(Display, Area)>> {
             let mut info: MONITORINFOEXW = mem::zeroed();
             info.monitorInfo.cbSize = mem::size_of::<MONITORINFOEXW>() as u32;
             if GetMonitorInfoW(monitor, (&raw mut info).cast::<MONITORINFO>()) != 0 {
-                let list = &mut *(list as *mut Vec<(Display, Area)>);
-                let r = info.monitorInfo.rcMonitor;
+                let list = &mut *(list as *mut Vec<Screen>);
+                let area = Area::from(info.monitorInfo.rcMonitor);
                 let name = String::from_utf16_lossy(&info.szDevice);
-                let area = Area {
-                    x: r.left,
-                    y: r.top,
-                    width: r.right - r.left,
-                    height: r.bottom - r.top,
-                };
                 let display = Display {
                     name: name
                         .trim_end_matches('\0')
@@ -262,12 +297,16 @@ pub fn monitors() -> Result<Vec<(Display, Area)>> {
                     height: area.height as u32,
                     primary: info.monitorInfo.dwFlags & PRIMARY != 0,
                 };
-                list.push((display, area));
+                list.push(Screen {
+                    display,
+                    area,
+                    usable: info.monitorInfo.rcWork.into(),
+                });
             }
         }
         1
     }
-    let mut list: Vec<(Display, Area)> = Vec::new();
+    let mut list: Vec<Screen> = Vec::new();
     // SAFETY: the callback only runs during this call, while `list` is alive.
     let ok = unsafe {
         EnumDisplayMonitors(

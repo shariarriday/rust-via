@@ -1,8 +1,9 @@
 <script lang="ts">
   import type { EditorProps } from './editors';
+  import RowOption from './RowOption.svelte';
   import { describe, type Activity, type ProgressSettings } from '$lib/plugins/progress';
 
-  let { draft, plugin }: EditorProps = $props();
+  let { draft, plugin, store }: EditorProps = $props();
   const settings = $derived(draft.settings as ProgressSettings);
   const activity = $derived(plugin.readings as Activity);
   const now = $derived([
@@ -37,6 +38,7 @@
   <label class="check">
     <input type="checkbox" bind:checked={settings.keys} /> Light the keys too: brighter as it goes on
   </label>
+  <RowOption {store} bind:checked={settings.row} />
 </div>
 <p class="muted">
   Follows what programs show on their taskbar button, on Windows 11 and on Linux desktops with a

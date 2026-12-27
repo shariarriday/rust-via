@@ -1,44 +1,135 @@
 # Plugins
 
-Plugins draw on the keyboard's lights: progress, the Claude and Codex limits, music, temperatures
-and ambient screen light are all plugins. They run in the Rust core, in the background, while the window is closed. All of
-them are off until turned on in the **Plugins** tab.
+Plugins draw on the keyboard's lights: signals from scripts, a focus timer, progress, the Claude and
+Codex limits, music, temperatures and more. They run in the Rust core, in the background, while the
+window is closed. All of them are off until turned on in the **Plugins** tab.
 
 | Part                                      | Code                                                         |
 | ----------------------------------------- | ------------------------------------------------------------ |
 | `Plugin`, `Effect`, the list of built-ins | `src-tauri/src/plugins/mod.rs`                               |
 | Running them, and their settings          | `src-tauri/src/plugins/host.rs`                              |
-| Programs as plugins                       | `src-tauri/src/plugins/external.rs`                          |
+| Programs as plugins, and their settings   | `src-tauri/src/plugins/external.rs`, `fields.rs`             |
 | Who gets the lights                       | `src-tauri/src/lighting/`                                    |
 | UI                                        | `src/components/plugins/`, `src/lib/state/plugins.svelte.ts` |
 
 ## Who gets the lights
 
 A plugin returns a `Paint`: what to draw on the light bar (`strip`), one colour for the keys
-(`keys`), either or neither. Whatever it leaves out stays free for others.
+(`keys`), colours of single keys (`marks`), or none of them. Whatever it leaves out stays free for
+others.
 
 - **Order:** the first with something to show gets the bar; the keys are decided separately. The
-  order to begin with is progress, Claude and Codex limits, external plugins by name, music, system
-  monitor, ambient. So a download shows while it lasts, and temperatures show while the music is
+  order to begin with is signals, volume, microphone, notifications, Caps Lock, focus timer, break reminder, progress,
+  Claude and Codex limits, external plugins by name, music, system monitor, keyboard language, ambient. So a download shows while it lasts, and temperatures show while the music is
   silent. The user can change the order in the Plugins tab. It is kept in `plugins.json` as each
   plugin's `place`; one that is new since then takes its usual place.
-- **RGB off** beats everything. Pausing in the tray pauses plugins too.
+- **Single keys:** the first plugin with marks lights them, over the keys' colour and over the profile's
+  lit hotkeys. This needs the [firmware extension](via-protocol.md#lighting-single-keys), and is simply
+  left out without it.
+- **RGB off** beats everything, and so do [lights out](architecture.md#lights) while nobody is there.
+  Pausing in the tray pauses plugins too.
 - **This app in front:** the bar keeps showing plugins. The keys show the keyboard's own lighting,
   so it can be edited.
 - **Light bar:** needs the [firmware extension](../firmware/nut65/README.md) on the NUT65. Without
   it, plugins can still colour the keys, which works over plain VIA.
 
 Settings live in `plugins.json` beside `profiles.json`, by plugin id. Refused settings change
-nothing, and the reason shows in the plugin's card. A plugin that fails shows why there too, and is
+nothing, and the reason shows in the plugin's card, also when it is off. A file that cannot be read is
+set aside as `plugins.json.broken`, and the tab says so. A plugin that fails shows why there too, and is
 tried again after five seconds.
 
 ## Built-in plugins
+
+### Signals
+
+`signals` flashes the lights when a script asks for it:
+
+```sh
+rust-via --signal red          # flashes three times; #rrggbb works too
+rust-via --signal orange stay  # flashes, then stays on until the next signal
+rust-via --signal off
+```
+
+- The command leaves word in `~/.rust-via/signal.json` and ends; it needs neither the app nor a
+  window. The plugin looks there five times a second. A signal sent while the app was not running is
+  ignored after five seconds.
+- Names: red, orange, yellow, green, cyan, blue, purple, pink and white. How often it flashes (1–20),
+  and whether the keys flash too, can be set.
+- The card can try it, and shows hooks that let Claude Code flash green when it is done and orange when
+  it needs an answer.
+
+### Microphone
+
+`microphone` shows one colour while a program listens, and another while it listens but the microphone
+is muted. A hotkey can [mute it](profiles.md#actions).
+
+- **Windows:** a running recording session on any microphone (WASAPI). Windows' own notice can
+  differ: some games and chat programs keep a session running without being listed there.
+- **Linux:** `pactl` (package `pulseaudio-utils`) lists who records. Recordings of the computer's own
+  sound, such as the music plugin's, do not count.
+
+### Volume
+
+`volume` shows how loud the computer is for a second and a half after that changes: the bar fills up,
+the keys brighten, and another colour stands for mute. How loud it is to begin with is not news.
+
+- **Windows:** the main output is asked ten times a second.
+- **Linux:** `pactl subscribe` tells when something changed, and only then is `pactl` asked.
+
+### Notifications
+
+`notifications` flashes the lights when a program wants attention, and keeps them lit until its window
+comes to the front, or for twelve hours at most. Programs can have colours of their own; the others share
+one, or are left out. When several wait, the bar shows all their colours and the keys the newest.
+
+- **Windows:** a program whose taskbar button flashes. Windows tells that to windows that ask for it, as
+  taskbars do (`RegisterShellHookWindow`). Programs that only show a banner do not count.
+- **Linux:** a program that asks the desktop to show a notification. The session bus lets others
+  listen (`BecomeMonitor`); only the name of the program is read.
+- What a notification says is never looked at, and nothing is stored but the colours.
+- A program that keeps flashing is one notification; it flashes the lights again after ten quiet
+  seconds.
+- Names are compared loosely, because desktops call one program `Discord.exe`, `discord` or
+  `com.discordapp.Discord`.
+
+### Caps Lock
+
+`caps-lock` lights the bar, all keys or, with the firmware extension, only the Caps Lock key while Caps
+Lock is on. On Linux it reads the keyboard's own indicator light in `/sys/class/leds`.
+
+### Keyboard language
+
+`language` has a colour for each language you type in, for people who switch between several. It sits
+low in the list, because it always has something to show. The card names the language in use and offers
+to give it a colour; languages without one leave the lights alone.
+
+- **Windows:** the keyboard language of the window in front.
+- **Linux:** the layout in use on X11 and on KDE Plasma. Other Wayland desktops do not tell, and the card
+  says so.
+
+### Focus timer
+
+`timer` drains the bar while you work (1–180 minutes, usually 25), flashes, and drains it again while
+you rest (0–60, usually 5), over and over. It begins when it is turned on, so a hotkey that toggles the
+plugin starts and ends it. The keys can dim along, and the number row can show it too.
+
+### Break reminder
+
+`breaks` counts how long you have worked, not how late it is. After 50 minutes (10–180) without a real
+rest, the lights slowly take on a colour. They go back once nobody has touched keyboard or mouse for 5
+minutes (2–60), and meanwhile the bar shows how much of the rest is done.
+
+- A pause of up to a minute counts as work, and a longer one neither as work nor as a rest until it is
+  long enough. Watching a film counts as resting.
+- A computer that sleeps rests as well. Nothing is stored.
+- How long nothing was touched comes from the system, as for
+  [lights out](architecture.md#lights). A desktop that does not tell gets no reminders, and the card says so.
 
 ### Progress
 
 `progress` fills the bar with what is under way, once a second. Up to two things share it: tasks
 from the left, then media. A task that cannot say how far it is shows as a moving light. The keys
-can brighten along with the first.
+can brighten along with the first, and the keys 1 to 0 can show the same as the bar.
 
 | What                        | Windows                                                                                                               | Linux                                                                                                                |
 | --------------------------- | --------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
@@ -89,7 +180,7 @@ keys follow the warmer one.
 - The lower half of the display is sampled as 8 × 6 patches. The lowest two rows that are not black
   give 8 colours; black borders of films are skipped.
 - Display, updates per second (1–30), smoothing and saturation can be set.
-- On Linux it needs X11, as [screen colour](screen-colour.md) does.
+- On Wayland the desktop asks which screen to share, as for [screen colour](screen-colour.md).
 
 Music and ambient can light the keys with one colour as well.
 
@@ -99,9 +190,10 @@ Music and ambient can light the keys with one colour as well.
    id, a name, a description, and `tick`, which returns what to show and when to ask again.
    `Builtin<E>` turns it into a `Plugin` and looks after loading, checking and storing settings.
 2. List it in `plugins::all`. The place in the list is its rank
-   until the user changes the order. Reserve its id in `external.rs`.
-3. Optionally add a settings editor to `src/components/plugins/editors.ts`. Without one, the
-   settings are edited as JSON.
+   until the user changes the order.
+3. For simple settings, describe them in `fields`, and the UI makes a form, as for external plugins.
+   Otherwise add an editor to `src/components/plugins/editors.ts`. Without either, the settings are
+   edited as JSON.
 
 `tick` runs on the plugin's own thread, so it may wait a little. `rest` runs when the plugin is
 turned off: by default the effect is dropped and starts afresh, which closes what it holds.
@@ -118,12 +210,31 @@ folder for them, `plugins` beside `profiles.json`. Each plugin has a folder of i
   "name": "Clock",
   "description": "Shown under the name.",
   "command": ["python", "clock.py"],
-  "settings": { "day": "#ffb429" }
+  "settings": { "day": "#ffb429", "hours": 12 },
+  "fields": [
+    { "key": "day", "label": "Day colour", "type": "color" },
+    { "key": "hours", "label": "Hours", "type": "number", "min": 12, "max": 24, "step": 12 }
+  ]
 }
 ```
 
-`id` may have `a-z`, `0-9` and `-`. The command runs in that folder, and a program found there comes
-first. Plugins are found when the app starts.
+- `id` may have `a-z`, `0-9` and `-`, and must not be another plugin's.
+- The command runs in that folder, and a program found there comes first.
+- `settings` are what the program gets to begin with.
+- `fields` describe the settings, and the Plugins tab makes a form of them. Without `fields` they are
+  edited as JSON.
+
+| Type     | Also has                                    | Value               |
+| -------- | ------------------------------------------- | ------------------- |
+| `text`   |                                             | Text                |
+| `switch` |                                             | `true` or `false`   |
+| `color`  |                                             | Such as `"#ff8800"` |
+| `number` | `min`, `max`, maybe `step` and `unit`       | A number            |
+| `choice` | `choices`: a list of `{ "value", "label" }` | One of the values   |
+
+The folder is looked at every two seconds: a new plugin shows up by itself, one whose `plugin.json`
+changed starts anew with the user's settings, and one that was removed ends. The Plugins tab says what
+is wrong with a plugin it cannot use.
 
 The program runs while the plugin is on. It **reads** one JSON object per line, at the start and
 whenever something changes:
@@ -139,6 +250,7 @@ It **prints** one JSON object per line for each picture, and flushes its output:
 | `colors`  | 1–8 colours such as `"#ff8800"`, blended from left to right                           |
 | `meters`  | Instead of `colors`: one or two of `{ "fill": 0–100, "color" }`; no `fill` means busy |
 | `keys`    | One colour for the keys                                                               |
+| `marks`   | Colours of single keys, such as `{ "F1": "#ff0000" }`; needs the firmware extension   |
 | `problem` | Something the user should know, shown in the plugin's card                            |
 
 A picture stays until the next one. `{}` lets go of the lights. Colours are as a screen shows them;

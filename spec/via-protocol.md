@@ -1,8 +1,8 @@
 # VIA protocol
 
 How rust-via talks to a VIA keyboard. The command ids follow QMK's `quantum/via.h`. The TypeScript
-client is `src/lib/via/`, the Rust transport is `src-tauri/src/device.rs`, and profile lighting is
-in `src-tauri/src/lighting.rs`.
+client is `src/lib/via/`, the Rust transport is in `src-tauri/src/device/`, and profile lighting in
+`src-tauri/src/lighting/`.
 
 ## Transport
 
@@ -46,8 +46,8 @@ in `src-tauri/src/lighting.rs`.
 | `0x12` | dynamic keymap get buffer  | Reading the whole keymap, 28 bytes at a time                               |
 | `0x13` | dynamic keymap set buffer  | Writing many keys at once                                                  |
 
-The core itself sends only `0x07` and `0x08`, for profile lighting and the usage overlay. Everything else comes from the
-UI through `via_request`.
+The core itself sends only `0x07` and `0x08`, for lighting, and `0x12` to find the places of keys it
+lights one by one. Everything else comes from the UI through `via_request`.
 
 ### Protocol versions
 
@@ -166,6 +166,20 @@ connection, on the NUT65 only, and uses only what answers.
   the bar's brightness, and paints LEDs 71–150 after the normal effects.
 - **Microphone:** a drawing takes the LEDs over from the keyboard's music mode, which returns after.
 - **Nothing is saved:** there is no save command for drawings.
+
+### Lighting single keys
+
+| Report (hex)                           | Meaning                                                                       |
+| -------------------------------------- | ----------------------------------------------------------------------------- |
+| `08 4C 4B`                             | Single keys? Answers `08 4C 4B 52 56 01 06 0F`: version 1, 6 rows, 15 columns |
+| `07 4C 4B 52 56 01 01 r g b (bits)×12` | Lights the keys whose bit is set in this colour                               |
+| `07 4C 4B 52 56 01 00 0 0 0 (bits)×12` | Gives these keys back to the keyboard's own effect                            |
+
+- **Bits:** the place in the switch matrix, `row × 15 + column`, lowest bit first.
+- The app knows keys by what they send, so it reads the first layer (`0x12`) to find their places, and
+  again every 30 seconds at most.
+- The firmware scales the colours by the keyboard's brightness and draws them over its effect. They
+  end six seconds after the last report, like drawings on the bar, and nothing is saved.
 
 ### Reading the LEDs
 

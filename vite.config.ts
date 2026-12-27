@@ -29,6 +29,7 @@ export default defineConfig({
   },
   build: {
     target: 'es2022',
+    rolldownOptions: { input: ['index.html', 'overlay.html'] },
   },
   test: {
     environment: 'jsdom',
@@ -38,7 +39,13 @@ export default defineConfig({
     coverage: {
       provider: 'v8',
       include: ['src/**/*.{ts,svelte}'],
-      exclude: ['src/**/*.test.ts', 'src/test/**', 'src/main.ts', 'src/**/*.d.ts'],
+      exclude: [
+        'src/**/*.test.ts',
+        'src/test/**',
+        'src/main.ts',
+        'src/overlay.ts',
+        'src/**/*.d.ts',
+      ],
       reporter: ['text-summary', 'text', 'html', 'lcov'],
       // The build fails if coverage drops below these levels.
       thresholds: { statements: 90, branches: 78, functions: 90, lines: 92 },

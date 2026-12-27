@@ -1,17 +1,20 @@
 //! Runs the plugins, each on its own thread, and remembers their settings.
+//! Plugins the user puts in a folder come and go while the app runs.
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
 
-use anyhow::{Result, anyhow};
+use anyhow::{Result, anyhow, ensure};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use super::{Context, Manifest, Plugin};
+use super::external::{self, Stamp};
+use super::{Context, EXTERNAL_PLACE, Manifest, Plugin};
 use crate::lighting::{Lights, Paint};
 use crate::{lock, store};
 
@@ -19,6 +22,8 @@ use crate::{lock, store};
 const IDLE: Duration = Duration::from_millis(500);
 /// How long to wait before trying a plugin again after it failed.
 const RETRY: Duration = Duration::from_secs(5);
+/// How often to look for plugins the user added, changed or removed.
+const LOOK: Duration = Duration::from_secs(2);
 
 /// A plugin as the UI sees it.
 #[derive(Debug, Clone, Serialize)]
@@ -29,6 +34,16 @@ pub struct Status {
     pub settings: Value,
     pub readings: Value,
     pub problem: Option<String>,
+}
+
+/// Where the user puts plugins of their own, and what is wrong with those that
+/// cannot be used.
+#[derive(Debug, Clone, Serialize)]
+pub struct Folder {
+    pub path: PathBuf,
+    pub problems: Vec<String>,
+    /// Why the settings of all plugins had to start afresh.
+    pub notice: Option<String>,
 }
 
 /// What the settings file holds for one plugin.
@@ -46,61 +61,161 @@ struct Slot {
     manifest: Manifest,
     plugin: Mutex<Box<dyn Plugin>>,
     problem: Mutex<Option<String>>,
+    /// Why its saved settings are not in use, until new ones are.
+    refused: Mutex<Option<String>>,
     /// Ends the thread's wait, so a change shows at once.
     wake: Sender<()>,
+    /// Its place until the user changes the order.
+    usual: (usize, String),
+    /// What it was loaded from; `None` for built-in ones.
+    stamp: Option<Stamp>,
+    /// The user removed it, or changed its description: it was loaded anew then.
+    gone: AtomicBool,
 }
+
+type Ask = dyn Fn() -> Context + Send + Sync;
 
 pub struct Host {
     path: PathBuf,
-    slots: Vec<Slot>,
+    folder: PathBuf,
+    slots: Mutex<Vec<Arc<Slot>>>,
+    /// Plugins in the folder that cannot be used, and why.
+    broken: Mutex<Vec<(Stamp, String)>>,
+    notice: Option<String>,
     /// By plugin id. Keeps entries of plugins that are not installed right now.
     saved: Mutex<BTreeMap<String, Saved>>,
     lights: Arc<Lights>,
+    context: Box<Ask>,
 }
 
 impl Host {
-    /// Starts every plugin. `context` is asked for what is going on before each tick.
+    /// Starts the built-in plugins, most important first, and those in `folder`.
+    /// `context` is asked for what is going on before each tick.
     pub fn start(
         plugins: Vec<Box<dyn Plugin>>,
+        folder: PathBuf,
         path: PathBuf,
         lights: Arc<Lights>,
         context: impl Fn() -> Context + Send + Sync + 'static,
     ) -> Arc<Self> {
-        let (saved, file_problem) = store::load_or_default::<BTreeMap<String, Saved>>(&path);
-        let mut wakes = Vec::new();
-        let slots = plugins
-            .into_iter()
-            .map(|mut plugin| {
-                let manifest = plugin.manifest();
-                let mut problem = file_problem.clone();
-                if let Some(saved) = saved.get(&manifest.id).filter(|s| !s.settings.is_null())
-                    && let Err(error) = plugin.configure(saved.settings.clone())
-                {
-                    problem = Some(format!("{error:#}. The default settings are in use."));
-                }
-                let (wake, woken) = mpsc::channel();
-                wakes.push(woken);
-                Slot {
-                    manifest,
-                    plugin: Mutex::new(plugin),
-                    problem: Mutex::new(problem),
-                    wake,
-                }
-            })
-            .collect();
+        let (saved, problem) = store::load_or_default::<BTreeMap<String, Saved>>(&path);
         let host = Arc::new(Self {
             path,
-            slots,
+            folder,
+            slots: Mutex::default(),
+            broken: Mutex::default(),
+            notice: problem.map(|problem| {
+                format!("Every plugin is off, because its settings could not be read: {problem}")
+            }),
             saved: Mutex::new(saved),
             lights,
+            context: Box::new(context),
         });
-        host.lights.rank(&host.order());
-        let context = Arc::new(context);
-        for (index, woken) in wakes.into_iter().enumerate() {
-            let (host, context) = (host.clone(), context.clone());
-            thread::spawn(move || host.run(index, &woken, &*context));
+        for (place, plugin) in plugins.into_iter().enumerate() {
+            host.add(plugin, (place, String::new()), None);
         }
+        // So the user finds where to put one.
+        let _ = std::fs::create_dir_all(&host.folder);
+        host.look();
+        host.lights.rank(&host.order());
+        let watcher = host.clone();
+        thread::spawn(move || {
+            loop {
+                thread::sleep(LOOK);
+                watcher.look();
+            }
+        });
         host
+    }
+
+    /// Takes in a plugin with its saved settings, and starts its thread.
+    fn add(
+        self: &Arc<Self>,
+        mut plugin: Box<dyn Plugin>,
+        usual: (usize, String),
+        stamp: Option<Stamp>,
+    ) {
+        let manifest = plugin.manifest();
+        let settings = lock(&self.saved)
+            .get(&manifest.id)
+            .map(|s| s.settings.clone());
+        let refused = settings
+            .filter(|settings| !settings.is_null())
+            .and_then(|settings| plugin.configure(settings).err())
+            .map(|error| format!("{error:#}. The default settings are in use."));
+        let (wake, woken) = mpsc::channel();
+        let slot = Arc::new(Slot {
+            manifest,
+            plugin: Mutex::new(plugin),
+            problem: Mutex::default(),
+            refused: Mutex::new(refused),
+            wake,
+            usual,
+            stamp,
+            gone: AtomicBool::new(false),
+        });
+        lock(&self.slots).push(slot.clone());
+        let host = self.clone();
+        thread::spawn(move || host.run(&slot, &woken));
+    }
+
+    /// Takes in plugins that are new in the folder, and lets go of those that left.
+    fn look(self: &Arc<Self>) {
+        let found = external::stamps(&self.folder);
+        let mut changed = false;
+        lock(&self.slots).retain(|slot| {
+            let stays = slot
+                .stamp
+                .as_ref()
+                .is_none_or(|stamp| found.contains(stamp));
+            if !stays {
+                changed = true;
+                slot.gone.store(true, Ordering::Relaxed);
+                let _ = slot.wake.send(());
+            }
+            stays
+        });
+        lock(&self.broken).retain(|(stamp, _)| found.contains(stamp));
+        for stamp in found {
+            let known = |slot: &Arc<Slot>| slot.stamp.as_ref() == Some(&stamp);
+            let broken = lock(&self.broken).iter().any(|(other, _)| *other == stamp);
+            if broken || lock(&self.slots).iter().any(known) {
+                continue;
+            }
+            match self.load(&stamp) {
+                Ok(plugin) => {
+                    let name = plugin.manifest().name;
+                    self.add(plugin, (EXTERNAL_PLACE, name), Some(stamp));
+                    changed = true;
+                }
+                Err(error) => {
+                    let problem = format!("{}: {error:#}", stamp.folder.display());
+                    lock(&self.broken).push((stamp, problem));
+                }
+            }
+        }
+        if changed {
+            self.lights.rank(&self.order());
+        }
+    }
+
+    fn load(&self, stamp: &Stamp) -> Result<Box<dyn Plugin>> {
+        let plugin = external::load(&stamp.folder)?;
+        let id = plugin.manifest().id;
+        ensure!(
+            self.slot(&id).is_err(),
+            "its id \"{id}\" belongs to another plugin"
+        );
+        Ok(plugin)
+    }
+
+    pub fn folder(&self) -> Folder {
+        let broken = lock(&self.broken);
+        Folder {
+            path: self.folder.clone(),
+            problems: broken.iter().map(|(_, problem)| problem.clone()).collect(),
+            notice: self.notice.clone(),
+        }
     }
 
     /// Every plugin, the most important first.
@@ -114,7 +229,9 @@ impl Host {
                     enabled: self.enabled(&slot.manifest.id),
                     settings: plugin.settings(),
                     readings: plugin.readings(),
-                    problem: lock(&slot.problem).clone(),
+                    problem: lock(&slot.refused)
+                        .clone()
+                        .or_else(|| lock(&slot.problem).clone()),
                 }
             })
             .collect()
@@ -128,15 +245,16 @@ impl Host {
             plugin.configure(settings)?;
             plugin.settings()
         };
-        self.save(slot, |saved| saved.settings = settings)
+        *lock(&slot.refused) = None;
+        self.save(&slot, |saved| saved.settings = settings)
     }
 
     pub fn enable(&self, id: &str, enabled: bool) -> Result<()> {
-        self.save(self.slot(id)?, |saved| saved.enabled = enabled)
+        self.save(&*self.slot(id)?, |saved| saved.enabled = enabled)
     }
 
     pub fn toggle(&self, id: &str) -> Result<()> {
-        self.save(self.slot(id)?, |saved| saved.enabled = !saved.enabled)
+        self.save(&*self.slot(id)?, |saved| saved.enabled = !saved.enabled)
     }
 
     /// Changes which plugins go first when several want the same lights. Those
@@ -165,9 +283,11 @@ impl Host {
         slots.map(|slot| slot.manifest.id.clone()).collect()
     }
 
-    fn ordered(&self) -> Vec<&Slot> {
+    fn ordered(&self) -> Vec<Arc<Slot>> {
+        let mut slots = lock(&self.slots).clone();
+        slots.sort_by(|a, b| a.usual.cmp(&b.usual));
         let saved = lock(&self.saved);
-        let mut slots: Vec<(usize, &Slot)> = self.slots.iter().enumerate().collect();
+        let mut slots: Vec<(usize, Arc<Slot>)> = slots.into_iter().enumerate().collect();
         // A plugin that is new since the order was changed keeps its usual place.
         slots.sort_by_key(|(usual, slot)| {
             let saved = saved.get(&slot.manifest.id);
@@ -176,10 +296,10 @@ impl Host {
         slots.into_iter().map(|(_, slot)| slot).collect()
     }
 
-    fn slot(&self, id: &str) -> Result<&Slot> {
-        self.slots
-            .iter()
-            .find(|slot| slot.manifest.id == id)
+    fn slot(&self, id: &str) -> Result<Arc<Slot>> {
+        let slots = lock(&self.slots);
+        let slot = slots.iter().find(|slot| slot.manifest.id == id);
+        slot.cloned()
             .ok_or_else(|| anyhow!("there is no plugin \"{id}\""))
     }
 
@@ -197,13 +317,12 @@ impl Host {
         Ok(())
     }
 
-    /// One plugin's thread.
-    fn run(&self, index: usize, woken: &Receiver<()>, context: &dyn Fn() -> Context) {
-        let slot = &self.slots[index];
+    /// One plugin's thread, for as long as the plugin is there.
+    fn run(&self, slot: &Slot, woken: &Receiver<()>) {
         let id = &slot.manifest.id;
         let mut resting = false;
-        loop {
-            let context = context();
+        while !slot.gone.load(Ordering::Relaxed) {
+            let context = (self.context)();
             let next = if self.enabled(id) && !context.paused {
                 resting = false;
                 let result = lock(&slot.plugin).tick(&context);
@@ -217,6 +336,7 @@ impl Host {
             } else {
                 if !resting {
                     lock(&slot.plugin).rest();
+                    *lock(&slot.problem) = None;
                     self.lights.set_paint(id, Paint::default());
                     resting = true;
                 }
@@ -227,6 +347,8 @@ impl Host {
                 while woken.try_recv().is_ok() {}
             }
         }
+        // Also ends the program of an external plugin.
+        lock(&slot.plugin).rest();
     }
 }
 
@@ -236,7 +358,7 @@ mod tests {
     use crate::device::Connection;
     use crate::plugins::Tick;
     use serde_json::json;
-    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::atomic::AtomicUsize;
     use std::time::Instant;
 
     /// Counts its calls, and fails while its setting says so.
@@ -252,7 +374,7 @@ mod tests {
                 id: self.id.into(),
                 name: "Probe".into(),
                 description: String::new(),
-                program: None,
+                ..Manifest::default()
             }
         }
         fn settings(&self) -> Value {
@@ -270,7 +392,7 @@ mod tests {
             }
             let paint = Paint {
                 keys: Some([1, 2, 3]),
-                strip: None,
+                ..Paint::default()
             };
             Ok(Tick::new(paint, Duration::from_millis(5)))
         }
@@ -288,13 +410,47 @@ mod tests {
     }
 
     #[test]
+    fn says_why_saved_settings_are_not_in_use() {
+        let dir = std::env::temp_dir().join(format!("rust-via-refused-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let lights = Lights::start(dir.join("lights.json"), Arc::default());
+        let start = |saved: &str| {
+            std::fs::write(dir.join("plugins.json"), saved).unwrap();
+            let probe = Probe {
+                id: "probe",
+                fail: false,
+                rests: Arc::default(),
+            };
+            Host::start(
+                vec![Box::new(probe)],
+                dir.join("plugins"),
+                dir.join("plugins.json"),
+                lights.clone(),
+                Context::default,
+            )
+        };
+        let host = start(r#"{ "probe": { "enabled": true, "settings": { "fail": 7 } } }"#);
+        eventually("runs with the usual ones", || {
+            lights.status().keys == Some([1, 2, 3])
+        });
+        let problem = || host.status()[0].problem.clone();
+        let refused = "fail must be true or false. The default settings are in use.";
+        assert_eq!(problem().as_deref(), Some(refused));
+        host.configure("probe", json!({ "fail": false })).unwrap();
+        assert_eq!(problem(), None);
+        assert_eq!(host.folder().notice, None);
+
+        let host = start("not json");
+        assert!(!host.status()[0].enabled);
+        let notice = host.folder().notice.unwrap();
+        assert!(notice.starts_with("Every plugin is off"), "{notice}");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn runs_reports_and_remembers_plugins() {
         let dir = std::env::temp_dir().join(format!("rust-via-host-{}", std::process::id()));
-        let lights = Lights::start(
-            dir.join("lights.json"),
-            Arc::default(),
-            vec!["probe".into()],
-        );
+        let lights = Lights::start(dir.join("lights.json"), Arc::default());
         let rests = Arc::new(AtomicUsize::new(0));
         let start = |fail| {
             let probe = Probe {
@@ -304,6 +460,7 @@ mod tests {
             };
             Host::start(
                 vec![Box::new(probe)],
+                dir.join("plugins"),
                 dir.join("plugins.json"),
                 lights.clone(),
                 Context::default,
@@ -346,9 +503,10 @@ mod tests {
                     rests: Arc::default(),
                 }) as Box<dyn Plugin>
             });
-            let lights = Lights::start(dir.join("lights.json"), Arc::default(), vec![]);
+            let lights = Lights::start(dir.join("lights.json"), Arc::default());
             Host::start(
                 plugins.into(),
+                dir.join("plugins"),
                 dir.join("plugins.json"),
                 lights,
                 Context::default,
@@ -364,6 +522,61 @@ mod tests {
         let again = start();
         assert_eq!(again.order(), ["c", "a", "b"]);
         assert!(again.status()[2].enabled, "the order is all that changed");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn plugins_in_the_folder_come_and_go() {
+        let dir = std::env::temp_dir().join(format!("rust-via-live-{}", std::process::id()));
+        let probe = |id| {
+            Box::new(Probe {
+                id,
+                fail: false,
+                rests: Arc::default(),
+            }) as Box<dyn Plugin>
+        };
+        let host = Host::start(
+            vec![probe("a"), probe("b")],
+            dir.join("plugins"),
+            dir.join("plugins.json"),
+            Lights::start(dir.join("lights.json"), Arc::default()),
+            Context::default,
+        );
+        let put = |folder: &str, text: &str| {
+            let folder = dir.join("plugins").join(folder);
+            std::fs::create_dir_all(&folder).unwrap();
+            std::fs::write(folder.join("plugin.json"), text).unwrap();
+            host.look();
+        };
+        put(
+            "mine",
+            r#"{ "id": "mine", "name": "Mine", "command": ["x"] }"#,
+        );
+        assert_eq!(host.order(), ["a", "b", "mine"]);
+        host.reorder(&["mine".into()]).unwrap();
+
+        put("copy", r#"{ "id": "a", "name": "Copy", "command": ["x"] }"#);
+        assert_eq!(host.order().len(), 3);
+        let problems = host.folder().problems;
+        assert_eq!(problems.len(), 1);
+        assert!(problems[0].ends_with("its id \"a\" belongs to another plugin"));
+
+        // Changed while the app runs. Its clock may be too coarse to notice at once.
+        std::thread::sleep(Duration::from_millis(30));
+        put(
+            "mine",
+            r#"{ "id": "mine", "name": "Ours", "command": ["x"] }"#,
+        );
+        assert_eq!(
+            host.status()[0].manifest.name,
+            "Ours",
+            "and it kept its place"
+        );
+
+        std::fs::remove_dir_all(dir.join("plugins")).unwrap();
+        host.look();
+        assert_eq!(host.order(), ["a", "b"]);
+        assert!(host.folder().problems.is_empty());
         std::fs::remove_dir_all(dir).unwrap();
     }
 }

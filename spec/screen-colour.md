@@ -76,6 +76,11 @@ Every `1 / rate` seconds, while some profile follows the screen:
    - **Linux (X11):** RandR gives the display's area. Then 144 patches of 8 × 8 pixels, centred on
      the grid, are read with `GetImage` and averaged. All requests go out before any answer is
      awaited, so one round trip reads about 37 KB.
+   - **Linux (Wayland):** the desktop portal's ScreenCast. The desktop asks the user which screen to
+     share and hands over a PipeWire stream; `gst-launch-1.0` turns it into pictures of 160 × 90, and
+     the grid averages those. All profiles and plugins share one stream, which ends ten seconds after
+     the last use. The desktop's token in `screen-token` keeps it from asking again; a refusal is
+     respected until the app starts again.
 2. **Pick a colour** from the samples:
    - _average:_ the mean of the samples;
    - _vivid:_ a mean weighted by (saturation × value)², plus a small floor, so a grey screen still
@@ -107,7 +112,7 @@ The background loop runs at `rate` while following the screen, and every 250 ms 
 When the screen cannot be read, the Profiles tab shows `Screen colour: …`. The core tries again
 after 5 seconds, and meanwhile the profile's other lighting applies. Common causes:
 
-- a Wayland session: reading the screen needs X11;
+- on Wayland, a screen not chosen yet or refused, or GStreamer without its PipeWire plugin;
 - the chosen display is no longer connected;
 - Windows refusing to read the screen.
 
@@ -115,8 +120,10 @@ The _Screen colour_ card also shows why displays could not be listed.
 
 ## Limits
 
-- **One colour:** the keys show one colour. Matching zones of the screen to zones of the keys needs
-  per-key colours, which VIA does not offer.
+- **One colour:** the keys show one colour. The firmware extension could light keys one by one, but
+  matching zones of the screen with it is not done.
+- **Display on Wayland:** the one chosen in the desktop's own window, so the display setting does not
+  apply.
 - **Protected content:** DRM-protected video and some exclusive full-screen games read as black,
   so the colour holds, or dims when brightness follows the screen.
 - **Cost on Windows:** GDI reads the composed desktop, which costs more on very large displays.

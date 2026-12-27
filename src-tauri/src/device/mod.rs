@@ -16,7 +16,7 @@ use anyhow::{Context, Result, anyhow, bail};
 use hidapi::{HidApi, HidDevice, HidError};
 use serde::{Deserialize, Serialize};
 
-pub use driver::{Backlight, Strip, driver_for, qmk_hue};
+pub use driver::{Backlight, KeyLights, Strip, driver_for, qmk_hue};
 pub use nut65::MAX_COLORS;
 
 use crate::lock;

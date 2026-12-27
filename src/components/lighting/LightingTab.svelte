@@ -4,26 +4,34 @@
   import LightBarCard from './LightBarCard.svelte';
   import LightingPreview from './LightingPreview.svelte';
   import MenuItems from './MenuItems.svelte';
+  import QuietCard from './QuietCard.svelte';
+  import ScenesCard from './ScenesCard.svelte';
   import { menuLookup } from '$lib/definition/menu-values';
   import { collectControls, isNodeVisible } from '$lib/definition/menus';
   import { describeLighting, findLightingControls } from '$lib/lighting/preview';
   import type { KeyboardController } from '$lib/state/keyboard-controller.svelte';
   import type { PluginsStore } from '$lib/state/plugins.svelte';
+  import type { ProfilesStore } from '$lib/state/profiles.svelte';
+  import type { ToastStore } from '$lib/state/toasts.svelte';
 
   interface Props {
     controller: KeyboardController;
     plugins: PluginsStore;
+    /** Only the desktop app has them. */
+    profiles?: ProfilesStore | null;
+    toasts: ToastStore;
   }
 
-  let { controller, plugins }: Props = $props();
+  let { controller, plugins, profiles = null, toasts }: Props = $props();
   onMount(() => plugins.watch());
 
   const pages = $derived(controller.definition?.menus ?? []);
   const controls = $derived(collectControls(pages));
   const lookup = $derived(menuLookup(controls, controller.menuValues));
   const { lightBar } = $derived(controller.model);
+  const lightingControls = $derived(findLightingControls(controls));
   const lighting = $derived(
-    describeLighting(findLightingControls(controls), controller.menuValues, controller.model),
+    describeLighting(lightingControls, controller.menuValues, controller.model),
   );
   const matrix = $derived(
     controls.find(
@@ -74,6 +82,17 @@
     <LightBarCard info={lightBar} {controller} {matrix} {effect} {shared} />
   {/if}
 </fieldset>
+
+{#if profiles?.loaded}
+  <ScenesCard
+    {controller}
+    controls={lightingControls}
+    store={profiles}
+    {toasts}
+    disabled={plugins.lights.off}
+  />
+{/if}
+<QuietCard {plugins} />
 
 <style>
   .columns {

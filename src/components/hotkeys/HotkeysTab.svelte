@@ -1,8 +1,11 @@
 <script lang="ts">
+  import { onMount } from 'svelte';
   import Icon from '../common/Icon.svelte';
+  import RangeField from '../common/RangeField.svelte';
   import BindingEditor from '../profiles/BindingEditor.svelte';
   import SaveBar from '../profiles/SaveBar.svelte';
   import MacroLibrary from './MacroLibrary.svelte';
+  import SnippetList from './SnippetList.svelte';
   import { listHotkeys, type Hotkey } from '$lib/profiles/hotkeys';
   import type { ConfirmStore } from '$lib/state/confirm.svelte';
   import type { PluginsStore } from '$lib/state/plugins.svelte';
@@ -20,6 +23,9 @@
   let filter = $state('');
   let target = $state(0);
   const hotkeys = $derived(listHotkeys(store.profiles));
+  const references = $derived(store.references(plugins.plugins));
+
+  onMount(() => void store.loadOutputs());
 
   /** A new one, without keys yet, always shows. */
   function shown({ profile, binding }: Hotkey): boolean {
@@ -50,8 +56,7 @@
           <BindingEditor
             bind:binding={profile.bindings[index]!}
             name={binding.trigger || 'without keys'}
-            macros={store.macros}
-            plugins={plugins.plugins}
+            {references}
             onremove={() => profile.bindings.splice(index, 1)}
           />
           {#if note}<p class={note.clash ? 'error-text' : 'muted'}>{note.text}</p>{/if}
@@ -76,7 +81,21 @@
       >
         Add hotkey
       </button>
+      <div class="tap">
+        <RangeField
+          label="Held after"
+          min={100}
+          max={500}
+          step={10}
+          unit=" ms"
+          bind:value={store.tapTime}
+        />
+      </div>
     </div>
+    <p class="muted small">
+      One key can do up to three things: tapped, held and double-tapped, such as Caps Lock that is
+      Esc when tapped and Ctrl when held. Such a key waits a moment to see which one it is.
+    </p>
   </section>
 
   <section class="card" aria-label="Macro library">
@@ -88,6 +107,17 @@
       </p>
     </div>
     <MacroLibrary {store} {confirm} />
+  </section>
+
+  <section class="card" aria-label="Text shortcuts">
+    <div class="card-head">
+      <h2><Icon name="macros" /> Text shortcuts</h2>
+      <p>
+        Type a few characters in any app, and something longer takes their place. To notice them,
+        the last 32 characters are remembered while there are shortcuts, in memory only.
+      </p>
+    </div>
+    <SnippetList {store} />
   </section>
 
   <SaveBar {store} {toasts} what="hotkeys" />
@@ -125,8 +155,18 @@
     font-size: 0.85rem;
   }
 
+  .tap {
+    margin-left: auto;
+  }
+
+  .small {
+    margin: 0.8rem 0 0;
+    font-size: 0.85rem;
+  }
+
   .add {
     display: flex;
+    align-items: end;
     flex-wrap: wrap;
     gap: 0.5rem;
     margin-top: 1rem;

@@ -1,17 +1,22 @@
-import { NO_LIGHTS, type PluginBackend, type PluginStatus } from '$lib/plugins/model';
+import type { QuietSettings } from '$lib/lighting/quiet';
+import {
+  NO_LIGHTS,
+  type PluginBackend,
+  type PluginFolder,
+  type PluginStatus,
+} from '$lib/plugins/model';
 import type { DisplayInfo } from '$lib/profiles/model';
-import { debounce, errorMessage, sleep } from '$lib/utils/async';
+import { errorMessage, sleep } from '$lib/utils/async';
 
 const STATUS_MS = 1000;
 /** Often enough for a preview to move with the light bar. */
 const FRAME_MS = 100;
-const APPLY_DELAY_MS = 300;
 
 /** The plugins and the lights they draw on. */
 export class PluginsStore {
   plugins = $state.raw<readonly PluginStatus[]>([]);
   lights = $state.raw(NO_LIGHTS);
-  folder = $state<string | null>(null);
+  folder = $state.raw<PluginFolder | null>(null);
   displays = $state.raw<readonly DisplayInfo[]>([]);
   displaysProblem = $state('');
   problem = $state('');
@@ -34,7 +39,11 @@ export class PluginsStore {
 
   async refresh(): Promise<void> {
     try {
-      [this.plugins] = await Promise.all([this.backend.plugins(), this.readLights()]);
+      [this.plugins, this.folder] = await Promise.all([
+        this.backend.plugins(),
+        this.backend.pluginsFolder(),
+        this.readLights(),
+      ]);
       this.problem = '';
     } catch (error) {
       this.problem = errorMessage(error);
@@ -62,7 +71,6 @@ export class PluginsStore {
 
   /** What only the settings of plugins need. */
   async loadDetails(): Promise<void> {
-    this.folder = await this.backend.pluginsFolder().catch(() => null);
     try {
       this.displays = await this.backend.screenDisplays();
       this.displaysProblem = '';
@@ -99,6 +107,20 @@ export class PluginsStore {
     this.switched(off);
   }
 
+  /** Flashes the lights, as `rust-via --signal` does. */
+  signal(words: readonly string[]): Promise<void> {
+    return this.backend.sendSignal(words);
+  }
+
+  /** When the lights go out or dim by themselves. */
+  quiet(): Promise<QuietSettings> {
+    return this.backend.quietLights();
+  }
+
+  setQuiet(settings: QuietSettings): Promise<void> {
+    return this.backend.configureQuietLights(settings);
+  }
+
   private switched(off: boolean): void {
     this.switches++;
     this.lights = { ...this.lights, off };
@@ -108,44 +130,5 @@ export class PluginsStore {
     const { switches } = this;
     const lights = await this.backend.lightsStatus();
     if (switches === this.switches) this.lights = lights;
-  }
-}
-
-/** One plugin's settings while they are edited. Each change applies a moment later. */
-export class PluginDraft {
-  settings = $state<object>({});
-  /** Why the plugin refused the settings. */
-  problem = $state('');
-  private applied: string;
-  private readonly apply = debounce(() => this.send(), APPLY_DELAY_MS);
-
-  constructor(
-    private readonly store: PluginsStore,
-    private readonly id: string,
-    settings: object,
-  ) {
-    this.settings = structuredClone(settings);
-    this.applied = JSON.stringify(settings);
-  }
-
-  /** Call when the settings may have changed. */
-  touch(): void {
-    if (JSON.stringify(this.settings) !== this.applied) this.apply();
-  }
-
-  /** Applies a change that is still waiting, before the editor goes away. */
-  flush(): Promise<void> {
-    return this.apply.flush();
-  }
-
-  private async send(): Promise<void> {
-    const settings = $state.snapshot(this.settings);
-    try {
-      await this.store.configure(this.id, settings);
-      this.applied = JSON.stringify(settings);
-      this.problem = '';
-    } catch (error) {
-      this.problem = errorMessage(error);
-    }
   }
 }

@@ -1,25 +1,21 @@
 <script lang="ts">
-  import {
-    ACTIONS,
-    triggerFromEvent,
-    type Action,
-    type Binding,
-    type Macro,
-  } from '$lib/profiles/model';
-  import type { PluginStatus } from '$lib/plugins/model';
+  import VolumeField from './VolumeField.svelte';
+  import { ACTIONS, choicesOf, firstValue, WHENS, type References } from '$lib/profiles/actions';
+  import { triggerFromEvent, type Action, type Binding } from '$lib/profiles/model';
 
   interface Props {
     binding: Binding;
     /** Tells hotkeys apart for screen readers, such as `1`. */
     name: string;
-    macros: readonly Macro[];
-    plugins: readonly PluginStatus[];
+    /** What its value can refer to. */
+    references: References;
     onremove: () => void;
   }
 
-  let { binding = $bindable(), name, macros, plugins, onremove }: Props = $props();
+  let { binding = $bindable(), name, references, onremove }: Props = $props();
   let recording = $state(false);
   let trigger = $state<HTMLInputElement>();
+  const choices = $derived(choicesOf(binding.action, references));
 
   function startRecording() {
     recording = true;
@@ -43,7 +39,7 @@
   /** Values of one action mean nothing to another. */
   function setAction(action: Action) {
     binding.action = action;
-    binding.value = action === 'toggle' ? 'rgb' : action === 'play' ? (macros[0]?.name ?? '') : '';
+    binding.value = firstValue(action, references);
   }
 </script>
 
@@ -61,6 +57,9 @@
     onblur={() => (recording = false)}
   />
   <button class="btn btn-sm" aria-label="Record key {name}" onclick={startRecording}>Record</button>
+  <select aria-label="How it is pressed" bind:value={binding.when}>
+    {#each WHENS as when (when.value)}<option value={when.value}>{when.label}</option>{/each}
+  </select>
   <select
     aria-label="Action"
     value={binding.action}
@@ -70,25 +69,21 @@
       <option value={action.value}>{action.label}</option>
     {/each}
   </select>
-  {#if binding.action === 'play'}
+  {#if choices}
     <select class="grow" aria-label="Action value" bind:value={binding.value}>
-      {#each macros as macro (macro)}<option value={macro.name}>{macro.name}</option>{/each}
-      {#if !macros.some((macro) => macro.name === binding.value)}
+      {#each choices as choice, index (index)}
+        <option value={choice.value}>{choice.label}</option>
+      {/each}
+      {#if !choices.some(({ value }) => value === binding.value)}
         <option value={binding.value}>
-          {binding.value ? `${binding.value} (missing)` : 'No saved macros yet'}
+          {binding.value ? `${binding.value} (missing)` : 'Nothing to choose yet'}
         </option>
       {/if}
     </select>
-  {:else if binding.action === 'toggle'}
-    <select class="grow" aria-label="Action value" bind:value={binding.value}>
-      <option value="rgb">All lights</option>
-      {#each plugins as plugin (plugin.id)}
-        <option value="plugin:{plugin.id}">{plugin.name}</option>
-      {/each}
-      {#if binding.value !== 'rgb' && !plugins.some(({ id }) => binding.value === `plugin:${id}`)}
-        <option value={binding.value}>{binding.value} (missing)</option>
-      {/if}
-    </select>
+  {:else if binding.action === 'volume'}
+    <VolumeField bind:value={binding.value} />
+  {:else if binding.action === 'overlay'}
+    <span class="grow muted">On screen, for as long as the key is held.</span>
   {:else}
     <input
       type="text"

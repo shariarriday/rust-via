@@ -8,6 +8,7 @@
   import ProfilesTab from './profiles/ProfilesTab.svelte';
   import KeyTesterTab from './tester/KeyTesterTab.svelte';
   import SettingsTab from './settings/SettingsTab.svelte';
+  import type { Native } from '$lib/native';
   import type { DefinitionRegistry } from '$lib/definition/registry';
   import type { ConfirmStore } from '$lib/state/confirm.svelte';
   import type { KeyboardController } from '$lib/state/keyboard-controller.svelte';
@@ -23,9 +24,11 @@
     /** Per-app profiles and hotkeys; only the desktop app has them. */
     profiles: ProfilesStore | null;
     plugins: PluginsStore;
+    /** The desktop app's core. */
+    native: Native | null;
   }
 
-  let { controller, toasts, confirm, registry, profiles, plugins }: Props = $props();
+  let { controller, toasts, confirm, registry, profiles, plugins, native }: Props = $props();
 
   type TabId =
     'keymap' | 'lighting' | 'plugins' | 'macros' | 'hotkeys' | 'profiles' | 'tester' | 'settings';
@@ -95,7 +98,7 @@
   {#if current === 'keymap'}
     <KeymapTab {controller} />
   {:else if current === 'lighting'}
-    <LightingTab {controller} {plugins} />
+    <LightingTab {controller} {plugins} {profiles} {toasts} />
   {:else if current === 'plugins'}
     <PluginsTab store={plugins} {toasts} demo={controller.isDemo} />
   {:else if current === 'macros'}
@@ -105,9 +108,9 @@
   {:else if current === 'profiles' && profiles}
     <ProfilesTab {controller} store={profiles} {plugins} {toasts} {confirm} />
   {:else if current === 'tester'}
-    <KeyTesterTab {controller} />
+    <KeyTesterTab {controller} typing={native} />
   {:else}
-    <SettingsTab {controller} {toasts} {confirm} {registry} />
+    <SettingsTab {controller} {toasts} {confirm} {registry} {native} {profiles} {plugins} />
   {/if}
 </div>
 

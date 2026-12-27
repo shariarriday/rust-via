@@ -6,15 +6,19 @@ definition. It is not affiliated with the VIA project.
 
 - **Configure the keyboard:** keymap and layers, macros, lighting and a key tester. The app talks
   to the keyboard over USB. Keyboard configuration works offline.
-- **Per-app profiles and hotkeys:** remap keys, bind shortcuts to macros or commands, and switch the
-  lighting, depending on the app in front.
-- **Lights that show something:** the progress of a download or a film, Claude and Codex limits,
-  temperatures, the music that is playing or the edge of your screen, and one click to turn every
-  light off.
+- **Per-app profiles and hotkeys:** remap keys, play macros, open apps, move windows, set the volume
+  and switch the lighting, depending on the app in front. One key can do three things: tapped, held
+  and double-tapped. Hold a key to see all your hotkeys on a picture of the keyboard.
+- **Text shortcuts:** type `;mail` in any app and your address takes its place.
+- **Lights that show something:** a program that wants your attention, the progress of a download or a
+  film, Claude and Codex limits, temperatures, music, the volume, the edge of your screen, a focus
+  timer, a live microphone, Caps Lock, your keyboard language, or a signal from any script. One click turns every light off, and they can go out by themselves while you are away.
 - **True colours:** the Lighting tab works out what every LED shows with the firmware's own
   arithmetic, or reads it from the keyboard where the firmware allows that.
 - **Made to grow:** new light effects are plugins, in any language, and new keyboards are small
   drivers.
+- **Typing statistics,** if you want them: a heatmap of your keys, and which ones fire twice. The app can
+  ignore those second presses until you have cleaned or replaced the switch.
 - **Always ready:** the app lives in the tray and starts at login, so all of this keeps working with
   the window closed.
 
@@ -52,27 +56,47 @@ Open the **Profiles** tab. The _Default_ profile, the one profile without apps, 
 An app profile adds to it while its app is in front; each app belongs to one profile. Apps are matched by program name, such as `code.exe` or `firefox`, ignoring
 case and `.exe`, so the same profile works on Windows and Linux.
 
-Each key binding has a trigger and an action. A trigger is a key or a shortcut such as
+Each key binding has a trigger, a way to press it, and an action. A trigger is a key or a shortcut such as
 `Ctrl+Shift+F1` or `CAPS`. You can record it, or type QMK key names (with or without `KC_`) and the
-modifiers `Ctrl`, `Shift`, `Alt` and `Win`. The actions are:
+modifiers `Ctrl`, `Shift`, `Alt` and `Win`. It acts when _pressed_, or only when _tapped_, _held_ or
+_double-tapped_: Caps Lock can be Esc when tapped and Ctrl when held. The actions are:
 
-| Action           | Value                                                   | Example      |
-| ---------------- | ------------------------------------------------------- | ------------ |
-| Act as key       | A key name                                              | `ESC`        |
-| Type macro       | Text and keys, in the same syntax as keyboard macros    | `Hi{KC_ENT}` |
-| Run command      | A command line (run by `cmd` on Windows, `sh` on Linux) | `calc`       |
-| Play saved macro | A macro from the library in the **Hotkeys** tab         | `Greeting`   |
-| Turn on or off   | Every light, or a plugin                                | `All lights` |
+| Action                  | Value                                                              | Example             |
+| ----------------------- | ------------------------------------------------------------------ | ------------------- |
+| Act as key              | A key name                                                         | `ESC`               |
+| Type macro              | Text and keys, in the same syntax as keyboard macros               | `Hi{KC_ENT}`        |
+| Run command             | A command line (run by `cmd` on Windows, `sh` on Linux)            | `calc`              |
+| Play saved macro        | A macro from the library in the **Hotkeys** tab                    | `Greeting`          |
+| Open or focus app       | A program or a link: brings its window to the front, or starts it  | `firefox`           |
+| Set the volume          | Louder, quieter, an exact value, or mute                           | `Louder by 5%`      |
+| Switch sound output     | A device, or the next one. Calls keep theirs                       | `Headset`           |
+| Lock, sleep, screen off | One of them                                                        | `Lock the computer` |
+| Move the window         | A half or quarter of the display, maximise, minimise, next display | `Left half`         |
+| Turn on or off          | Every light, the microphone, staying awake, or a plugin            | `All lights`        |
+| Stay with a profile     | A profile to keep, whatever app is in front; press again to let go | `Games`             |
+| Show a lighting scene   | A saved look, or the next one; press again to end it               | `Film night`        |
+| Show my hotkeys         | Shows them on the screen for as long as the key is held            |                     |
 
 Macro syntax: plain text is typed, `{KC_ENT}` taps a key, `{KC_LCTL,KC_C}` presses a chord,
-`{+KC_LSFT}` and `{-KC_LSFT}` hold and release a key, and `{250}` waits 250 ms.
+`{+KC_LSFT}` and `{-KC_LSFT}` hold and release a key, and `{250}` waits 250 ms. `{date}`, `{time}`
+and `{clipboard}` type what they are at that moment.
 
 The **Hotkeys** tab lists the hotkeys of every profile in one place, points out clashes, and keeps a
 library of macros that you can record and use in several profiles.
 
+**Text shortcuts,** in the same tab, work while you type: `;mail` turns into your address, or `;now`
+into the date and time. Begin them with a symbol, so that no normal word sets one off. To notice them,
+the app remembers the last 32 characters in memory, and only while you have shortcuts.
+
+**From a script:** `rust-via --do volume +5` does what a hotkey can, with
+[every action](spec/profiles.md#actions-from-a-script) that does not follow a key.
+
 **Lighting:** set the lighting up in the Lighting tab, then choose _Use current lighting_ in the
 profile. A profile's lighting is applied without saving it to the keyboard. The keyboard's own
 lighting comes back when you switch away, pause profiles or quit.
+
+**Lighting scenes:** the Lighting tab saves a look under a name, such as _Film night_. A hotkey then
+shows it in any app, until you press it again.
 
 **Screen colour:** tick _Match the screen's colour_ in a profile, and the keyboard's colour follows
 what is on screen while that profile is in use. Tick it in the Default profile to have it everywhere.
@@ -88,15 +112,26 @@ or the Profiles tab. Problems, such as missing access to the keyboard, show in t
 - **Windows:** `%APPDATA%\io.github.rustvia\`
 - **Linux:** `~/.config/io.github.rustvia/`
 
+**Lights out:** the card in the Lighting tab turns the lights off while the computer is locked, its
+screen is off or nobody uses it, and dims them at night.
+
+**Backup:** _Settings → Backup_ saves the keyboard together with your profiles, hotkeys and plugin
+settings. Before restoring, it lists the programs that the hotkeys in the file can start.
+
 **Limits**
 
 - **Windows:** bindings apply to every keyboard, because the system's keyboard hook cannot tell
   keyboards apart. Apps running as administrator only see changed keys if rust-via also runs as
   administrator.
-- **Linux:** bindings apply to the VIA keyboard only. Telling which app is in front needs X11; on
-  Wayland only the Default profile applies. Macros type text as a US layout would.
+- **Linux:** bindings apply to the VIA keyboard only. Macros type
+  text as a US layout would.
+- **Wayland:** which app is in front is known on KDE Plasma, Sway, Hyprland and others like them. GNOME
+  needs the extension "Focused Window D-Bus"; without it only the Default profile applies. Moving
+  windows works on X11 and KDE; elsewhere hotkeys can only maximise and minimise.
 - **Keys:** Pause, LNG1 and LNG2 cannot be bound yet.
-- **Screen colour:** the whole keyboard shows one colour. It needs X11 on Linux. Some protected
+- **Screen colour:** the whole keyboard shows one colour. On Wayland
+  your desktop asks once which screen to share, and it needs GStreamer (`gstreamer1.0-tools` and
+  `gstreamer1.0-pipewire`). Some protected
   video and exclusive full-screen games show as black to other apps, so the colour holds instead.
 
 ## The NUT65 light bar
@@ -113,11 +148,24 @@ Connect by USB and open **Lighting → Light bar**.
   keyboard's own microphone. The app never
   installs firmware. Hardware behaviour may vary by firmware revision.
 
-## Plugins: progress, limits, temperatures, music and ambient light
+## Plugins
 
 Open the **Plugins** tab and turn on what you like. When several are on, the first one in the list
 with something to show gets the lights. The arrows change the order.
 
+- **Signals:** any script flashes the lights with `rust-via --signal red`: when a build is done, say.
+  Add `stay` to leave the light on, and use `--signal off` to end it. The card has buttons to try it,
+  and ready-made hooks that make Claude Code flash when it is done or needs you.
+- **Microphone:** the lights turn red while a program listens to your microphone, and orange while it
+  is muted. Some games and chat programs keep listening all the time.
+- **Notifications:** the lights flash when a program wants your attention, in a colour you choose for
+  it, and stay lit until you look at it. On Windows that is a program whose taskbar button flashes; on
+  Linux, one that shows a notification. What it says is never read.
+- **Volume, Caps Lock, Keyboard language:** the lights show the volume while it changes, that Caps Lock is
+  on, or which language you type in.
+- **Focus timer:** the bar drains over 25 minutes of work, then over 5 minutes of rest.
+- **Break reminder:** the lights slowly change colour after 50 minutes of work, until you have really
+  rested for five.
 - **Progress:** the bar fills up with a file copy, a download, an installation, a song or a film.
   Two at once share it. On Windows this needs Windows 11.
 - **Claude and Codex limits:** how much of your limits is used, Claude on the left and Codex on the
@@ -128,8 +176,7 @@ with something to show gets the lights. The arrows change the order.
   package `pulseaudio-utils`.
 - **System monitor:** the lights change from a cool to a hot colour with the temperature, or the
   load, of your processor and graphics card. You choose both colours and temperatures.
-- **Ambient screen light:** the bar continues the bottom edge of your screen. On Linux this needs
-  X11.
+- **Ambient screen light:** the bar continues the bottom edge of your screen.
 
 **Processor temperature on Windows:** Windows does not hand it out. Most PCs need the free
 [LibreHardwareMonitor](https://github.com/LibreHardwareMonitor/LibreHardwareMonitor) running as
@@ -138,12 +185,13 @@ and all loads work without it.
 
 Drawing on the light bar needs the [firmware extension](firmware/nut65/README.md), because the
 keyboard's own firmware keeps the bar to itself. The app never installs firmware. Without it, the
-plugins except the limits can still colour the keys: tick **Light the keys too**.
+plugins except the limits can still colour the keys: tick **Light the keys too**. The extension also
+lets the app light single keys: only those with hotkeys, or the number row as a gauge.
 
 **RGB off** in the header, in the tray menu or on a hotkey turns every light off, and back on as it
 was. Nothing is saved on the keyboard.
 
-To write a plugin of your own, see [spec/plugins.md](spec/plugins.md) and the
+To add a plugin, put its folder where the Plugins tab says; it shows up by itself. To write one, see [spec/plugins.md](spec/plugins.md) and the
 [example](examples/plugins/clock).
 
 ## Development
@@ -171,7 +219,7 @@ the Release workflow on GitHub.
 | `src-tauri/src/lighting/`            | Who gets the lights, and putting the original back               |
 | `src-tauri/src/plugins/`             | Plugins, built in and external                                   |
 | `src-tauri/src/background.rs`        | Follows the app in front                                         |
-| `src-tauri/src/platform/`            | Windows keyboard hook, and Linux evdev, uinput and X11; sound    |
+| `src-tauri/src/platform/`            | Windows and Linux: keys, windows, the screen, sound, sensors     |
 
 ## Releasing
 

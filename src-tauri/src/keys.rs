@@ -45,6 +45,7 @@ impl Key {
     pub const LSHIFT: Key = Key(0xE1);
     #[cfg(any(windows, test))]
     pub const ENTER: Key = Key(0x28);
+    pub const BACKSPACE: Key = Key(0x2A);
     #[cfg(windows)]
     pub const TAB: Key = Key(0x2B);
 
@@ -94,6 +95,19 @@ impl Key {
 /// Every key the app knows.
 pub fn all() -> impl Iterator<Item = Key> {
     KEYS.iter().map(|entry| Key(entry.0))
+}
+
+/// The character a key types on a US layout, if any; the opposite of `ascii`.
+pub fn typed(key: Key, shift: bool) -> Option<char> {
+    // In the order of the keycodes from A on; 0 for keys that type nothing.
+    const PLAIN: &[u8] = b"abcdefghijklmnopqrstuvwxyz1234567890\0\0\0\0 -=[]\\0;'`,./";
+    const SHIFTED: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZ!@#$%^&*()\0\0\0\0 _+{}|\0:\"~<>?";
+    let typed = if shift { SHIFTED } else { PLAIN };
+    let place = usize::from(key.0.checked_sub(4)?);
+    typed
+        .get(place)
+        .filter(|c| **c != 0)
+        .map(|c| char::from(*c))
 }
 
 #[cfg(any(target_os = "linux", test))]
@@ -224,6 +238,18 @@ const KEYS: &[Entry] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn knows_what_every_key_types() {
+        for c in ' '..='~' {
+            let (key, shift) = ascii(c).unwrap();
+            assert_eq!(typed(key, shift), Some(c));
+        }
+        for name in ["ENT", "BSPC", "F1", "LEFT", "NUHS", "LSFT"] {
+            let key = Key::parse(name).unwrap();
+            assert_eq!(typed(key, false).filter(|c| *c != '\\'), None, "{name}");
+        }
+    }
     use std::collections::HashSet;
 
     #[test]

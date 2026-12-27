@@ -17,6 +17,8 @@
   let layer = $state(0);
   let selectedIndex = $state<number | null>(null);
   let capturing = $state(false);
+  /** The next key that is clicked trades places with the selected one. */
+  let swapping = $state(false);
 
   const definition = $derived(controller.definition);
   const codec = $derived(controller.codec as KeycodeCodec);
@@ -32,7 +34,27 @@
   }
 
   function select(key: LayoutKey) {
+    if (swapping && selected) {
+      swapping = false;
+      const [a, b] = [selected, key];
+      const [codeA, codeB] = [keycodeAt(a), keycodeAt(b)];
+      void controller.setKeys([
+        { layer, row: a.row, col: a.col, keycode: codeB },
+        { layer, row: b.row, col: b.col, keycode: codeA },
+      ]);
+      selectedIndex = null;
+      return;
+    }
     selectedIndex = selectedIndex === key.index ? null : key.index;
+  }
+
+  /** Shows the layer it was copied to, where a mistake can be undone. */
+  async function copyLayer(select: HTMLSelectElement) {
+    const to = Number(select.value);
+    const from = layer;
+    select.value = '';
+    layer = to;
+    await controller.copyLayer(from, to);
   }
 
   async function assign(code: number) {
@@ -45,13 +67,25 @@
   }
 
   function onWindowKeydown(event: KeyboardEvent) {
-    if (!capturing || !selected) return;
     const target = event.target;
-    if (target instanceof Element && target.closest('input, textarea, select')) return;
+    if (target instanceof Element && target.closest('input:not([type="checkbox"]), textarea'))
+      return;
+    if (!capturing || !selected) {
+      travel(event);
+      return;
+    }
     const name = keycodeNameForCode(event.code);
     if (!name) return;
     event.preventDefault();
     void assign(codec.parse(name));
+  }
+  /** Ctrl+Z, and Ctrl+Y or Ctrl+Shift+Z. */
+  function travel(event: KeyboardEvent) {
+    if (!(event.ctrlKey || event.metaKey) || event.altKey) return;
+    const key = event.key.toLowerCase();
+    if (key !== 'z' && key !== 'y') return;
+    event.preventDefault();
+    void (key === 'z' && !event.shiftKey ? controller.undo() : controller.redo());
   }
 </script>
 
@@ -69,6 +103,40 @@
         Layer {index}
       </button>
     {/each}
+  </div>
+  <div class="edits" role="group" aria-label="Edit keys">
+    <button
+      class="btn btn-sm"
+      title="Undo (Ctrl+Z)"
+      disabled={!controller.canUndo}
+      onclick={() => controller.undo()}
+    >
+      Undo
+    </button>
+    <button
+      class="btn btn-sm"
+      title="Redo (Ctrl+Y)"
+      disabled={!controller.canRedo}
+      onclick={() => controller.redo()}
+    >
+      Redo
+    </button>
+    <button
+      class="btn btn-sm"
+      class:active={swapping}
+      aria-pressed={swapping}
+      disabled={!selected}
+      title="Let the selected key trade places with another one"
+      onclick={() => (swapping = !swapping)}
+    >
+      Swap
+    </button>
+    <select aria-label="Copy layer {layer} to" onchange={(event) => copyLayer(event.currentTarget)}>
+      <option value="">Copy layer to…</option>
+      {#each { length: layerCount }, index (index)}
+        {#if index !== layer}<option value={index}>Layer {index}</option>{/if}
+      {/each}
+    </select>
   </div>
   <label class="capture" title="Assign keys by pressing them on your computer's keyboard">
     <input type="checkbox" bind:checked={capturing} />
@@ -126,7 +194,11 @@
     {#if selected && selectedCode !== null}
       <strong>Layer {layer} · row {selected.row}, column {selected.col}</strong>
       <span class="muted">{codec.describe(selectedCode).title}</span>
-      {#if capturing}<span class="hint">Press a key on your keyboard to assign it…</span>{/if}
+      {#if swapping}
+        <span class="hint">Click the key it should trade places with.</span>
+      {:else if capturing}
+        <span class="hint">Press a key on your keyboard to assign it…</span>
+      {/if}
     {:else}
       <span class="muted">Select a key above, then pick what it should do.</span>
     {/if}
@@ -148,6 +220,13 @@
     justify-content: space-between;
     gap: 0.75rem;
     margin-bottom: 0.9rem;
+  }
+
+  .edits {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.4rem;
+    margin-left: auto;
   }
 
   .capture {

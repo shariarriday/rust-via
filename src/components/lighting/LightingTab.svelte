@@ -1,33 +1,29 @@
 <script lang="ts">
+  import { onMount } from 'svelte';
   import Icon from '../common/Icon.svelte';
   import LightBarCard from './LightBarCard.svelte';
-  import UsageCard from './UsageCard.svelte';
-  import { UsageStore } from '$lib/state/usage.svelte';
   import LightingPreview from './LightingPreview.svelte';
   import MenuItems from './MenuItems.svelte';
   import { menuLookup } from '$lib/definition/menu-values';
   import { collectControls, isNodeVisible } from '$lib/definition/menus';
-  import { deviceExtras, type DeviceExtras } from '$lib/device/extras';
-  import { barBackground } from '$lib/device/light-bar';
-  import { describeLighting, findLightingControls, previewKeyColor } from '$lib/lighting/preview';
+  import { describeLighting, findLightingControls } from '$lib/lighting/preview';
   import type { KeyboardController } from '$lib/state/keyboard-controller.svelte';
+  import type { PluginsStore } from '$lib/state/plugins.svelte';
 
   interface Props {
     controller: KeyboardController;
-    usage?: UsageStore;
+    plugins: PluginsStore;
   }
 
-  let { controller, usage = new UsageStore(null) }: Props = $props();
+  let { controller, plugins }: Props = $props();
+  onMount(() => plugins.watch());
 
   const pages = $derived(controller.definition?.menus ?? []);
   const controls = $derived(collectControls(pages));
   const lookup = $derived(menuLookup(controls, controller.menuValues));
-  const lighting = $derived(findLightingControls(controls));
-  const preview = $derived(describeLighting(lighting, controller.menuValues));
-  const extras: DeviceExtras = $derived(
-    controller.definition
-      ? deviceExtras(controller.definition.vendorId, controller.definition.productId)
-      : {},
+  const { lightBar } = $derived(controller.model);
+  const lighting = $derived(
+    describeLighting(findLightingControls(controls), controller.menuValues, controller.model),
   );
   const matrix = $derived(
     controls.find(
@@ -40,28 +36,19 @@
     ),
   );
   const effect = $derived(matrix ? controller.menuValues[matrix.id]?.[0] : undefined);
-  const shared = $derived(extras.lightBar?.sharedEffects.includes(effect ?? -1) ?? false);
-  const bar = $derived(
-    shared && preview && !controller.lightBar?.music
-      ? (previewKeyColor(preview, { index: 0, x: 0, w: 1 }, 1) ?? 'transparent')
-      : barBackground(controller.lightBar),
-  );
+  const shared = $derived(lightBar?.sharedEffects.includes(effect ?? -1) ?? false);
 </script>
 
-{#if preview}
-  <LightingPreview
-    {controller}
-    {preview}
-    lightBar={extras.lightBar ? bar : null}
-    meters={extras.lightBar ? usage.parts : []}
-  />
+{#if lighting}
+  <LightingPreview {controller} {lighting} {plugins} {shared} />
 {/if}
 
-{#if extras.lightBar}
-  <UsageCard store={usage} demo={controller.isDemo} />
+{#if plugins.lights.off}
+  <p class="card" role="status">The lights are off. Turn them back on to change how they look.</p>
 {/if}
 
-<div class="columns" class:single={!extras.lightBar}>
+<!-- Off is not saved on the keyboard, and saving an edit would save it along. -->
+<fieldset class="columns" class:single={!lightBar} disabled={plugins.lights.off}>
   <div class="pages">
     {#each pages as page, index (index)}
       {#if isNodeVisible(page, lookup)}
@@ -83,10 +70,10 @@
     </p>
   </div>
 
-  {#if extras.lightBar}
-    <LightBarCard info={extras.lightBar} {controller} {matrix} {effect} {shared} />
+  {#if lightBar}
+    <LightBarCard info={lightBar} {controller} {matrix} {effect} {shared} />
   {/if}
-</div>
+</fieldset>
 
 <style>
   .columns {
@@ -94,7 +81,10 @@
     grid-template-columns: minmax(0, 1.7fr) minmax(280px, 1fr);
     align-items: start;
     gap: 1rem;
-    margin-top: 1rem;
+    min-width: 0;
+    margin: 1rem 0 0;
+    padding: 0;
+    border: none;
   }
 
   .columns.single {

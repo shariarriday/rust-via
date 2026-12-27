@@ -1,4 +1,4 @@
-//! Per-app profiles at work: follows the app in front, applies its lighting,
+//! Per-app profiles at work: follows the app in front, asks for its lighting,
 //! and carries out what bound keys do.
 
 use std::path::{Path, PathBuf};
@@ -9,16 +9,17 @@ use std::time::{Duration, Instant};
 
 use anyhow::Result;
 use serde::Serialize;
-use tauri::{AppHandle, Emitter, Manager};
+use tauri::{AppHandle, Emitter};
 use tauri_plugin_autostart::ManagerExt;
 
+use crate::color::Rgb;
 use crate::device::Connection;
 use crate::engine::{Engine, Step};
-use crate::lighting::Lighting;
-use crate::lock;
+use crate::lighting::Lights;
 use crate::platform::{self, Capture, Foreground, Output, Problem};
-use crate::profiles::{self, Compiled, Config, Setting, app_id, overlay};
-use crate::screen::{Matcher, Rgb, ScreenSettings};
+use crate::profiles::{Compiled, Config, Setting, Switch, app_id, overlay};
+use crate::screen::{GRID, Matcher, ScreenSettings};
+use crate::{lock, store};
 
 const POLL: Duration = Duration::from_millis(250);
 /// How long to wait before trying to read the screen again after it failed.
@@ -49,7 +50,7 @@ pub struct Background {
     path: PathBuf,
     config: Mutex<Config>,
     engine: Arc<Mutex<Engine>>,
-    lighting: Mutex<Lighting>,
+    lights: Arc<Lights>,
     status: Mutex<Status>,
     /// The settings file could not be used when the app started.
     file_problem: Mutex<Option<String>>,
@@ -57,8 +58,15 @@ pub struct Background {
 }
 
 impl Background {
-    pub fn start(app: &AppHandle, keyboard: Arc<Connection>) -> Result<Arc<Self>> {
-        let path = app.path().app_config_dir()?.join("profiles.json");
+    /// Starts the profiles in `path`. `toggle` turns a feature on or off when a
+    /// key bound to it is pressed.
+    pub fn start(
+        app: &AppHandle,
+        path: PathBuf,
+        keyboard: Arc<Connection>,
+        lights: Arc<Lights>,
+        toggle: impl Fn(Switch) + Send + 'static,
+    ) -> Result<Arc<Self>> {
         let (config, compiled, file_problem) = load(app, &path)?;
         let this = Arc::new(Self {
             app: app.clone(),
@@ -69,7 +77,7 @@ impl Background {
             }),
             config: Mutex::new(config),
             engine: Arc::default(),
-            lighting: Mutex::default(),
+            lights,
             file_problem: Mutex::new(file_problem),
             keys_problem: Problem::default(),
         });
@@ -82,7 +90,7 @@ impl Background {
             later,
             this.keys_problem.clone(),
         );
-        thread::spawn(move || carry_out(todo, output));
+        thread::spawn(move || carry_out(todo, output, toggle));
         let watcher = this.clone();
         thread::spawn(move || watcher.watch(&keyboard));
         Ok(this)
@@ -99,18 +107,15 @@ impl Background {
     /// Checks and saves edited profiles. Pausing is left as it is: see `set_paused`.
     pub fn save(&self, edited: Config) -> Result<()> {
         self.update(|config| {
-            config.profiles = edited.profiles;
-            config.screen = edited.screen;
+            *config = Config {
+                paused: config.paused,
+                ..edited
+            };
         })
     }
 
     pub fn set_paused(&self, paused: bool) -> Result<()> {
         self.update(|config| config.paused = paused)
-    }
-
-    /// Puts the keyboard's own lighting back, such as when the app quits.
-    pub fn restore_lighting(&self, keyboard: &Connection) {
-        let _ = lock(&self.lighting).apply(keyboard, &[]);
     }
 
     /// Changes, checks and saves the profiles, one change at a time.
@@ -119,7 +124,7 @@ impl Background {
         let mut next = config.clone();
         change(&mut next);
         let compiled = next.compile()?;
-        profiles::save(&self.path, &next)?;
+        store::save(&self.path, &next)?;
         lock(&self.engine).set_profiles(compiled);
         *lock(&self.file_problem) = None;
         self.update_status(|status| status.paused = next.paused);
@@ -137,64 +142,45 @@ impl Background {
         }
     }
 
-    /// Follows the app in front and the keyboard, applying lighting as they change.
+    /// Follows the app in front and the screen, asking for lighting as they change.
     fn watch(&self, keyboard: &Connection) {
         let foreground = Foreground::new();
         let own = std::env::current_exe()
             .ok()
             .and_then(|exe| Some(app_id(&exe.file_name()?.to_string_lossy())));
-        let (mut front, mut plugged, mut applied, mut lighting_problem) = (None, None, None, None);
+        let mut front = None;
         let mut screen = Screen::default();
         loop {
             let now = foreground.app();
             let resting = now.as_deref().map(app_id).is_some_and(|id| Some(id) == own);
             if !resting && now != front {
                 front = now;
-                lock(&self.engine).set_app(front.clone());
-                self.update_status(|status| {
-                    if let Some(name) = &front {
-                        status.recent_apps.retain(|seen| seen != name);
-                        status.recent_apps.insert(0, name.clone());
-                        status.recent_apps.truncate(RECENT_APPS);
-                    }
-                    status.app = front.clone();
-                });
+                self.follow(front.clone());
             }
 
-            let info = keyboard.info();
-            if info != plugged {
-                lock(&self.lighting).forget();
-                (plugged, applied) = (info, None);
-            }
             let (profile, mut wanted, following) = {
                 let mut engine = lock(&self.engine);
                 engine.set_resting(resting);
-                let following = engine.screen().filter(|_| plugged.is_some());
                 (
                     engine.profile_name().map(str::to_owned),
                     engine.lighting(),
-                    following,
+                    engine.screen(),
                 )
             };
+            // Nobody sees the colour without a keyboard, or while the lights are off.
+            let following =
+                following.filter(|_| keyboard.info().is_some() && !self.lights.is_off());
             if let Some(settings) = &following {
                 overlay(&mut wanted, screen.colour(settings));
             } else {
                 screen = Screen::default();
             }
-            if applied.as_ref() != Some(&wanted) {
-                if plugged.is_some() {
-                    let result = lock(&self.lighting).apply(keyboard, &wanted);
-                    lighting_problem = result
-                        .err()
-                        .map(|error| format!("Profile lighting: {error}"));
-                }
-                applied = Some(wanted);
-            }
+            self.lights.set_profile(wanted, resting);
 
             let problems = [
                 lock(&self.file_problem).clone(),
                 lock(&self.keys_problem).clone(),
-                lighting_problem.clone(),
+                self.lights.status().problem,
                 screen.problem.clone(),
             ];
             self.update_status(|status| {
@@ -212,6 +198,19 @@ impl Background {
             };
             thread::sleep(pause);
         }
+    }
+
+    /// Another app came to the front.
+    fn follow(&self, app: Option<String>) {
+        lock(&self.engine).set_app(app.clone());
+        self.update_status(|status| {
+            if let Some(name) = &app {
+                status.recent_apps.retain(|seen| seen != name);
+                status.recent_apps.insert(0, name.clone());
+                status.recent_apps.truncate(RECENT_APPS);
+            }
+            status.app = app;
+        });
     }
 }
 
@@ -251,7 +250,8 @@ impl Screen {
             .as_ref()
             .is_none_or(|(shown, _)| *shown != display)
         {
-            self.capture = Some((display, platform::capture(display)?));
+            let capture = Capture::new(platform::area(display)?, GRID)?;
+            self.capture = Some((display, capture));
         }
         let (_, capture) = self.capture.as_mut().expect("opened above");
         capture.sample()
@@ -261,7 +261,7 @@ impl Screen {
 /// Reads the profiles. A file that cannot be used is set aside rather than lost,
 /// and the app starts with fresh profiles and says why.
 fn load(app: &AppHandle, path: &Path) -> Result<(Config, Compiled, Option<String>)> {
-    let problem = match profiles::load(path)
+    let problem = match store::load::<Config>(path)
         .and_then(|config| Ok((config.clone(), config.map(|c| c.compile()).transpose()?)))
     {
         Ok((Some(config), Some(compiled))) => return Ok((config, compiled, None)),
@@ -280,13 +280,16 @@ fn load(app: &AppHandle, path: &Path) -> Result<(Config, Compiled, Option<String
         }
     };
     let config = Config::default();
-    profiles::save(path, &config)?;
+    store::save(path, &config)?;
     Ok((config.clone(), config.compile()?, problem))
 }
 
 /// Carries out, in order, the steps of bound keys that take time.
-fn carry_out(todo: Receiver<Vec<Step>>, mut output: Output) {
+fn carry_out(todo: Receiver<Vec<Step>>, mut output: Output, toggle: impl Fn(Switch)) {
     for step in todo.into_iter().flatten() {
-        platform::perform(&mut output, step);
+        match step {
+            Step::Toggle(switch) => toggle(switch),
+            step => platform::perform(&mut output, step),
+        }
     }
 }

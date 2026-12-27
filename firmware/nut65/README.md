@@ -5,7 +5,9 @@ enables independent control over USB for developers building the
 [LEKU NUT65 firmware](https://github.com/hangshengkeji/qmk_firmware/tree/3164abd395cd9396c54d6a7df4a03af3db45b8e2/keyboards/leku/nut65).
 It exposes the keyboard's existing four animations, eight solid colours, off, five brightness
 levels and music input through [VIA custom reports](../../spec/via-protocol.md#optional-direct-control).
-It also draws the [usage monitor](../../spec/usage-monitor.md) on the 80 bottom LEDs.
+It also lets the app [draw on the 80 bottom LEDs](../../spec/via-protocol.md#drawing-on-the-bar), which
+the [plugins](../../spec/plugins.md) for usage limits, music and ambient light need, and
+[read what every LED shows](../../spec/via-protocol.md#reading-the-leds) for the live preview.
 
 **Experimental.** The handler has a standalone test and the app has simulator tests. This is
 source code only. No firmware image has been verified on hardware. Check the PCB revision,
@@ -25,10 +27,10 @@ cp /app/firmware/nut65/light_bar.h keyboards/leku/nut65/
 make leku/nut65:default
 ```
 
-The [patch](integrate.patch) routes the dedicated custom channel, calls the overlay after
-the stock indicators and expires it in the housekeeping loop. The default keymap enables
-VIA. No change to the VIA JSON is required. The earlier single-colour extension alone cannot
-display usage. Use the updated header and all three integration points together.
+The [patch](integrate.patch) routes the dedicated custom channel, calls the drawing code after
+the stock indicators and lets go of old drawings in the housekeeping loop. The default keymap enables
+VIA. No change to the VIA JSON is required. With an earlier version of this
+extension the app uses what that version can do: the header changed since, the patch did not.
 
 ## Checking behaviour
 
@@ -39,7 +41,12 @@ On a compatible board, open **Lighting → Light bar**, choose **Separate lighti
 **Blue**. Check that the keys retain their original effect. Adjust brightness, toggle music
 mode on and off, then reconnect after the save delay and check that the settings persist.
 
-For the overlay, save **Split** and **Task progress** in the usage monitor. Run
-`rust-via --usage claude 50` and `rust-via --usage codex 100` with another app in front.
+For the meters, turn on **Claude and Codex limits** in the Plugins tab and choose **Claude and Codex
+side by side** and **Task progress**. Run
+`rust-via --usage claude 50` and `rust-via --usage codex 100`.
 Expect 20 lit LEDs on the left and 40 on the right. Verify the physical direction on your
 PCB. Send `done` for both providers and confirm the previous lighting returns.
+
+For colours, turn on **Ambient screen light** and move a colourful window along the bottom of the
+screen. For the LEDs, open the Lighting tab: the preview should say **Live from the keyboard** and
+match the keys.

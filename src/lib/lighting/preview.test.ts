@@ -1,27 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import { NUT65_DEFINITION } from '$lib/definition/builtin';
+import { resolveLayout } from '$lib/definition/layout';
 import { collectControls, type MenuControl } from '$lib/definition/menus';
-import {
-  classifyEffect,
-  describeLighting,
-  findLightingControls,
-  keyNoise,
-  previewKeyColor,
-  type LightingPreview,
-} from './preview';
+import { modelOf } from '$lib/device/models';
+import { barColors, describeLighting, findLightingControls, keyColors, toScreen } from './preview';
 
 const controls = findLightingControls(collectControls(NUT65_DEFINITION.menus));
 
-const preview = (overrides: Partial<LightingPreview> = {}): LightingPreview => ({
-  effectName: 'Solid Color',
-  pattern: 'solid',
-  animation: 'none',
-  hue: 0,
-  saturation: 255,
-  intensity: 1,
-  period: 6,
-  ...overrides,
-});
+const model = modelOf(NUT65_DEFINITION.vendorId, NUT65_DEFINITION.productId);
+const layout = resolveLayout(NUT65_DEFINITION.keys);
 
 describe('findLightingControls', () => {
   it('finds the RGB matrix controls in the NUT65 menu', () => {
@@ -54,114 +41,70 @@ describe('findLightingControls', () => {
   });
 });
 
-describe('classifyEffect', () => {
-  it.each([
-    ['All Off', 'off', 'none'],
-    ['Close All', 'off', 'none'],
-    ['Solid Color', 'solid', 'none'],
-    ['Alphas Mods', 'solid', 'none'],
-    ['Breathing', 'solid', 'breathing'],
-    ['Hue Breathing', 'solid', 'breathing'],
-    ['Gradient Left Right', 'rainbow', 'none'],
-    ['Cycle Left Right', 'rainbow', 'rainbow'],
-    ['Rainbow Moving Chevron', 'rainbow', 'rainbow'],
-    ['Band Pinwheel Sat', 'rainbow', 'rainbow'],
-    ['Raindrops', 'sparkle', 'sparkle'],
-    ['Digital Rain', 'sparkle', 'sparkle'],
-    ['Pixel Flow', 'sparkle', 'sparkle'],
-    ['Solid Reactive Nexus', 'dim', 'none'],
-    ['Typing Heatmap', 'dim', 'none'],
-    ['Multisplash', 'dim', 'none'],
-  ])('%s → %s, %s', (name, pattern, animation) => {
-    expect(classifyEffect(name)).toEqual({ pattern, animation });
-  });
-
-  it('gives every NUT65 effect a pattern', () => {
-    const names = controls.effect?.choices.map((choice) => choice.label) ?? [];
-    expect(names).toHaveLength(46);
-    for (const name of names) expect(classifyEffect(name).pattern).toBeTruthy();
-  });
-});
-
 describe('describeLighting', () => {
   const values = {
     id_qmk_rgb_matrix_brightness: [255],
     id_qmk_rgb_matrix_effect: [13],
-    id_qmk_rgb_matrix_effect_speed: [255],
+    id_qmk_rgb_matrix_effect_speed: [200],
     id_qmk_rgb_matrix_color: [170, 200],
   };
 
-  it('describes the current effect, colour and speed', () => {
-    expect(describeLighting(controls, values)).toEqual({
-      effectName: 'Cycle Left Right',
-      pattern: 'rainbow',
-      animation: 'rainbow',
-      hue: 170,
-      saturation: 200,
-      intensity: 1,
-      period: 1.5,
-    });
+  it('describes the effect, colour and speed, at the brightness the firmware allows', () => {
+    const state = describeLighting(controls, values, model);
+    expect(state?.effectName).toBe('Cycle Left Right');
+    expect(state?.effect?.kind).toBe('exact');
+    expect(state?.settings).toEqual({ h: 170, s: 200, v: 160, speed: 200 });
+    expect(describeLighting(controls, values)?.settings.v).toBe(255);
   });
 
   it('is off when the effect is 0 or the brightness is 0', () => {
-    expect(describeLighting(controls, { ...values, id_qmk_rgb_matrix_effect: [0] })).toMatchObject({
-      effectName: 'All Off',
-      pattern: 'off',
-      animation: 'none',
-    });
-    expect(
-      describeLighting(controls, { ...values, id_qmk_rgb_matrix_brightness: [0] }),
-    ).toMatchObject({ pattern: 'off', animation: 'none', intensity: 0 });
+    const off = describeLighting(controls, { ...values, id_qmk_rgb_matrix_effect: [0] });
+    expect(off).toMatchObject({ effectName: 'All Off', effect: null });
+    const dark = describeLighting(controls, { ...values, id_qmk_rgb_matrix_brightness: [0] });
+    expect(dark?.effect).toBeNull();
   });
 
-  it('uses defaults for missing values and unknown effects', () => {
-    expect(describeLighting(controls, { id_qmk_rgb_matrix_effect: [99] })).toMatchObject({
-      effectName: 'Effect 99',
-      pattern: 'off',
-      hue: 0,
-      saturation: 0,
-      period: 12,
-    });
-  });
-
-  it('works with only a colour control, and returns null without lighting controls', () => {
+  it('works with unknown effects, only a colour, or nothing at all', () => {
+    const unknown = describeLighting(controls, { ...values, id_qmk_rgb_matrix_effect: [99] });
+    expect(unknown?.effectName).toBe('Effect 99');
     const { color } = controls;
     expect(describeLighting({ color }, { id_qmk_rgb_matrix_color: [10, 20] })).toMatchObject({
-      effectName: 'Solid colour',
-      pattern: 'solid',
-      hue: 10,
-      saturation: 20,
-      intensity: 1,
+      effectName: 'Solid Color',
+      settings: { h: 10, s: 20, v: 255 },
     });
     expect(describeLighting({}, {})).toBeNull();
   });
+
+  it('colours each key and the bar as the LEDs show them', () => {
+    const solid = describeLighting(
+      controls,
+      { ...values, id_qmk_rgb_matrix_effect: [1], id_qmk_rgb_matrix_color: [0, 255] },
+      model,
+    )!;
+    const red = toScreen({ r: 160, g: 0, b: 0 });
+    expect(new Set(keyColors(solid, layout, model, 0))).toEqual(new Set([red]));
+
+    const rainbow = describeLighting(controls, values, model)!;
+    const keys = keyColors(rainbow, layout, model, 0);
+    expect(new Set(keys).size).toBeGreaterThan(10);
+    expect(keyColors(rainbow, layout, model, 2000)).not.toEqual(keys);
+
+    const blue = { mode: 9, brightness: 4, music: false };
+    const lightBar = model.lightBar!;
+    const show = (state = solid, bar: typeof blue | null = blue, shared = false) =>
+      barColors(state, lightBar, { bar, shared, ms: 0 });
+    expect(show()).toEqual(Array(80).fill(toScreen({ r: 0, g: 0, b: 55 })));
+    expect(show(solid, blue, true)).toEqual(Array(80).fill(red));
+    // The bar goes out with the backlight, and is unknown on other firmware or in music mode.
+    expect(show({ ...solid, effect: null })).toEqual(Array(80).fill(null));
+    expect(show(solid, null)).toBeNull();
+    expect(show(solid, { ...blue, music: true })).toBeNull();
+  });
 });
 
-describe('previewKeyColor', () => {
-  const key = { index: 3, x: 0, w: 1 };
-
-  it('returns null for unlit keys', () => {
-    expect(previewKeyColor(preview({ pattern: 'off' }), key, 16)).toBeNull();
-  });
-
-  it('colours solid keys in the chosen colour, dimmed by brightness', () => {
-    expect(previewKeyColor(preview(), key, 16)).toBe('rgb(255 0 0 / 1.00)');
-    expect(previewKeyColor(preview({ intensity: 0.5 }), key, 16)).toBe('rgb(255 0 0 / 0.65)');
-    expect(previewKeyColor(preview({ pattern: 'dim' }), key, 16)).toBe('rgb(255 0 0 / 0.35)');
-  });
-
-  it('spreads a rainbow across the board', () => {
-    const rainbow = preview({ pattern: 'rainbow' });
-    const left = previewKeyColor(rainbow, { index: 0, x: 0, w: 1 }, 16);
-    const right = previewKeyColor(rainbow, { index: 1, x: 8, w: 1 }, 16);
-    expect(left).not.toBe(right);
-  });
-
-  it('gives sparkle keys a stable random colour', () => {
-    const sparkle = preview({ pattern: 'sparkle' });
-    expect(previewKeyColor(sparkle, key, 16)).toBe(previewKeyColor(sparkle, key, 16));
-    expect(keyNoise(1)).not.toBe(keyNoise(2));
-    expect(keyNoise(5)).toBeGreaterThanOrEqual(0);
-    expect(keyNoise(5)).toBeLessThan(1);
+describe('toScreen', () => {
+  it('allows for LEDs looking brighter than the same value on a screen', () => {
+    expect(toScreen({ r: 255, g: 55, b: 0 })).toBe('rgb(255 127 0)');
+    expect(toScreen({ r: 0, g: 0, b: 0 })).toBeNull();
   });
 });

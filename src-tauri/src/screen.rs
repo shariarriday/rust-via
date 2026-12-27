@@ -6,10 +6,12 @@
 use anyhow::{Result, bail};
 use serde::{Deserialize, Serialize};
 
+use crate::color::{self, Rgb, hsv};
+use crate::device::qmk_hue;
 use crate::profiles::Setting;
 
-/// A colour, red, green and blue.
-pub type Rgb = [u8; 3];
+/// Samples taken across and down the screen.
+pub const GRID: (i32, i32) = (16, 9);
 
 /// How the keyboard follows the screen. Part of the settings file.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -102,9 +104,8 @@ impl Matcher {
     /// its colour; none until a colour is known.
     pub fn update(&mut self, samples: &[Rgb], settings: &ScreenSettings) -> Vec<Setting> {
         if let Some(target) = target(samples, settings) {
-            let keep = f32::from(settings.smoothing.min(MAX_SMOOTHING)) / 100.0;
             let eased = match self.color {
-                Some(color) => [0, 1, 2].map(|i| color[i] * keep + target[i] * (1.0 - keep)),
+                Some(color) => color::ease(color, target, settings.smoothing),
                 None => target,
             };
             self.color = Some(eased);
@@ -127,7 +128,7 @@ fn target(samples: &[Rgb], settings: &ScreenSettings) -> Option<[f32; 3]> {
     };
     let mut sum = [0.0; 3];
     let mut total = 0.0;
-    for rgb in samples.iter().map(|s| s.map(|c| f32::from(c) / 255.0)) {
+    for rgb in samples.iter().map(|&sample| color::to_unit(sample)) {
         let w = weight(rgb);
         (0..3).for_each(|i| sum[i] += rgb[i] * w);
         total += w;
@@ -143,39 +144,20 @@ fn target(samples: &[Rgb], settings: &ScreenSettings) -> Option<[f32; 3]> {
 
 /// The settings that show `color`: QMK colours are hue and saturation, 0-255 each.
 fn show(color: [f32; 3], settings: &ScreenSettings) -> Vec<Setting> {
-    let (h, s, v) = hsv(color);
-    let s = (s * f32::from(settings.saturation) / 100.0).min(1.0);
-    let hue = ((h / 360.0 * 256.0) as u32 % 256) as u8;
-    let byte = |x: f32| (x * 255.0).round() as u8;
+    let vivid = color::saturate(color, settings.saturation);
+    let (hue, saturation, value) = hsv(color::to_led(vivid));
     let mut wanted: Vec<Setting> = settings.solid.iter().cloned().collect();
     wanted.push(Setting {
         command: settings.color.clone(),
-        value: vec![hue, byte(s)],
+        value: vec![qmk_hue(hue), color::byte(saturation)],
     });
     if settings.follow_brightness {
         wanted.push(Setting {
             command: settings.brightness.clone(),
-            value: vec![byte(v)],
+            value: vec![color::byte(value)],
         });
     }
     wanted
-}
-
-/// Hue in degrees, saturation and value from 0 to 1.
-fn hsv([r, g, b]: [f32; 3]) -> (f32, f32, f32) {
-    let max = r.max(g).max(b);
-    let range = max - r.min(g).min(b);
-    let hue = if range == 0.0 {
-        0.0
-    } else if max == r {
-        60.0 * ((g - b) / range).rem_euclid(6.0)
-    } else if max == g {
-        60.0 * ((b - r) / range + 2.0)
-    } else {
-        60.0 * ((r - g) / range + 4.0)
-    };
-    let saturation = if max == 0.0 { 0.0 } else { range / max };
-    (hue, saturation, max)
 }
 
 #[cfg(test)]
@@ -220,7 +202,7 @@ mod tests {
             Matcher::default().update(&samples, &settings(|s| s.mode = ColorMode::Average));
         assert_eq!(color(&vivid)[0], 85, "green");
         assert!(color(&vivid)[1] > 200);
-        assert!(color(&average)[1] < 30, "nearly grey");
+        assert!(color(&average)[1] < 50, "nearly grey");
     }
 
     #[test]

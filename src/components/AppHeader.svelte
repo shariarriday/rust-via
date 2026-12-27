@@ -1,15 +1,22 @@
 <script lang="ts">
   import Icon from './common/Icon.svelte';
+  import type { NativeKeyboardInfo } from '$lib/native';
   import type { KeyboardController } from '$lib/state/keyboard-controller.svelte';
+  import type { PluginsStore } from '$lib/state/plugins.svelte';
   import type { ToastStore } from '$lib/state/toasts.svelte';
   import { errorMessage } from '$lib/utils/async';
 
   interface Props {
     controller: KeyboardController;
+    plugins: PluginsStore;
     toasts: ToastStore;
+    /** Every keyboard that is plugged in, and the one in use. */
+    keyboards: readonly NativeKeyboardInfo[];
+    plugged: NativeKeyboardInfo | null;
+    onchoose: (info: NativeKeyboardInfo) => Promise<void>;
   }
 
-  let { controller, toasts }: Props = $props();
+  let { controller, plugins, toasts, keyboards, plugged, onchoose }: Props = $props();
   let identifying = $state(false);
 
   async function identify() {
@@ -22,6 +29,27 @@
       identifying = false;
     }
   }
+
+  async function switchLights() {
+    try {
+      const off = !plugins.lights.off;
+      // An edit still waiting to be saved would otherwise save "off" along.
+      if (off) await controller.flushPendingWrites();
+      await plugins.turnOff(off);
+    } catch (error) {
+      toasts.push('error', `Could not switch the lights: ${errorMessage(error)}`);
+    }
+  }
+
+  async function choose(select: HTMLSelectElement) {
+    const info = keyboards[select.selectedIndex];
+    try {
+      if (info) await onchoose(info);
+    } catch (error) {
+      select.value = plugged?.path ?? '';
+      toasts.push('error', `Could not switch keyboards: ${errorMessage(error)}`);
+    }
+  }
 </script>
 
 <header class="header">
@@ -31,12 +59,32 @@
   </div>
 
   <div class="right">
+    {#if keyboards.length > 1 && !controller.isDemo}
+      <select
+        aria-label="Keyboard"
+        value={plugged?.path}
+        onchange={(event) => choose(event.currentTarget)}
+      >
+        {#each keyboards as keyboard (keyboard.path)}
+          <option value={keyboard.path}>{keyboard.name}</option>
+        {/each}
+      </select>
+    {/if}
     {#if controller.ready}
       <div class="device" aria-live="polite">
         <span class="dot" aria-hidden="true"></span>
         <span class="name">{controller.productName}</span>
         {#if controller.isDemo}<span class="badge">Demo</span>{/if}
       </div>
+      <button
+        class="btn btn-sm lights"
+        aria-pressed={plugins.lights.off}
+        onclick={switchLights}
+        title="Turn every light on the keyboard off or back on"
+      >
+        <Icon name="lighting" size={16} />
+        <span class="label">RGB off</span>
+      </button>
       <button
         class="btn btn-ghost btn-sm"
         onclick={identify}

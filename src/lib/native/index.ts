@@ -1,6 +1,6 @@
 import { invoke, isTauri } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
-import type { UsageSettings, UsageStatus } from '$lib/lighting/usage';
+import type { LightsStatus, PluginBackend, PluginStatus } from '$lib/plugins/model';
 import type { DisplayInfo, ProfilesConfig, ProfilesStatus } from '$lib/profiles/model';
 
 /** A VIA keyboard found by the desktop app. */
@@ -11,17 +11,23 @@ export interface NativeKeyboardInfo {
   readonly name: string;
 }
 
-/**
- * What the desktop app's Rust core offers the UI. Absent when the UI runs in a
- * plain browser (development and demo), where only the simulated keyboard works.
- */
-export interface Native {
+/** The keyboards the desktop app reaches. */
+export interface KeyboardBackend {
   /** The keyboard the Rust core is connected to, if any. */
   keyboard(): Promise<NativeKeyboardInfo | null>;
-  /** Called whenever a keyboard is plugged in or removed. Resolves to an unsubscribe function. */
+  /** Called whenever another keyboard is in use, or none. Resolves to an unsubscribe function. */
   onKeyboardChanged(listener: (info: NativeKeyboardInfo | null) => void): Promise<() => void>;
+  /** Every VIA keyboard that is plugged in. */
+  keyboards(): Promise<NativeKeyboardInfo[]>;
+  onKeyboardsChanged(listener: (all: NativeKeyboardInfo[]) => void): Promise<() => void>;
+  /** Uses this keyboard, now and whenever several are plugged in. */
+  chooseKeyboard(info: NativeKeyboardInfo): Promise<void>;
   /** Sends one VIA command and resolves with the keyboard's 32-byte reply. */
   viaRequest(command: Uint8Array): Promise<Uint8Array>;
+}
+
+/** Runs hotkeys, macros and per-app profiles in the background. */
+export interface ProfilesBackend {
   getProfiles(): Promise<ProfilesConfig>;
   /** Checks and saves profiles; rejects with a message naming what is wrong. */
   saveProfiles(config: ProfilesConfig): Promise<void>;
@@ -30,27 +36,45 @@ export interface Native {
   onProfilesStatus(listener: (status: ProfilesStatus) => void): Promise<() => void>;
   /** The displays the keyboard's colour can follow, the primary one first. */
   screenDisplays(): Promise<DisplayInfo[]>;
-  usageStatus(): Promise<UsageStatus>;
-  saveUsage(settings: UsageSettings): Promise<void>;
 }
+
+/**
+ * What the desktop app's Rust core offers the UI. Absent when the UI runs in a
+ * plain browser (development and demo), where only the simulated keyboard works.
+ */
+export interface Native extends KeyboardBackend, ProfilesBackend, PluginBackend {}
+
+/** Listens to an event of the core. */
+const on =
+  <T>(event: string) =>
+  (listener: (payload: T) => void) =>
+    listen<T>(event, ({ payload }) => listener(payload));
 
 /** The Rust core of the desktop app, or null in a plain browser. */
 export function tauriNative(): Native | null {
   if (!isTauri()) return null;
   return {
-    keyboard: () => invoke<NativeKeyboardInfo | null>('keyboard'),
-    onKeyboardChanged: (listener) =>
-      listen<NativeKeyboardInfo | null>('keyboard-changed', (event) => listener(event.payload)),
+    keyboard: () => invoke('keyboard'),
+    onKeyboardChanged: on<NativeKeyboardInfo | null>('keyboard-changed'),
+    keyboards: () => invoke('keyboards'),
+    onKeyboardsChanged: on<NativeKeyboardInfo[]>('keyboards-changed'),
+    chooseKeyboard: ({ vendorId, productId }) =>
+      invoke('choose_keyboard', { model: { vendorId, productId } }),
     viaRequest: async (command) =>
       Uint8Array.from(await invoke<number[]>('via_request', { command: Array.from(command) })),
-    getProfiles: () => invoke<ProfilesConfig>('get_profiles'),
+    getProfiles: () => invoke('get_profiles'),
     saveProfiles: (config) => invoke('save_profiles', { config }),
     pauseProfiles: (paused) => invoke('pause_profiles', { paused }),
-    profilesStatus: () => invoke<ProfilesStatus>('profiles_status'),
-    onProfilesStatus: (listener) =>
-      listen<ProfilesStatus>('profiles-status', (event) => listener(event.payload)),
-    screenDisplays: () => invoke<DisplayInfo[]>('screen_displays'),
-    usageStatus: () => invoke<UsageStatus>('usage_status'),
-    saveUsage: (settings) => invoke('save_usage', { settings }),
+    profilesStatus: () => invoke('profiles_status'),
+    onProfilesStatus: on<ProfilesStatus>('profiles-status'),
+    screenDisplays: () => invoke('screen_displays'),
+    plugins: () => invoke<PluginStatus[]>('plugins'),
+    configurePlugin: (id, settings) => invoke('configure_plugin', { id, settings }),
+    enablePlugin: (id, enabled) => invoke('enable_plugin', { id, enabled }),
+    orderPlugins: (ids) => invoke('order_plugins', { ids }),
+    pluginsFolder: () => invoke<string>('plugins_folder'),
+    lightsStatus: () => invoke<LightsStatus>('lights_status'),
+    turnLightsOff: (off) => invoke('turn_lights_off', { off }),
+    onLightsOff: on<boolean>('lights-off'),
   };
 }

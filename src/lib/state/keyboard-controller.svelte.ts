@@ -4,6 +4,8 @@ import { collectControls, type MenuControl } from '$lib/definition/menus';
 import { packLayoutOptions, unpackLayoutOptions } from '$lib/definition/layout-options';
 import type { KeyboardDefinition } from '$lib/definition/types';
 import { BAR_COMMAND, encodeBar, type LightBar } from '$lib/device/light-bar';
+import type { KeyboardModel } from '$lib/device/model';
+import { modelOf } from '$lib/device/models';
 import { SimulatedKeyboard } from '$lib/device/simulated-keyboard';
 import { CommandChannel } from '$lib/hid/command-channel';
 import type { RawHidDevice } from '$lib/hid/types';
@@ -12,6 +14,7 @@ import { KeycodeCodec } from '$lib/keycodes/codec';
 import type { MacroAction } from '$lib/macros/types';
 import { KeyboardService, type DeviceInfo } from '$lib/services/keyboard-service';
 import { debounce, errorMessage, LatestValueQueue, type Debounced } from '$lib/utils/async';
+import type { Rgb } from '$lib/utils/color';
 import { ViaClient } from '$lib/via/client';
 import type { Keymap } from '$lib/via/keymap';
 import type { ToastKind } from './toasts.svelte';
@@ -64,12 +67,21 @@ export class KeyboardController {
   private readonly senders = new Map<string, LatestValueQueue<number[]>>();
   // eslint-disable-next-line svelte/prefer-svelte-reactivity
   private readonly saves = new Map<number, Debounced>();
+  /** Counts lighting edits, to notice one made while reading. */
+  private edits = 0;
+  /** Whether the firmware can tell what its LEDs show. */
+  private showsLeds = false;
 
   constructor(private readonly deps: ControllerDeps) {}
 
   get ready(): boolean {
     return this.connection.status === 'ready';
   }
+
+  /** What the app knows about this keyboard beyond its definition. */
+  readonly model: KeyboardModel = $derived(
+    modelOf(this.definition?.vendorId ?? 0, this.definition?.productId ?? 0),
+  );
 
   // ---- connection -----------------------------------------------------------
 
@@ -124,12 +136,12 @@ export class KeyboardController {
     this.resetState();
   }
 
-  /** Called when the browser reports that a HID device was unplugged. */
-  async handleDeviceRemoved(native: unknown): Promise<void> {
+  /** Lets go of a keyboard that is gone, or `replaced` by another one in use. */
+  async handleDeviceRemoved(native: unknown, { replaced = false } = {}): Promise<void> {
     if (!this.device?.matches(native)) return;
     await this.teardown();
     this.resetState();
-    this.deps.notify('info', 'The keyboard was disconnected.');
+    if (!replaced) this.deps.notify('info', 'The keyboard was disconnected.');
   }
 
   isConnectedTo(native: unknown): boolean {
@@ -205,6 +217,7 @@ export class KeyboardController {
   }
 
   private queueValue(control: Pick<MenuControl, 'label' | 'command'>, value: number[]): void {
+    this.edits += 1;
     const service = this.requireService();
     const key = control.command.join(',');
     const bar = key === BAR_COMMAND.join(',');
@@ -250,6 +263,36 @@ export class KeyboardController {
       this.menuValues = menu.values;
       this.lightBar = menu.lightBar;
     }
+  }
+
+  /**
+   * Takes on lighting that was changed with the keyboard's own keys, or by the
+   * app's background services. Edits still on their way to the keyboard win.
+   */
+  async followMenuValues(): Promise<void> {
+    const service = this.requireService();
+    const edits = this.edits;
+    const busy = () =>
+      this.edits !== edits ||
+      [...this.senders.values()].some((queue) => queue.busy) ||
+      [...this.saves.values()].some((save) => save.pending);
+    if (busy()) return;
+    const known = { unsupported: this.unsupportedMenuIds, lightBar: this.lightBar };
+    const { values, lightBar } = await service.readMenuValues(known);
+    if (this.service !== service || busy()) return;
+    const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+    if (!same(values, this.menuValues)) this.menuValues = values;
+    if (lightBar && !same(lightBar, this.lightBar)) this.lightBar = lightBar;
+  }
+
+  /** What every LED shows at this moment; null when the firmware does not tell. */
+  async readLeds(): Promise<Rgb[] | null> {
+    return this.showsLeds ? this.requireService().readLeds() : null;
+  }
+
+  /** Milliseconds on the keyboard's clock, which drives its lighting effects. */
+  readClock(): Promise<number> {
+    return this.requireService().client.getUptime();
   }
 
   /** Waits for queued lighting writes and saves. */
@@ -372,8 +415,10 @@ export class KeyboardController {
     const keymap = await service.readKeymap(info.layerCount);
     const macros = await service.readMacros(info);
     const menu = await service.readMenuValues();
+    const leds = menu.lightBar && (await service.readLeds());
 
     this.service = service;
+    this.showsLeds = leds !== null;
     this.senders.clear();
     this.saves.clear();
     this.definition = definition;

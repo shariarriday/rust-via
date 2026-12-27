@@ -1,8 +1,13 @@
 import type { RawHidDevice } from '$lib/hid/types';
+import type { Rgb } from '$lib/utils/color';
 import { readU16, readU32, u16, u32 } from '$lib/via/bytes';
 import { Command, KeyboardValue, ProtocolVersion } from '$lib/via/constants';
 import { bufferToKeymap, keymapToBuffer, type Keymap } from '$lib/via/keymap';
 import { bytesPerMatrixRow, encodeSwitchMatrix } from '$lib/via/matrix';
+import { LEDS_COMMAND, LEDS_PER_REPORT } from './light-bar';
+
+const isLedsRequest = (request: Uint8Array) =>
+  LEDS_COMMAND.every((byte, i) => request[i + 1] === byte);
 
 export interface SimulatedKeyboardOptions {
   readonly productName?: string;
@@ -27,6 +32,8 @@ export interface SimulatedKeyboardOptions {
   readonly customValues?: Readonly<Record<string, readonly number[]>>;
   /** Command ids answered with `id_unhandled`. */
   readonly unsupportedCommands?: readonly number[];
+  /** What the LEDs show, for firmware that can tell (see light-bar.ts). */
+  readonly leds?: readonly Rgb[];
   /** Whether `id_eeprom_reset` is enabled (`VIA_EEPROM_ALLOW_RESET`). */
   readonly allowEepromReset?: boolean;
   /** Delay before each response, to mimic USB latency. */
@@ -114,6 +121,11 @@ export class SimulatedKeyboard implements RawHidDevice {
 
   customValue(key: string): number[] | undefined {
     return this.customValues.get(key)?.slice();
+  }
+
+  /** Changes a value from the keyboard's side, as its own lighting keys do. */
+  setCustomValue(key: string, value: readonly number[]): void {
+    this.customValues.set(key, [...value]);
   }
 
   /** Presses or releases a switch, as seen by the matrix tester. */
@@ -291,6 +303,13 @@ export class SimulatedKeyboard implements RawHidDevice {
     return res;
   }
 
+  private readLeds(res: Uint8Array, leds: readonly Rgb[]): Uint8Array {
+    const found = leds.slice(res[3] ?? 0).slice(0, LEDS_PER_REPORT);
+    if (!found.length) return this.unhandled(res);
+    res.set([0x52, 0x56, 1, found.length, ...found.flatMap(({ r, g, b }) => [r, g, b])], 4);
+    return res;
+  }
+
   private customValueCommand(res: Uint8Array): Uint8Array {
     const command = res[0];
     const legacy = this.protocolVersion < ProtocolVersion.CustomChannels;
@@ -303,6 +322,9 @@ export class SimulatedKeyboard implements RawHidDevice {
         this.savedChannels.push(-1);
       }
       return res;
+    }
+    if (command === Command.CustomGetValue && this.options.leds && isLedsRequest(res)) {
+      return this.readLeds(res, this.options.leds);
     }
     const key = legacy ? String(res[1]) : `${res[1]},${res[2]}`;
     const dataStart = legacy ? 2 : 3;

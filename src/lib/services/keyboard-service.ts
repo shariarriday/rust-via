@@ -1,10 +1,12 @@
 import { collectControls, type MenuControl } from '$lib/definition/menus';
 import type { KeyboardDefinition } from '$lib/definition/types';
-import { readBar, type LightBar } from '$lib/device/light-bar';
+import { readBar, readLeds, type LightBar } from '$lib/device/light-bar';
+import { modelOf } from '$lib/device/models';
 import { UnsupportedCommandError } from '$lib/hid/errors';
 import { decodeMacroBuffer, encodeMacroBuffer } from '$lib/macros/buffer';
 import { MacroError, type MacroAction } from '$lib/macros/types';
 import { sleep } from '$lib/utils/async';
+import type { Rgb } from '$lib/utils/color';
 import type { ViaClient } from '$lib/via/client';
 import type { Keymap } from '$lib/via/keymap';
 
@@ -22,7 +24,7 @@ export interface MenuValues {
   readonly values: Record<string, number[]>;
   readonly lightBar: LightBar | null;
   /** Value ids the firmware refused (not built into this firmware). */
-  readonly unsupported: string[];
+  readonly unsupported: readonly string[];
 }
 
 /** Calls `fn`, returning `fallback` if the firmware does not support it. */
@@ -109,10 +111,12 @@ export class KeyboardService {
     return collectControls(this.definition.menus);
   }
 
-  async readMenuValues(): Promise<MenuValues> {
+  /** Reads every menu value. Leaves out what the firmware refused `before`. */
+  async readMenuValues(before?: Omit<MenuValues, 'values'>): Promise<MenuValues> {
     const values: Record<string, number[]> = {};
-    const unsupported: string[] = [];
+    const unsupported: string[] = [...(before?.unsupported ?? [])];
     for (const control of this.controls()) {
+      if (unsupported.includes(control.id)) continue;
       try {
         values[control.id] = await this.client.getCustomValue(control.command, control.width);
       } catch (error) {
@@ -120,12 +124,16 @@ export class KeyboardService {
         unsupported.push(control.id);
       }
     }
-    const lightBar = await readBar(
-      this.client,
-      this.definition.vendorId,
-      this.definition.productId,
-    );
+    const { vendorId, productId } = this.definition;
+    const lightBar =
+      before?.lightBar === null ? null : await readBar(this.client, vendorId, productId);
     return { values, unsupported, lightBar };
+  }
+
+  /** What every LED shows; null when the firmware does not tell. */
+  async readLeds(): Promise<Rgb[] | null> {
+    const { ledCount } = modelOf(this.definition.vendorId, this.definition.productId);
+    return ledCount ? optional(() => readLeds(this.client, ledCount), null) : null;
   }
 
   setMenuValue(control: Pick<MenuControl, 'command'>, value: readonly number[]): Promise<void> {

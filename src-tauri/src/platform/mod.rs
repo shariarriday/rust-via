@@ -1,7 +1,10 @@
 //! What differs between operating systems: which app is in front, watching the
-//! keyboard's keys, pressing keys for the user, and sampling the screen. Each OS
-//! module offers `Foreground`, `Output`, `watch_keys`, `Capture` and `monitors`.
+//! keyboard's keys, pressing keys for the user, sampling the screen, hearing the
+//! sound, reading sensors and seeing what is under way. Each OS module offers
+//! `Foreground`, `Output`, `watch_keys`, `Capture`, `monitors`, `Recording`,
+//! `Sensors` and `Watcher`.
 
+use std::ffi::OsStr;
 use std::process::Command;
 use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex};
@@ -22,6 +25,12 @@ mod windows;
 #[cfg(windows)]
 pub use windows::*;
 
+mod audio;
+pub use audio::Audio;
+
+#[cfg(any(windows, test))]
+mod hardware_monitor;
+
 /// Why key bindings cannot work right now, for the UI.
 pub type Problem = Arc<Mutex<Option<String>>>;
 
@@ -34,6 +43,30 @@ pub struct Display {
     pub primary: bool,
 }
 
+/// How warm and how busy a chip is, as far as the computer tells.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize)]
+pub struct Chip {
+    /// Degrees Celsius.
+    pub temperature: Option<f32>,
+    /// Percent.
+    pub load: Option<f32>,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize)]
+pub struct Vitals {
+    pub cpu: Chip,
+    pub gpu: Chip,
+}
+
+/// Something under way, such as a download or a song.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Progress {
+    /// The program or the title.
+    pub name: String,
+    /// From 0 to 1; `None` while it cannot tell how far it is.
+    pub done: Option<f32>,
+}
+
 /// Where a display is on the desktop, in pixels.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Area {
@@ -43,21 +76,29 @@ pub struct Area {
     pub height: i32,
 }
 
-/// Samples taken across and down the screen.
-const GRID: (i32, i32) = (16, 9);
+impl Area {
+    pub fn lower_half(self) -> Self {
+        let height = (self.height / 2).max(1);
+        Self {
+            y: self.y + self.height - height,
+            height,
+            ..self
+        }
+    }
+}
 
 /// The displays, in the order used to choose one: the primary first, then left to right.
 pub fn displays() -> Result<Vec<Display>> {
     Ok(ordered()?.into_iter().map(|(display, _)| display).collect())
 }
 
-/// Starts sampling a display, chosen by its place in `displays`.
-pub fn capture(index: usize) -> Result<Capture> {
-    let (_, area) = ordered()?
+/// Where a display is, chosen by its place in `displays`.
+pub fn area(index: usize) -> Result<Area> {
+    ordered()?
         .into_iter()
         .nth(index)
-        .ok_or_else(|| anyhow!("display {} is not connected", index + 1))?;
-    Capture::new(area)
+        .map(|(_, area)| area)
+        .ok_or_else(|| anyhow!("display {} is not connected", index + 1))
 }
 
 fn ordered() -> Result<Vec<(Display, Area)>> {
@@ -68,8 +109,7 @@ fn ordered() -> Result<Vec<(Display, Area)>> {
 
 /// The top-left corners of `size`-pixel patches centred on a grid over `area`.
 #[cfg(any(target_os = "linux", test))]
-fn grid(area: Area, size: i32) -> impl Iterator<Item = (i32, i32)> {
-    let (columns, rows) = GRID;
+fn grid(area: Area, (columns, rows): (i32, i32), size: i32) -> impl Iterator<Item = (i32, i32)> {
     (0..rows).flat_map(move |row| {
         (0..columns).map(move |column| {
             let x = area.x + (2 * column + 1) * area.width / (2 * columns) - size / 2;
@@ -91,6 +131,8 @@ pub fn perform(output: &mut Output, step: Step) {
                 eprintln!("could not run \"{command}\": {error}");
             }
         }
+        // Not about keys: `background` does it.
+        Step::Toggle(_) => {}
     }
 }
 
@@ -117,46 +159,49 @@ pub fn run(command: &str) -> io::Result<()> {
     Ok(())
 }
 
+/// A program that runs without a console window.
+#[cfg(windows)]
+pub fn background_command(program: impl AsRef<OsStr>) -> Command {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    let mut command = Command::new(program);
+    command.creation_flags(CREATE_NO_WINDOW);
+    command
+}
+
+/// A program that runs without a console window.
+#[cfg(not(windows))]
+pub fn background_command(program: impl AsRef<OsStr>) -> Command {
+    Command::new(program)
+}
+
+#[cfg(windows)]
 pub fn codex_command() -> Command {
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        let mut command = Command::new("codex");
-        // Also support the npm shim installed alongside the native CLI.
-        if let Some(paths) = std::env::var_os("PATH") {
-            for dir in std::env::split_paths(&paths).filter(|p| p.is_absolute()) {
-                if let Some(path) = ["codex.exe", "codex.cmd"]
-                    .map(|name| dir.join(name))
-                    .into_iter()
-                    .find(|p| p.is_file())
-                {
-                    command = Command::new(path);
-                    break;
-                }
-            }
-        }
-        command.creation_flags(0x0800_0000);
-        command
-    }
-    #[cfg(not(windows))]
-    Command::new("codex")
+    // Also find the npm shim, which Windows does not run by its bare name.
+    let paths = std::env::var_os("PATH").unwrap_or_default();
+    let found = std::env::split_paths(&paths)
+        .filter(|dir| dir.is_absolute())
+        .flat_map(|dir| ["codex.exe", "codex.cmd"].map(|name| dir.join(name)))
+        .find(|path| path.is_file());
+    background_command(found.unwrap_or_else(|| "codex".into()))
+}
+
+#[cfg(not(windows))]
+pub fn codex_command() -> Command {
+    background_command("codex")
 }
 
 #[cfg(windows)]
 fn shell(command: &str) -> Command {
     use std::os::windows::process::CommandExt;
-    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-    let mut shell = Command::new("cmd");
-    shell
-        .arg("/C")
-        .raw_arg(command)
-        .creation_flags(CREATE_NO_WINDOW);
+    let mut shell = background_command("cmd");
+    shell.arg("/C").raw_arg(command);
     shell
 }
 
 #[cfg(not(windows))]
 fn shell(command: &str) -> Command {
-    let mut shell = Command::new("sh");
+    let mut shell = background_command("sh");
     shell.arg("-c").arg(command);
     shell
 }
@@ -173,9 +218,12 @@ mod tests {
             width: 1600,
             height: 900,
         };
-        let corners: Vec<_> = grid(area, 8).collect();
+        let corners: Vec<_> = grid(area, (16, 9), 8).collect();
         assert_eq!(corners.len(), 16 * 9);
         assert_eq!(corners[0], (1920 + 50 - 4, 50 - 4));
         assert_eq!(corners[16 * 9 - 1], (1920 + 1550 - 4, 850 - 4));
+
+        let lower = area.lower_half();
+        assert_eq!((lower.x, lower.y, lower.height), (1920, 450, 450));
     }
 }

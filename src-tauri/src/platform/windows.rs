@@ -29,12 +29,19 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     WM_KEYDOWN, WM_SYSKEYDOWN,
 };
 
-use super::{Area, Display, GRID, Problem};
+use super::{Area, Display, Problem};
+use crate::color::Rgb;
 use crate::device::Connection;
 use crate::engine::{Engine, Press, Step};
 use crate::keys::Key;
 use crate::lock;
-use crate::screen::Rgb;
+
+mod activity;
+mod audio;
+mod sensors;
+pub use activity::Watcher;
+pub use audio::Recording;
+pub use sensors::{CPU_TEMPERATURE_HELP, Sensors};
 
 pub struct Foreground;
 
@@ -285,11 +292,18 @@ pub struct Capture {
     previous: HGDIOBJ,
     pixels: *const u8,
     area: Area,
+    grid: (i32, i32),
 }
 
+// SAFETY: only the pointer and handles keep this from being `Send` by itself. They
+// belong to this value alone, and each capture is opened, used and dropped by the
+// one thread that samples the screen for a profile or a plugin.
+unsafe impl Send for Capture {}
+
 impl Capture {
-    pub fn new(area: Area) -> Result<Self> {
-        let (width, height) = GRID;
+    /// Samples `grid` places across and down `area`.
+    pub fn new(area: Area, grid: (i32, i32)) -> Result<Self> {
+        let (width, height) = grid;
         // SAFETY: plain GDI calls; every handle is released by `drop`, also on failure.
         unsafe {
             let mut this = Self {
@@ -299,6 +313,7 @@ impl Capture {
                 previous: ptr::null_mut(),
                 pixels: ptr::null(),
                 area,
+                grid,
             };
             this.memory = CreateCompatibleDC(this.screen);
             let mut info: BITMAPINFO = mem::zeroed();
@@ -334,7 +349,7 @@ impl Capture {
 
     /// One colour per grid cell, row by row.
     pub fn sample(&mut self) -> Result<Vec<Rgb>> {
-        let ((width, height), a) = (GRID, self.area);
+        let ((width, height), a) = (self.grid, self.area);
         // SAFETY: the handles live as long as `self`, and the bitmap holds
         // width × height pixels of 4 bytes: blue, green, red, unused.
         unsafe {

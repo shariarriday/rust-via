@@ -1,18 +1,18 @@
-# Per-app profiles
+# Per-app profiles and hotkeys
 
 Profiles change what keys do and how the keyboard lights up, depending on the app in front. They
 run in the Rust core, in the background, while the window is closed.
 
-| Part                            | Code                                                                                |
-| ------------------------------- | ----------------------------------------------------------------------------------- |
-| Settings file and checking      | `src-tauri/src/profiles.rs`                                                         |
-| Key logic                       | `src-tauri/src/engine.rs`                                                           |
-| Key names                       | `src-tauri/src/keys.rs`                                                             |
-| Macro text                      | `src-tauri/src/macros.rs`                                                           |
-| Lighting                        | `src-tauri/src/lighting.rs`                                                         |
-| Background service              | `src-tauri/src/background.rs`                                                       |
-| Platform input and app tracking | `src-tauri/src/platform/`                                                           |
-| UI                              | `src/components/profiles/`, `src/lib/profiles/`, `src/lib/state/profiles.svelte.ts` |
+| Part                            | Code                                                                                                           |
+| ------------------------------- | -------------------------------------------------------------------------------------------------------------- |
+| Settings file and checking      | `src-tauri/src/profiles.rs`                                                                                    |
+| Key logic                       | `src-tauri/src/engine.rs`                                                                                      |
+| Key names                       | `src-tauri/src/keys.rs`                                                                                        |
+| Macro text                      | `src-tauri/src/macros.rs`                                                                                      |
+| Lighting                        | `src-tauri/src/lighting/`                                                                                      |
+| Background service              | `src-tauri/src/background.rs`                                                                                  |
+| Platform input and app tracking | `src-tauri/src/platform/`                                                                                      |
+| UI                              | `src/components/profiles/`, `src/components/hotkeys/`, `src/lib/profiles/`, `src/lib/state/profiles.svelte.ts` |
 
 ## Settings file
 
@@ -37,7 +37,7 @@ run in the Rust core, in the background, while the window is closed.
       "apps": ["Code.exe", "code"],
       "bindings": [
         { "trigger": "Ctrl+Shift+M", "action": "macro", "value": "Hello{KC_ENT}" },
-        { "trigger": "F13", "action": "run", "value": "calc" }
+        { "trigger": "F13", "action": "play", "value": "Greeting", "enabled": false }
       ],
       "lighting": [
         { "command": [3, 2], "value": [1] },
@@ -46,6 +46,7 @@ run in the Rust core, in the background, while the window is closed.
       "matchScreen": false
     }
   ],
+  "macros": [{ "name": "Greeting", "text": "Kind regards{KC_ENT}" }],
   "screen": { "display": 0, "mode": "vivid", "rate": 10 }
 }
 ```
@@ -58,6 +59,7 @@ run in the Rust core, in the background, while the window is closed.
 | `profiles[].bindings`    | Key bindings; see below                                                                                        |
 | `profiles[].lighting`    | VIA custom values to set while the profile is in use: `command` is `[channel, id]`, `value` is 1–29 bytes      |
 | `profiles[].matchScreen` | The keyboard's colour follows the screen while the profile is in use; see [screen-colour.md](screen-colour.md) |
+| `macros`                 | The macro library: macros that any profile can play by name                                                    |
 | `screen`                 | How profiles that match the screen follow it; see [screen-colour.md](screen-colour.md)                         |
 
 Missing fields take their defaults, so a hand-written file can be short.
@@ -118,7 +120,8 @@ step.
 
 ## Bindings
 
-A binding is `{ "trigger", "action", "value" }`.
+A binding, or hotkey, is `{ "trigger", "action", "value", "enabled" }`. One that is not enabled is
+kept and checked, but does nothing. `enabled` may be left out for one that is.
 
 ### Triggers
 
@@ -139,15 +142,17 @@ A trigger is a key, optionally with modifiers: `CAPS`, `F13`, `Ctrl+Shift+F1`, `
     `Cmd`;
   - matching is exact: `Ctrl+F1` does not fire while Shift is also held;
   - left and right modifiers are not told apart.
-- **Duplicates:** a trigger may appear only once per profile.
+- **Duplicates:** a trigger may appear only once per profile, not counting bindings that are off.
 
 ### Actions
 
-| Action  | Value          | Effect                                                                                  |
-| ------- | -------------- | --------------------------------------------------------------------------------------- |
-| `remap` | A key name     | The key acts as that key: down, repeat and up follow the physical key                   |
-| `macro` | Macro text     | Plays the macro once per press; the key itself is swallowed                             |
-| `run`   | A command line | Starts it without waiting: `cmd /C` with no console window on Windows, `sh -c` on Linux |
+| Action   | Value                              | Effect                                                                                  |
+| -------- | ---------------------------------- | --------------------------------------------------------------------------------------- |
+| `remap`  | A key name                         | The key acts as that key: down, repeat and up follow the physical key                   |
+| `macro`  | Macro text                         | Plays the macro once per press; the key itself is swallowed                             |
+| `run`    | A command line                     | Starts it without waiting: `cmd /C` with no console window on Windows, `sh -c` on Linux |
+| `play`   | The name of a macro in the library | Plays that macro, as `macro` does                                                       |
+| `toggle` | `rgb` or `plugin:<id>`             | Turns [every light](architecture.md#lights) or a [plugin](plugins.md) off or back on    |
 
 ### Macro text
 
@@ -198,7 +203,7 @@ comes up. The key is then:
 
 - Remaps, keys and text are sent immediately from the key handler, so they keep their order with
   other typing.
-- Macros that wait and commands go to a worker thread, which runs them in order.
+- Macros that wait, commands and toggles go to a worker thread, which runs them in order.
 
 ## Lighting
 
@@ -242,6 +247,17 @@ comes up. The key is then:
   - Caps Lock and Num Lock lights may stop updating while the keyboard is taken over. This is not
     yet checked on hardware.
 
+## Hotkeys tab
+
+Also only in the desktop app. It shows the same settings from the side of the keys:
+
+- **Hotkeys:** the bindings of every profile in one list, with a search box. Each can be turned off
+  without losing it. A note says when keys are used twice in a profile, which cannot be saved, and
+  when an app's hotkey stands in for the default profile's.
+- **Macro library:** macros kept on the computer, as many and as long as needed. _Record_ adds keys
+  as they are typed. Renaming a macro renames it in every hotkey that plays it.
+- **Saving:** hotkeys, macros and profiles are saved together, from either tab.
+
 ## Profiles tab
 
 The tab is only in the desktop app, and its state lives as long as the app, so switching tabs keeps
@@ -256,7 +272,7 @@ unsaved edits.
 - **Editor:**
   - name;
   - apps, added from recent apps or typed;
-  - key rows, each with a trigger, an action and its value;
+  - key rows, each with an on/off box, a trigger, an action and its value;
   - lighting, with _Use current lighting_, _Clear lighting_ and _Match the screen's colour_.
 
   A second profile without apps is flagged until it gets an app.
@@ -281,6 +297,7 @@ Errors name the place at fault, so they can be shown as they are:
 | `profile "Code": binding "F1": unknown key "nope"`                            | Remap target or macro key not recognised |
 | `profile "Code": binding "F1": the command is empty`                          | `run` without a command                  |
 | `profile "Code": binding "F1": waits must be 1 to 60000 ms`                   | Macro wait out of range                  |
+| `profile "Code": binding "F1": there is no macro called "Hi"`                 | `play` with an unknown name              |
 | `profile "Code": lighting needs a [channel, id] command and 1-29 value bytes` | Malformed lighting entry                 |
 | `"A" and "B" both have no apps; add the apps each one is for`                 | Two default profiles                     |
 | `"code" is in both "A" and "B"`                                               | An app in two profiles                   |

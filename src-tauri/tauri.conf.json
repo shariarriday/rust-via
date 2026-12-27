@@ -39,12 +39,14 @@
     "shortDescription": "Configurator and background companion for VIA keyboards",
     "linux": {
       "deb": {
+        "recommends": ["pulseaudio-utils"],
         "files": {
           "/usr/lib/udev/rules.d/70-rust-via.rules": "../udev/70-rust-via.rules"
         },
         "postInstallScript": "linux/postinst.sh"
       },
       "rpm": {
+        "recommends": ["pulseaudio-utils"],
         "files": {
           "/usr/lib/udev/rules.d/70-rust-via.rules": "../udev/70-rust-via.rules"
         },

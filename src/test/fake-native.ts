@@ -1,6 +1,6 @@
 import type { SimulatedKeyboard } from '$lib/device/simulated-keyboard';
 import type { Native, NativeKeyboardInfo } from '$lib/native';
-import { sampleUsage, type UsageSettings } from '$lib/lighting/usage';
+import { DemoPlugins } from '$lib/plugins/demo';
 import {
   DEFAULT_SCREEN,
   type DisplayInfo,
@@ -8,22 +8,36 @@ import {
   type ProfilesStatus,
 } from '$lib/profiles/model';
 
-/** The desktop app's Rust core, with a simulated keyboard that can be plugged in and out. */
-export class FakeNative implements Native {
-  usage = sampleUsage();
-  async usageStatus() {
-    return structuredClone(this.usage);
+interface Plugged {
+  readonly info: NativeKeyboardInfo;
+  readonly keyboard: SimulatedKeyboard;
+}
+
+/** Calls every listener with the same event. */
+class Listeners<T> {
+  private readonly all = new Set<(payload: T) => void>();
+
+  readonly add = async (listener: (payload: T) => void) => {
+    this.all.add(listener);
+    return () => this.all.delete(listener);
+  };
+
+  emit(payload: T): void {
+    for (const listener of this.all) listener(payload);
   }
-  async saveUsage(settings: UsageSettings) {
-    this.failIfAsked();
-    this.usage.settings = structuredClone(settings);
-  }
-  private current: { info: NativeKeyboardInfo; keyboard: SimulatedKeyboard } | null = null;
-  private readonly listeners = new Set<(info: NativeKeyboardInfo | null) => void>();
-  private readonly statusListeners = new Set<(status: ProfilesStatus) => void>();
+}
+
+/** The desktop app's Rust core, with simulated keyboards that can be plugged in and out. */
+export class FakeNative extends DemoPlugins implements Native {
+  private current: Plugged | null = null;
+  private plugged: Plugged[] = [];
+  private readonly keyboardChanged = new Listeners<NativeKeyboardInfo | null>();
+  private readonly keyboardsChanged = new Listeners<NativeKeyboardInfo[]>();
+  private readonly statusChanged = new Listeners<ProfilesStatus>();
   profiles: ProfilesConfig = {
     paused: false,
     profiles: [{ name: 'Default', apps: [], bindings: [], lighting: [], matchScreen: false }],
+    macros: [],
     screen: structuredClone(DEFAULT_SCREEN),
   };
   displays: DisplayInfo[] = [
@@ -41,34 +55,47 @@ export class FakeNative implements Native {
     recentApps: ['Code.exe', 'firefox'],
     problems: [],
   };
-  /** Makes the next save or pause fail with this message, as the Rust core does for invalid profiles. */
+  /** Makes the next change fail with this message, as the Rust core does for invalid settings. */
   rejectSave: string | null = null;
 
+  readonly onKeyboardChanged = this.keyboardChanged.add;
+  readonly onKeyboardsChanged = this.keyboardsChanged.add;
+  readonly onProfilesStatus = this.statusChanged.add;
+
+  /** Plugs a keyboard in. The first one is used until another is chosen. */
   plug(keyboard: SimulatedKeyboard, name = keyboard.productName): NativeKeyboardInfo {
-    const info = {
-      path: `fake:${keyboard.vendorId}:${keyboard.productId}`,
-      vendorId: keyboard.vendorId,
-      productId: keyboard.productId,
-      name,
-    };
-    this.current = { info, keyboard };
+    const { vendorId, productId } = keyboard;
+    const info = { path: `fake:${vendorId}:${productId}`, vendorId, productId, name };
+    const plugged = { info, keyboard };
     void keyboard.open();
-    for (const listener of this.listeners) listener(info);
+    this.plugged.push(plugged);
+    this.use(this.current ?? plugged);
     return info;
   }
 
+  /** Unplugs the keyboard in use. */
   unplug(): void {
-    this.current = null;
-    for (const listener of this.listeners) listener(null);
+    this.plugged = this.plugged.filter((plugged) => plugged !== this.current);
+    this.use(this.plugged[0] ?? null);
   }
 
   async keyboard(): Promise<NativeKeyboardInfo | null> {
     return this.current?.info ?? null;
   }
 
-  async onKeyboardChanged(listener: (info: NativeKeyboardInfo | null) => void) {
-    this.listeners.add(listener);
-    return () => this.listeners.delete(listener);
+  async keyboards(): Promise<NativeKeyboardInfo[]> {
+    return this.plugged.map(({ info }) => info);
+  }
+
+  async chooseKeyboard({ path }: NativeKeyboardInfo): Promise<void> {
+    this.failIfAsked();
+    this.use(this.plugged.find(({ info }) => info.path === path) ?? this.current);
+  }
+
+  private use(plugged: Plugged | null): void {
+    this.current = plugged;
+    this.keyboardsChanged.emit(this.plugged.map(({ info }) => info));
+    this.keyboardChanged.emit(plugged?.info ?? null);
   }
 
   async getProfiles(): Promise<ProfilesConfig> {
@@ -90,26 +117,35 @@ export class FakeNative implements Native {
     return { ...this.status };
   }
 
-  async onProfilesStatus(listener: (status: ProfilesStatus) => void) {
-    this.statusListeners.add(listener);
-    return () => this.statusListeners.delete(listener);
+  /** Changes the status, as the Rust core does when another app comes to the front. */
+  setStatus(change: Partial<ProfilesStatus>): void {
+    this.status = { ...this.status, ...change };
+    this.statusChanged.emit({ ...this.status });
+  }
+
+  override async configurePlugin(id: string, settings: object): Promise<void> {
+    this.failIfAsked();
+    return super.configurePlugin(id, settings);
+  }
+
+  override async turnLightsOff(off: boolean): Promise<void> {
+    this.failIfAsked();
+    return super.turnLightsOff(off);
+  }
+
+  override async pluginsFolder(): Promise<string> {
+    return '/home/me/.config/rust-via/plugins';
+  }
+
+  override async screenDisplays(): Promise<DisplayInfo[]> {
+    if (this.displaysError) throw this.displaysError;
+    return structuredClone(this.displays);
   }
 
   private failIfAsked(): void {
     const problem = this.rejectSave;
     this.rejectSave = null;
     if (problem) throw problem;
-  }
-
-  async screenDisplays(): Promise<DisplayInfo[]> {
-    if (this.displaysError) throw this.displaysError;
-    return structuredClone(this.displays);
-  }
-
-  /** Changes the status, as the Rust core does when another app comes to the front. */
-  setStatus(change: Partial<ProfilesStatus>): void {
-    this.status = { ...this.status, ...change };
-    for (const listener of this.statusListeners) listener({ ...this.status });
   }
 
   async viaRequest(command: Uint8Array): Promise<Uint8Array> {

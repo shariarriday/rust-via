@@ -1,6 +1,7 @@
 # Screen colour
 
-Feature 2: the keyboard's backlight follows what is on screen. It is part of per-app profiles
+Feature 2: the keyboard's backlight follows what is on screen, in one colour. For a light bar that
+continues the edge of the screen, see the ambient [plugin](plugins.md#built-in-plugins). It is part of per-app profiles
 ([profiles.md](profiles.md)): a profile can match the screen, and the shared settings say how.
 
 | Part                   | Code                                                                   |
@@ -83,12 +84,15 @@ Every `1 / rate` seconds, while some profile follows the screen:
    than 4%, the last colour is kept, so dark scenes do not turn the keyboard white.
 4. **Ease:** `new = old × smoothing + target × (1 − smoothing)`.
 5. **Show it:**
-   - convert to HSV and scale saturation by `saturation`, capped at full;
+   - scale saturation by `saturation`, capped at full;
+   - convert from the screen's scale to the LEDs' (power 2.2, `color::to_led`): screens dim colours
+     that LEDs would show too bright and too pale;
+   - convert to HSV;
    - send the `solid` effect, then `color` as `[hue × 256 / 360, saturation × 255]`;
    - with `followBrightness`, also send `brightness` as `value × 255`.
 
 The resulting settings are laid over the profile's fixed lighting, and go through the same
-`Lighting` code as profile lighting:
+[Lights](architecture.md#lights) as profile lighting:
 
 - **Set, not saved:** values are set with VIA `set_value` and never saved, so nothing wears the
   keyboard's memory.
@@ -111,9 +115,8 @@ The _Screen colour_ card also shows why displays could not be listed.
 
 ## Limits
 
-- **One colour:** the whole keyboard shows one colour. Matching zones of the screen to zones of the
-  keyboard needs per-key colours, which VIA does not offer. Weikav's channel 0 commands may, once
-  checked on hardware (see [via-protocol.md](via-protocol.md#what-is-known)).
+- **One colour:** the keys show one colour. Matching zones of the screen to zones of the keys needs
+  per-key colours, which VIA does not offer.
 - **Protected content:** DRM-protected video and some exclusive full-screen games read as black,
   so the colour holds, or dims when brightness follows the screen.
 - **Cost on Windows:** GDI reads the composed desktop, which costs more on very large displays.

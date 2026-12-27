@@ -2,12 +2,12 @@
   import Icon from '../common/Icon.svelte';
   import LightBarShortcuts from './LightBarShortcuts.svelte';
   import type { MenuControl } from '$lib/definition/menus';
-  import type { LightBarInfo } from '$lib/device/extras';
+  import type { LightBarModel } from '$lib/device/model';
   import { BAR_MODES } from '$lib/device/light-bar';
   import type { KeyboardController } from '$lib/state/keyboard-controller.svelte';
 
   interface Props {
-    info: LightBarInfo;
+    info: LightBarModel;
     controller: KeyboardController;
     matrix: MenuControl | undefined;
     effect: number | undefined;

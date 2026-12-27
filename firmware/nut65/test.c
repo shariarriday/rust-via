@@ -16,6 +16,8 @@ static void rgb_matrix_set_color(int led, uint8_t r, uint8_t g, uint8_t b) {
     pixels[led - 71][1] = g;
     pixels[led - 71][2] = b;
 }
+typedef struct { uint8_t g, r, b; } LED_TYPE;
+LED_TYPE rgb_matrix_ws2812_array[RGB_MATRIX_LED_COUNT];
 static struct { uint8_t rgb_light_mode, rl_val, hs_music_cut; } confinfo;
 static bool music_cut_flag, rgblight_cut_flag, pin;
 static int saves, brightness;
@@ -26,7 +28,61 @@ static void gpio_write_pin_low(int p) { assert(p == HS_MUSIC_CUT_PIN); pin = fal
 
 #include "light_bar.h"
 
+static void draws_colors(void) {
+    uint8_t probe[32] = {8, 0x4c, 0x53};
+    nut65_bar_command(probe, sizeof probe);
+    assert(probe[0] == 8 && probe[3] == 'R' && probe[4] == 'V' && probe[5] == 1 && probe[6] == 8);
+
+    // Red to blue, with green in the middle.
+    uint8_t frame[32] = {7, 0x4c, 0x53, 'R', 'V', 1, 3, 255, 0, 0, 0, 255, 0, 0, 0, 255};
+    nut65_bar_command(frame, sizeof frame);
+    nut65_bar_overlay();
+    assert(pixels[0][0] == 55 && pixels[0][1] == 0 && pixels[0][2] == 0);
+    assert(pixels[20][0] > 20 && pixels[20][1] > 20 && pixels[20][2] == 0);
+    assert(pixels[39][1] > 50 && pixels[40][1] > 50);
+    assert(pixels[79][0] == 0 && pixels[79][1] == 0 && pixels[79][2] == 55);
+
+    // One colour fills the bar, and eight fit in one report.
+    frame[6] = 1;
+    nut65_bar_command(frame, sizeof frame);
+    nut65_bar_overlay();
+    for (int i = 0; i < 80; i++) assert(pixels[i][0] == 55 && pixels[i][2] == 0);
+    frame[6] = 8;
+    for (int i = 7; i < 31; i++) frame[i] = 255;
+    nut65_bar_command(frame, 31);
+    assert(frame[0] == 7 && bar_count == 8);
+    nut65_bar_overlay();
+    for (int i = 0; i < 80; i++) assert(pixels[i][1] == 55);
+    nut65_bar_command(frame, 30);
+    assert(frame[0] == id_unhandled && bar_count == 8);
+    frame[0] = 7;
+    frame[6] = 9;
+    nut65_bar_command(frame, sizeof frame);
+    assert(frame[0] == id_unhandled);
+
+    now += 6000;
+    nut65_bar_tick();
+    assert(!bar_count && saves == 0);
+}
+
+static void reads_leds(void) {
+    for (int i = 0; i < RGB_MATRIX_LED_COUNT; i++) rgb_matrix_ws2812_array[i] = (LED_TYPE){.r = i, .g = 1, .b = 2};
+    uint8_t get[32] = {8, 0x4c, 0x4c, 64};
+    nut65_bar_command(get, sizeof get);
+    assert(get[0] == 8 && get[3] == 64 && get[4] == 'R' && get[5] == 'V' && get[6] == 1 && get[7] == 8);
+    assert(get[8] == 64 && get[9] == 1 && get[10] == 2 && get[29] == 71);
+    uint8_t end[32] = {8, 0x4c, 0x4c, 144};
+    nut65_bar_command(end, sizeof end);
+    assert(end[7] == 7 && end[8] == 144 && end[26] == 150);
+    uint8_t beyond[32] = {8, 0x4c, 0x4c, 151};
+    nut65_bar_command(beyond, sizeof beyond);
+    assert(beyond[0] == id_unhandled);
+}
+
 int main(void) {
+    draws_colors();
+    reads_leds();
+    now = 0;
     uint8_t get[32] = {8, 0x4c, 0x42};
     uint8_t set[32] = {7, 0x4c, 0x42, 'R', 'V', 1, 9, 3, 1};
     uint8_t save[32] = {9, 0x4c};
@@ -58,14 +114,14 @@ int main(void) {
     assert(pixels[9][0] == 0 && pixels[10][0] == 55 && pixels[15][0] == 0);
     now = 6000;
     nut65_bar_tick();
-    assert(pin && !bar_parts && saves == 1);
+    assert(pin && !bar_count && saves == 1);
     nut65_bar_command(frame, sizeof frame);
     frame[6] = 0;
     nut65_bar_command(frame, sizeof frame);
-    assert(!bar_parts && pin && confinfo.hs_music_cut);
+    assert(!bar_count && pin && confinfo.hs_music_cut);
     frame[6] = 2;
     nut65_bar_command(frame, 10);
-    assert(frame[0] == id_unhandled && !bar_parts);
+    assert(frame[0] == id_unhandled && !bar_count);
     nut65_bar_command(save, sizeof save);
     assert(saves == 1);
 

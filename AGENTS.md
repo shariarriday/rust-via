@@ -6,7 +6,7 @@ in [spec/](spec/README.md); keep it in step with the code.
 rust-via is a desktop app for VIA keyboards, starting with the Weikav NUT65. It is a Tauri app:
 
 - a Rust core in `src-tauri/` talks to the keyboard over raw HID and runs per-app profiles in the
-  background;
+  background, and plugins that draw on its lights;
 - a Svelte 5 + TypeScript UI in `src/` configures the keyboard.
 
 It targets Windows and Linux. It should stay easy to extend to other VIA keyboards.
@@ -54,20 +54,28 @@ for Windows, prefix commands with `MSYS_NO_PATHCONV=1` so container paths are no
 
 ## Where things are
 
-| Path                     | What                                                                 |
-| ------------------------ | -------------------------------------------------------------------- |
-| `src-tauri/src/`         | Rust core: HID, profile engine, background service, tray             |
-| `src-tauri/src/platform` | Windows keyboard hook and input; Linux evdev, uinput and X11         |
-| `src/lib/via`            | VIA protocol client in TypeScript                                    |
-| `src/lib/definition`     | VIA definition parsing, layouts, menus; built-in definitions         |
-| `src/lib/keycodes`       | QMK keycode names and encoding for both keycode generations          |
-| `src/lib/state`          | UI state: keyboard controller, profiles store, toasts, confirmations |
-| `src/lib/native`         | Bridge to the Rust core (Tauri commands and events)                  |
-| `src/components`         | Svelte components, one folder per tab                                |
-| `src/test`               | Test helpers: simulated keyboard fixtures, `FakeNative`              |
-| `e2e/`                   | Playwright tests against the browser build                           |
-| `udev/`                  | Linux udev rule shipped in the deb and rpm packages                  |
-| `spec/`                  | What is implemented, and how                                         |
+| Path                     | What                                                                    |
+| ------------------------ | ----------------------------------------------------------------------- |
+| `src-tauri/src/`         | Rust core: profile engine, background service, tray                     |
+| `src-tauri/src/device`   | HID, and a driver for each keyboard that needs one                      |
+| `src-tauri/src/lighting` | Who gets the lights; the only code that sends lighting to the keyboard  |
+| `src-tauri/src/plugins`  | Plugins: progress, limits, music, temperatures, ambient light, programs |
+| `src-tauri/src/platform` | Windows and Linux: keys, screen, sound, sensors, what is under way      |
+| `src/lib/via`            | VIA protocol client in TypeScript                                       |
+| `src/lib/definition`     | VIA definition parsing, layouts, menus; built-in definitions            |
+| `src/lib/device`         | What is special about a keyboard model; the simulated keyboard          |
+| `src/lib/lighting`       | QMK's effects in TypeScript, and the preview that uses them             |
+| `src/lib/plugins`        | Plugin settings and readings; stand-ins for the demo                    |
+| `src/lib/keycodes`       | QMK keycode names and encoding for both keycode generations             |
+| `src/lib/state`          | UI state: keyboard controller, profiles, plugins, toasts, confirmations |
+| `src/lib/native`         | Bridge to the Rust core (Tauri commands and events)                     |
+| `src/components`         | Svelte components, one folder per tab                                   |
+| `src/test`               | Test helpers: simulated keyboard fixtures, `FakeNative`                 |
+| `e2e/`                   | Playwright tests against the browser build                              |
+| `examples/plugins`       | An external plugin to start from                                        |
+| `firmware/nut65`         | Optional firmware extension: drawing on the light bar, reading the LEDs |
+| `udev/`                  | Linux udev rule shipped in the deb and rpm packages                     |
+| `spec/`                  | What is implemented, and how                                            |
 
 [spec/architecture.md](spec/architecture.md) explains how the pieces fit together.
 
@@ -79,6 +87,9 @@ for Windows, prefix commands with `MSYS_NO_PATHCONV=1` so container paths are no
   `profile "Code": binding "F1": unknown key "nope"`. These messages reach the user unchanged.
 - Shared state is `Arc<Mutex<_>>`, locked through `crate::lock`, which survives poisoning. The
   engine lock is taken for every key press, so hold it briefly and never across I/O.
+- Only `lighting/` changes the keyboard's lighting. Everything else tells `Lights` what it wants.
+- Depend on the traits (`Via`, `Driver`, `Strip`, `Plugin`, `Effect`), not on what implements them.
+  Parts are connected in `main.rs::start` only.
 - The engine (`engine.rs`) is pure logic with unit tests. Platform code only feeds it key events
   and performs the steps it returns.
 - Keys are QMK basic keycodes (`keys::Key`). The table in `keys.rs` maps each one to an evdev
@@ -97,10 +108,17 @@ for Windows, prefix commands with `MSYS_NO_PATHCONV=1` so container paths are no
 
 1. Add its VIA definition JSON to `src/lib/definition/builtin/` and list it in `index.ts`. Users
    can also load a definition at runtime in Settings.
-2. If the keyboard has hardware the definition cannot describe, such as the NUT65 light bar, add
-   it to `src/lib/device/extras.ts`.
-3. Add its vendor and product id to `udev/70-rust-via.rules`, for the hidraw and input lines.
-4. Profile lighting works from the definition's custom menus; nothing else is keyboard-specific.
+2. If the keyboard has more than its definition describes, such as the NUT65 light bar, extend
+   `KeyboardModel` in `src/lib/device/` and list it in `models.ts`.
+3. If the core should use that too, implement `Driver` in `src-tauri/src/device/` and list it in
+   `DRIVERS`.
+4. Add its vendor and product id to `udev/70-rust-via.rules`, for the hidraw and input lines.
+
+Profiles, hotkeys, RGB off and plugins that light the keys work from the definition alone.
+
+## Adding a plugin
+
+See [spec/plugins.md](spec/plugins.md#adding-a-built-in-plugin).
 
 ## Releasing
 

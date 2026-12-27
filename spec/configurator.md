@@ -15,8 +15,9 @@ keyboard's VIA definition, so another VIA keyboard needs only its definition. Co
   for its VIA definition JSON; once added in Settings, the definition is kept in local storage.
 - **Demo:** a simulated NUT65-like keyboard lets anyone try every tab without hardware. In a plain
   browser, where there is no Rust core, only the demo works.
-- **Header:** shows the keyboard, and has buttons to blink its lighting (VIA device indication)
-  and to disconnect.
+- **Header:** shows the keyboard, and has buttons to turn every light off or back on (_RGB off_), to
+  blink its lighting (VIA device indication) and to disconnect. With several keyboards plugged in, a
+  menu there switches between them; the choice is remembered.
 
 ## Tabs
 
@@ -40,16 +41,38 @@ keyboard's VIA definition, so another VIA keyboard needs only its definition. Co
 - **Controls** come from the definition's custom menus: sliders, dropdowns, colour pickers and
   toggles. `showIf` conditions hide controls that do not apply; they go through a small safe
   evaluator, never `eval`.
-- **Preview:** an approximate animation of the current effect, colour and speed.
+- **Preview:** the colours the keyboard shows now, key by key and along the light bar. A line above it
+  says how the app knows:
+  - _Live from the keyboard:_ read from the LEDs, several times a second, where the
+    [firmware](via-protocol.md#reading-the-leds) allows it.
+  - _Calculated like the firmware does:_ the UI runs the same arithmetic as QMK's effects
+    (`src/lib/lighting/qmk`), with this keyboard's LED positions and brightness limit, on the
+    keyboard's own clock (VIA's uptime). It should move in step with the keyboard; that is not yet
+    checked on hardware.
+  - _At rest:_ effects that react to typing show how they look between key presses.
+  - _Approximate:_ six effects are random on the keyboard, so no calculation can match them.
+  - _Lights off._
+
+  Settings changed with the keyboard's own keys show within about a second. LEDs look brighter than
+  the same value on a screen, so the preview converts between the two. What a plugin draws on the
+  bar shows as well.
+
 - **Applying and saving:** a change is sent at once. Rapid changes, such as dragging a slider, are
   coalesced, and the channel is saved to EEPROM about 600 ms after the last change.
 - **NUT65 light bar** shows shared matrix effects and the current shortcuts on the selected
   layer. Assigning a shortcut shows which mapping it will replace and writes one key on confirmation.
   The demo and [compatible firmware](via-protocol.md#the-light-bar) also expose the bar's own mode,
-  brightness and microphone input. The preview approximates the colour and brightness. On stock
-  firmware the separate bar is illustrative because the app cannot read its state.
-- **Usage monitor** previews Claude Code and Codex quotas and task progress on NUT65 boards.
-  It has an explicit save button. See [usage-monitor.md](usage-monitor.md) for setup.
+  brightness and microphone input. On stock firmware the preview leaves the separate bar blank and
+  says so, because the app cannot read its state.
+- **RGB off:** while every light is off, the controls are locked, since saving an edit would save
+  "off" on the keyboard along with it.
+
+### Plugins
+
+What draws on the lights: progress, Claude and Codex limits, music, temperatures, ambient screen
+light and programs of your own. See [plugins.md](plugins.md). Each has a switch, its settings, which
+apply by themselves, and any problem it has. Arrows move it up or down: the first with something to
+show gets the lights.
 
 ### Macros
 
@@ -64,12 +87,12 @@ keyboard's VIA definition, so another VIA keyboard needs only its definition. Co
   you type, and saving is refused while any macro has an error.
 - **Buttons:** _Save_, _Revert_ and _Clear all_.
 
-The desktop app's per-app macros use the same syntax, but run on the computer and allow longer
+The desktop app's own macros use the same syntax, but run on the computer and allow longer
 waits (see [profiles.md](profiles.md)).
 
-### Profiles
+### Hotkeys and Profiles
 
-Only in the desktop app. See [profiles.md](profiles.md#profiles-tab).
+Only in the desktop app. See [profiles.md](profiles.md#hotkeys-tab).
 
 ### Key tester
 

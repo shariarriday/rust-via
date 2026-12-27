@@ -9,11 +9,12 @@
   import { DefinitionRegistry } from '$lib/definition/registry';
   import { tauriNative, type Native, type NativeKeyboardInfo } from '$lib/native';
   import { NativeKeyboard } from '$lib/native/keyboard';
+  import { DemoPlugins } from '$lib/plugins/demo';
   import { ConfirmStore } from '$lib/state/confirm.svelte';
   import { KeyboardController } from '$lib/state/keyboard-controller.svelte';
+  import { PluginsStore } from '$lib/state/plugins.svelte';
   import { ProfilesStore } from '$lib/state/profiles.svelte';
   import { ToastStore } from '$lib/state/toasts.svelte';
-  import { UsageStore } from '$lib/state/usage.svelte';
   import { errorMessage } from '$lib/utils/async';
   import { browserStorage } from '$lib/utils/storage';
 
@@ -30,7 +31,9 @@
   const controller = new KeyboardController({ registry, notify: toasts.push });
   // Lives as long as the app, so unsaved profile edits survive switching tabs.
   const profiles = untrack(() => native && new ProfilesStore(native));
-  const usage = untrack(() => new UsageStore(native));
+  const nativePlugins = untrack(() => native && new PluginsStore(native));
+  const demoPlugins = new PluginsStore(new DemoPlugins());
+  const plugins = $derived(controller.isDemo || !nativePlugins ? demoPlugins : nativePlugins);
 
   // Profiles rest while this window is in front, putting the keyboard's own
   // lighting back: show that, not a profile's lighting read earlier.
@@ -40,50 +43,68 @@
     }
   });
   /** The keyboard plugged in right now, as reported by the Rust core. */
-  let plugged = $state<NativeKeyboardInfo | null>(null);
+  let plugged = $state.raw<NativeKeyboardInfo | null>(null);
+  let keyboards = $state.raw<NativeKeyboardInfo[]>([]);
 
   function connect(info: NativeKeyboardInfo) {
     if (native) void controller.connect(new NativeKeyboard(native, info));
   }
 
-  onMount(() => {
-    const api = native;
-    if (!api) return;
-    let unsubscribe = () => {};
+  async function choose(info: NativeKeyboardInfo) {
+    await controller.flushPendingWrites();
+    await native?.chooseKeyboard(info);
+  }
 
-    const onChange = (info: NativeKeyboardInfo | null) => {
-      const removed = plugged;
-      plugged = info;
-      if (info && controller.connection.status === 'disconnected') connect(info);
-      if (!info && removed) void controller.handleDeviceRemoved(removed);
-    };
-    void api.onKeyboardChanged(onChange).then((stop) => (unsubscribe = stop));
-    void api.keyboard().then((info) => info && !plugged && onChange(info));
-    let stopProfiles = () => {};
-    profiles
-      ?.load()
-      .then((stop) => (stopProfiles = stop))
-      .catch((error) => toasts.push('error', `Could not load profiles: ${errorMessage(error)}`));
+  /** The core uses another keyboard now, or none. */
+  async function onKeyboard(info: NativeKeyboardInfo | null) {
+    const before = plugged;
+    plugged = info;
+    if (info?.path === before?.path) return;
+    if (before) await controller.handleDeviceRemoved(before, { replaced: info !== null });
+    if (info && !controller.isDemo) connect(info);
+  }
+
+  onMount(() => {
+    const stops: (() => void)[] = [];
+    const follow = (what: string, started: Promise<() => void>) =>
+      started
+        .then((stop) => void stops.push(stop))
+        .catch((error) => toasts.push('error', `Could not load ${what}: ${errorMessage(error)}`));
+
+    void follow('the demo', demoPlugins.load());
+    if (native && profiles && nativePlugins) {
+      void follow(
+        'the keyboard',
+        native.onKeyboardChanged((info) => void onKeyboard(info)),
+      );
+      void follow(
+        'the keyboards',
+        native.onKeyboardsChanged((all) => (keyboards = all)),
+      );
+      void native.keyboards().then((all) => (keyboards = all));
+      void native.keyboard().then((info) => !plugged && void onKeyboard(info));
+      void follow('profiles', profiles.load());
+      void follow('plugins', nativePlugins.load());
+    }
 
     return () => {
-      unsubscribe();
-      stopProfiles();
+      for (const stop of stops) stop();
       void controller.disconnect();
     };
   });
 </script>
 
 <div class="app">
-  <AppHeader {controller} {toasts} />
+  <AppHeader {controller} {plugins} {toasts} {keyboards} {plugged} onchoose={choose} />
   <main>
     {#if controller.connection.status === 'ready'}
-      <Workspace {controller} {toasts} {confirm} {registry} {profiles} {usage} />
+      <Workspace {controller} {toasts} {confirm} {registry} {profiles} {plugins} />
     {:else}
       <ConnectScreen {controller} desktop={native !== null} {plugged} onconnect={connect} />
     {/if}
   </main>
   <footer class="muted">
-    Keyboard edits are stored on the keyboard. Profiles and monitor settings stay on this computer.
+    Keyboard edits are stored on the keyboard. Profiles, hotkeys and plugins stay on this computer.
   </footer>
 </div>
 

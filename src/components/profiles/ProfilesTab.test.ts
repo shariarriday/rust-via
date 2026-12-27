@@ -6,6 +6,7 @@ import { BUILTIN_DEFINITIONS } from '$lib/definition/builtin';
 import { DefinitionRegistry } from '$lib/definition/registry';
 import { ConfirmStore } from '$lib/state/confirm.svelte';
 import { KeyboardController } from '$lib/state/keyboard-controller.svelte';
+import { PluginsStore } from '$lib/state/plugins.svelte';
 import { ProfilesStore } from '$lib/state/profiles.svelte';
 import { ToastStore } from '$lib/state/toasts.svelte';
 import { FakeNative } from '../../test/fake-native';
@@ -22,7 +23,8 @@ async function setup(prepare: (native: FakeNative) => void = () => {}) {
   await controller.connect(createDemoKeyboard(), { demo: true });
   const store = new ProfilesStore(native);
   await store.load();
-  render(ProfilesTab, { props: { controller, store, toasts, confirm } });
+  const plugins = new PluginsStore(native);
+  render(ProfilesTab, { props: { controller, store, plugins, toasts, confirm } });
   const toast = () => toasts.items.at(-1)?.message;
   await screen.findByRole('navigation', { name: 'Profiles' });
   return { native, toast, confirm };
@@ -96,7 +98,9 @@ describe('ProfilesTab', () => {
     expect(native.profiles.profiles[1]).toEqual({
       name: 'firefox',
       apps: ['Code.exe'],
-      bindings: [{ trigger: 'Ctrl+Shift+M', action: 'macro', value: 'Hello{KC_ENT}' }],
+      bindings: [
+        { trigger: 'Ctrl+Shift+M', action: 'macro', value: 'Hello{KC_ENT}', enabled: true },
+      ],
       lighting: [],
       matchScreen: false,
     });

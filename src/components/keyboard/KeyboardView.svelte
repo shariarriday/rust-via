@@ -6,19 +6,15 @@
 
   interface Props {
     layout: ResolvedLayout;
-    /** Renders one key, given the key and its position. */
-    key: Snippet<[LayoutKey, KeyBox]>;
+    /** Renders one key, given the key, its position and its place in the layout. */
+    key: Snippet<[LayoutKey, KeyBox, number]>;
     label?: string;
     /** Largest size of one key unit in pixels. */
     maxUnit?: number;
     /** `case` draws the keyboard's body around the keys; `flat` draws keys only. */
     chrome?: 'case' | 'flat';
-    /** CSS background of the light bar along the bottom edge, if the keyboard has one. */
-    lightBar?: string | Snippet | null;
-    /** How the backlight animates; keys opt in by passing `glow` to KeyCap. */
-    animation?: 'none' | 'breathing' | 'rainbow' | 'sparkle';
-    /** Seconds per animation cycle. */
-    period?: number;
+    /** Draws the light bar along the bottom edge, if the keyboard has one. */
+    lightBar?: Snippet;
     /** Purely visual: hidden from assistive technology. */
     decorative?: boolean;
   }
@@ -29,9 +25,7 @@
     label = 'Keyboard',
     maxUnit = 62,
     chrome = 'case',
-    lightBar = null,
-    animation = 'none',
-    period = 6,
+    lightBar,
     decorative = false,
   }: Props = $props();
 
@@ -44,24 +38,20 @@
   <div
     class="case"
     class:flat={chrome === 'flat'}
-    class:has-bar={lightBar !== null}
-    style="--unit:{unit}px;--period:{period}s"
+    class:has-bar={lightBar !== undefined}
+    style="--unit:{unit}px"
   >
     <div
-      class="board anim-{animation}"
+      class="board"
       role={decorative ? undefined : 'group'}
       aria-label={decorative ? undefined : label}
       style="width:{layout.width * unit}px;height:{layout.height * unit}px"
     >
-      {#each layout.keys as k (k.index)}
-        {@render key(k, keyBox(k, unit))}
+      {#each layout.keys as k, index (k.index)}
+        {@render key(k, keyBox(k, unit), index)}
       {/each}
     </div>
-    {#if typeof lightBar === 'function'}
-      <div class="lightbar meter">{@render lightBar()}</div>
-    {:else if lightBar !== null}
-      <div class="lightbar" style="--bar:{lightBar}"></div>
-    {/if}
+    {#if lightBar}<div class="lightbar">{@render lightBar()}</div>{/if}
   </div>
 </div>
 
@@ -118,69 +108,5 @@
     width: 84%;
     height: max(4px, calc(var(--unit) * 0.09));
     transform: translateX(-50%);
-    border-radius: 999px;
-    background: var(--bar);
-    background-size: 200% 100%;
-    animation: bar-flow 8s linear infinite;
-  }
-
-  .meter {
-    animation: none;
-  }
-
-  .lightbar:not(.meter)::after {
-    content: '';
-    position: absolute;
-    inset: -3px -4px;
-    z-index: -1;
-    border-radius: inherit;
-    background: inherit;
-    filter: blur(calc(var(--unit) * 0.2));
-    opacity: 0.85;
-  }
-
-  .anim-rainbow {
-    animation: hue-spin var(--period) linear infinite;
-  }
-
-  .anim-breathing :global(.halo) {
-    animation: breathe var(--period) ease-in-out infinite;
-  }
-
-  .anim-sparkle :global(.halo) {
-    animation: twinkle var(--period) ease-in-out infinite;
-    animation-delay: var(--delay, 0s);
-  }
-
-  @keyframes hue-spin {
-    to {
-      filter: hue-rotate(360deg);
-    }
-  }
-
-  @keyframes breathe {
-    0%,
-    100% {
-      opacity: 0.12;
-    }
-    50% {
-      opacity: 1;
-    }
-  }
-
-  @keyframes twinkle {
-    0%,
-    100% {
-      opacity: 0.08;
-    }
-    50% {
-      opacity: 1;
-    }
-  }
-
-  @keyframes bar-flow {
-    to {
-      background-position: 200% 0;
-    }
   }
 </style>

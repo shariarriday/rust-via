@@ -8,25 +8,29 @@ use tauri::{AppHandle, Manager, Wry};
 use tauri_plugin_autostart::ManagerExt;
 
 use crate::background::Background;
+use crate::commands::{set_lights_off, set_paused};
+use crate::lighting::Lights;
 
-/// The "Pause profiles" menu item, kept to show changes made elsewhere.
-struct PauseItem(CheckMenuItem<Wry>);
+/// Menu items kept to show changes made elsewhere.
+struct Items {
+    pause: CheckMenuItem<Wry>,
+    lights_off: CheckMenuItem<Wry>,
+}
 
 pub fn create(app: &AppHandle) -> tauri::Result<()> {
     let paused = app.state::<Arc<Background>>().config().paused;
-    let pause = CheckMenuItem::with_id(app, "pause", "Pause profiles", true, paused, None::<&str>)?;
-    let autostart = CheckMenuItem::with_id(
-        app,
-        "autostart",
-        "Start at login",
-        true,
-        app.autolaunch().is_enabled().unwrap_or(false),
-        None::<&str>,
-    )?;
+    let off = app.state::<Arc<Lights>>().is_off();
+    let login = app.autolaunch().is_enabled().unwrap_or(false);
+    let check =
+        |id, text, checked| CheckMenuItem::with_id(app, id, text, true, checked, None::<&str>);
+    let lights_off = check("lights-off", "Turn off RGB", off)?;
+    let pause = check("pause", "Pause profiles and plugins", paused)?;
+    let autostart = check("autostart", "Start at login", login)?;
     let menu = Menu::with_items(
         app,
         &[
             &MenuItem::with_id(app, "open", "Open rust-via", true, None::<&str>)?,
+            &lights_off,
             &pause,
             &autostart,
             &PredefinedMenuItem::separator(app)?,
@@ -42,8 +46,14 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
             "open" => crate::show_main_window(app),
             "pause" => {
                 let paused = !app.state::<Arc<Background>>().config().paused;
-                if crate::set_paused(app, paused).is_err() {
+                if set_paused(app, paused).is_err() {
                     show_paused(app, !paused);
+                }
+            }
+            "lights-off" => {
+                let off = !app.state::<Arc<Lights>>().is_off();
+                if set_lights_off(app, off).is_err() {
+                    show_lights_off(app, !off);
                 }
             }
             "autostart" => {
@@ -74,12 +84,18 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
         tray = tray.icon(icon.clone());
     }
     tray.build(app)?;
-    app.manage(PauseItem(pause));
+    app.manage(Items { pause, lights_off });
     Ok(())
 }
 
 pub fn show_paused(app: &AppHandle, paused: bool) {
-    if let Some(item) = app.try_state::<PauseItem>() {
-        let _ = item.0.set_checked(paused);
+    if let Some(items) = app.try_state::<Items>() {
+        let _ = items.pause.set_checked(paused);
+    }
+}
+
+pub fn show_lights_off(app: &AppHandle, off: bool) {
+    if let Some(items) = app.try_state::<Items>() {
+        let _ = items.lights_off.set_checked(off);
     }
 }

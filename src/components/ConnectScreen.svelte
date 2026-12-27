@@ -1,11 +1,14 @@
 <script lang="ts">
   import Icon from './common/Icon.svelte';
+  import LightStrip from './lighting/LightStrip.svelte';
   import KeyboardView from './keyboard/KeyboardView.svelte';
   import KeyCap from './keyboard/KeyCap.svelte';
   import { NUT65_DEFINITION } from '$lib/definition/builtin';
   import { resolveLayout } from '$lib/definition/layout';
   import { createDemoKeyboard } from '$lib/device/demo';
-  import { previewKeyColor, type LightingPreview } from '$lib/lighting/preview';
+  import { modelOf } from '$lib/device/models';
+  import { barColors, keyColors, type LightingState } from '$lib/lighting/preview';
+  import { effectNamed } from '$lib/lighting/qmk/effects';
   import type { NativeKeyboardInfo } from '$lib/native';
   import type { KeyboardController } from '$lib/state/keyboard-controller.svelte';
   import { errorMessage } from '$lib/utils/async';
@@ -28,17 +31,25 @@
   const busy = $derived(connection.status === 'connecting');
 
   // A slowly cycling rainbow, for the illustration.
-  const SHOWCASE: LightingPreview = {
+  const SHOWCASE: LightingState = {
     effectName: 'Cycle Left Right',
-    pattern: 'rainbow',
-    animation: 'rainbow',
-    hue: 0,
-    saturation: 230,
-    intensity: 0.75,
-    period: 14,
+    effect: effectNamed('Cycle Left Right'),
+    settings: { h: 0, s: 215, v: 110, speed: 20 },
   };
   const showcase = resolveLayout(NUT65_DEFINITION.keys);
-  const LIGHT_BAR = 'linear-gradient(90deg, #ff5f7e, #ffb457, #3fe0b0, #6f8cff, #ff5f7e)';
+  const model = modelOf(NUT65_DEFINITION.vendorId, NUT65_DEFINITION.productId);
+  let now = $state(0);
+  const glow = $derived(keyColors(SHOWCASE, showcase, model, now));
+  const bar = $derived(
+    model.lightBar && barColors(SHOWCASE, model.lightBar, { bar: null, shared: true, ms: now }),
+  );
+
+  // Rests while connecting, which must not wait for an illustration.
+  $effect(() => {
+    if (busy || globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return;
+    const timer = setInterval(() => (now = performance.now()), 50);
+    return () => clearInterval(timer);
+  });
 
   function tryDemo() {
     void controller.connect(createDemoKeyboard(), { demo: true });
@@ -125,17 +136,11 @@
     </div>
 
     <div class="showcase">
-      <KeyboardView
-        layout={showcase}
-        decorative
-        maxUnit={34}
-        animation="rainbow"
-        period={SHOWCASE.period}
-        lightBar={LIGHT_BAR}
-      >
-        {#snippet key(k, box)}
-          <KeyCap {box} main="" glow={previewKeyColor(SHOWCASE, k, showcase.width)} />
+      <KeyboardView layout={showcase} decorative maxUnit={34}>
+        {#snippet key(_, box, index)}
+          <KeyCap {box} main="" glow={glow[index] ?? null} />
         {/snippet}
+        {#snippet lightBar()}<LightStrip colors={bar} />{/snippet}
       </KeyboardView>
     </div>
   </div>

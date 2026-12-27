@@ -1,13 +1,18 @@
 import type { CustomKeycodeDef } from '$lib/definition/types';
 import type { KeycodeCodec } from '$lib/keycodes/codec';
 import type { ViaClient } from '$lib/via/client';
+import type { Rgb } from '$lib/utils/color';
 import { ProtocolVersion } from '$lib/via/constants';
 import type { Keymap } from '$lib/via/keymap';
-import { deviceExtras, type LightBarInfo } from './extras';
+import type { LightBarModel } from './model';
+import { modelOf } from './models';
 
 // The optional firmware extension uses a separate channel so saving the bar
 // never persists the matrix colour of a running profile.
 export const BAR_COMMAND = [0x4c, 0x42] as const;
+export const LEDS_COMMAND = [0x4c, 0x4c] as const;
+/** LED colours that fit in one report. */
+export const LEDS_PER_REPORT = 8;
 const SIGNATURE = [0x52, 0x56, 1];
 export const BAR_MODES = [
   'Rainbow wave',
@@ -51,7 +56,7 @@ export async function readBar(
   productId: number,
 ): Promise<LightBar | null> {
   if (
-    !deviceExtras(vendorId, productId).lightBar ||
+    !modelOf(vendorId, productId).lightBar ||
     client.protocolVersion < ProtocolVersion.CustomChannels
   )
     return null;
@@ -67,7 +72,7 @@ export async function readBar(
 }
 
 export function barActions(
-  info: LightBarInfo,
+  info: LightBarModel,
   custom: readonly CustomKeycodeDef[],
   codec: KeycodeCodec,
   keymap: Keymap,
@@ -96,13 +101,22 @@ export function barActions(
   return actions;
 }
 
-const RAINBOW_BAR = 'linear-gradient(90deg, #ff5f7e, #ffb457, #3fe0b0, #6f8cff, #ff5f7e)';
-
-export function barBackground(bar: LightBar | null): string {
-  if (!bar || bar.music) return RAINBOW_BAR;
-  if (bar.mode === 12) return 'transparent';
-  const colours = ['#f33', '#ff7c22', '#ffdf33', '#3f6', '#3ff', '#47f', '#d4f', '#fff'];
-  const colour = colours[bar.mode - 4] ?? RAINBOW_BAR;
-  const shade = `rgb(0 0 0 / ${(4 - bar.brightness) * 0.18})`;
-  return `linear-gradient(${shade}, ${shade}), ${colour}`;
+/**
+ * What `count` LEDs show at this moment, whoever lit them, or null on firmware
+ * that cannot tell. Values are brightnesses, not screen colours: see `toScreen`.
+ */
+export async function readLeds(client: ViaClient, count: number): Promise<Rgb[] | null> {
+  const leds: Rgb[] = [];
+  while (leds.length < count) {
+    const bytes = await client.getCustomValue(
+      [...LEDS_COMMAND, leds.length],
+      SIGNATURE.length + 1 + LEDS_PER_REPORT * 3,
+    );
+    const [found = 0, ...colors] = bytes.slice(SIGNATURE.length);
+    if (!SIGNATURE.every((byte, i) => bytes[i] === byte) || found < 1) return null;
+    for (let i = 0; i < Math.min(found, LEDS_PER_REPORT) * 3; i += 3) {
+      leds.push({ r: colors[i] ?? 0, g: colors[i + 1] ?? 0, b: colors[i + 2] ?? 0 });
+    }
+  }
+  return leds;
 }

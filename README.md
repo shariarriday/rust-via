@@ -6,10 +6,17 @@ definition. It is not affiliated with the VIA project.
 
 - **Configure the keyboard:** keymap and layers, macros, lighting and a key tester. The app talks
   to the keyboard over USB. Keyboard configuration works offline.
-- **Per-app profiles:** remap keys, bind shortcuts to macros or commands, and switch the lighting,
-  depending on the app in front.
-- **Always ready:** the app lives in the tray and starts at login, so profiles keep working with the
-  window closed.
+- **Per-app profiles and hotkeys:** remap keys, bind shortcuts to macros or commands, and switch the
+  lighting, depending on the app in front.
+- **Lights that show something:** the progress of a download or a film, Claude and Codex limits,
+  temperatures, the music that is playing or the edge of your screen, and one click to turn every
+  light off.
+- **True colours:** the Lighting tab works out what every LED shows with the firmware's own
+  arithmetic, or reads it from the keyboard where the firmware allows that.
+- **Made to grow:** new light effects are plugins, in any language, and new keyboards are small
+  drivers.
+- **Always ready:** the app lives in the tray and starts at login, so all of this keeps working with
+  the window closed.
 
 ## Install
 
@@ -49,14 +56,19 @@ Each key binding has a trigger and an action. A trigger is a key or a shortcut s
 `Ctrl+Shift+F1` or `CAPS`. You can record it, or type QMK key names (with or without `KC_`) and the
 modifiers `Ctrl`, `Shift`, `Alt` and `Win`. The actions are:
 
-| Action      | Value                                                   | Example      |
-| ----------- | ------------------------------------------------------- | ------------ |
-| Act as key  | A key name                                              | `ESC`        |
-| Type macro  | Text and keys, in the same syntax as keyboard macros    | `Hi{KC_ENT}` |
-| Run command | A command line (run by `cmd` on Windows, `sh` on Linux) | `calc`       |
+| Action           | Value                                                   | Example      |
+| ---------------- | ------------------------------------------------------- | ------------ |
+| Act as key       | A key name                                              | `ESC`        |
+| Type macro       | Text and keys, in the same syntax as keyboard macros    | `Hi{KC_ENT}` |
+| Run command      | A command line (run by `cmd` on Windows, `sh` on Linux) | `calc`       |
+| Play saved macro | A macro from the library in the **Hotkeys** tab         | `Greeting`   |
+| Turn on or off   | Every light, or a plugin                                | `All lights` |
 
 Macro syntax: plain text is typed, `{KC_ENT}` taps a key, `{KC_LCTL,KC_C}` presses a chord,
 `{+KC_LSFT}` and `{-KC_LSFT}` hold and release a key, and `{250}` waits 250 ms.
+
+The **Hotkeys** tab lists the hotkeys of every profile in one place, points out clashes, and keeps a
+library of macros that you can record and use in several profiles.
 
 **Lighting:** set the lighting up in the Lighting tab, then choose _Use current lighting_ in the
 profile. A profile's lighting is applied without saving it to the keyboard. The keyboard's own
@@ -97,23 +109,42 @@ Connect by USB and open **Lighting → Light bar**.
   cycles the bar modes and **Fn + Delete** starts music mode. Press **Fn + Backspace** to leave
   music mode. **Assign a shortcut** lets you put either action on a different key.
 - The demo and keyboards with the [optional firmware extension](firmware/nut65/README.md)
-  also offer **Bar mode**, five brightness levels and a **Music mode** switch. The app never
+  also offer **Bar mode**, five brightness levels and a **Music mode** switch, which uses the
+  keyboard's own microphone. The app never
   installs firmware. Hardware behaviour may vary by firmware revision.
 
-## Claude Code and Codex usage
+## Plugins: progress, limits, temperatures, music and ambient light
 
-Open **Lighting → Usage monitor**. Choose **Claude Code**, **Codex**, **Follow active app**
-or **Split**. Split shows Claude on the left and Codex on the right. Choose a limit and
-**Used** or **Remaining**, or pick **Task progress**. Adjust the warning colours and
-thresholds, then select **Save monitor**. Switch away from rust-via to see the keyboard update.
+Open the **Plugins** tab and turn on what you like. When several are on, the first one in the list
+with something to show gets the lights. The arrows change the order.
 
-Codex quota uses the signed-in Codex CLI on PATH, which may contact OpenAI. For Claude Code
-usage and task activity, expand **Connect Claude Code and Codex**. It shows settings for
-your installed executable. See the [setup guide](spec/usage-monitor.md) for details.
+- **Progress:** the bar fills up with a file copy, a download, an installation, a song or a film.
+  Two at once share it. On Windows this needs Windows 11.
+- **Claude and Codex limits:** how much of your limits is used, Claude on the left and Codex on the
+  right, or the progress of a task. Codex uses the signed-in Codex CLI on PATH, which may contact
+  OpenAI. For Claude Code, expand **Connect Claude Code and Codex** and add the settings it shows.
+  See the [setup guide](spec/usage-monitor.md).
+- **Music light:** the bar moves with what the computer plays. On Linux this needs `parec`, from the
+  package `pulseaudio-utils`.
+- **System monitor:** the lights change from a cool to a hot colour with the temperature, or the
+  load, of your processor and graphics card. You choose both colours and temperatures.
+- **Ambient screen light:** the bar continues the bottom edge of your screen. On Linux this needs
+  X11.
 
-The desktop app can preview readings on stock NUT65 firmware. Physical meters require the
-[updated firmware extension](firmware/nut65/README.md). The demo uses sample data and
-does not connect to either account. Choose **Off** and save to restore normal lighting.
+**Processor temperature on Windows:** Windows does not hand it out. Most PCs need the free
+[LibreHardwareMonitor](https://github.com/LibreHardwareMonitor/LibreHardwareMonitor) running as
+administrator, with _Options > Remote Web Server > Run_ turned on. The graphics card's temperature
+and all loads work without it.
+
+Drawing on the light bar needs the [firmware extension](firmware/nut65/README.md), because the
+keyboard's own firmware keeps the bar to itself. The app never installs firmware. Without it, the
+plugins except the limits can still colour the keys: tick **Light the keys too**.
+
+**RGB off** in the header, in the tray menu or on a hotkey turns every light off, and back on as it
+was. Nothing is saved on the keyboard.
+
+To write a plugin of your own, see [spec/plugins.md](spec/plugins.md) and the
+[example](examples/plugins/clock).
 
 ## Development
 
@@ -130,16 +161,17 @@ docker compose run --rm dev bash  # a shell with Node and Rust
 Rust code is linted for both Linux and Windows inside the container. The installers are built by
 the Release workflow on GitHub.
 
-| Path                                 | What                                                   |
-| ------------------------------------ | ------------------------------------------------------ |
-| `src/`                               | The UI: Svelte 5 and TypeScript                        |
-| `src-tauri/src/device.rs`            | VIA over raw HID, and plugging in and out              |
-| `src-tauri/src/profiles.rs`          | The profiles file and its checks                       |
-| `src-tauri/src/engine.rs`            | What happens to each key press                         |
-| `src-tauri/src/keys.rs`, `macros.rs` | Key names and the macro syntax                         |
-| `src-tauri/src/lighting.rs`          | Profile lighting, and putting the original back        |
-| `src-tauri/src/background.rs`        | Follows the app in front and runs bound keys           |
-| `src-tauri/src/platform/`            | Windows keyboard hook, and Linux evdev, uinput and X11 |
+| Path                                 | What                                                             |
+| ------------------------------------ | ---------------------------------------------------------------- |
+| `src/`                               | The UI: Svelte 5 and TypeScript                                  |
+| `src-tauri/src/device/`              | VIA over raw HID, plugging in and out, and drivers for keyboards |
+| `src-tauri/src/profiles.rs`          | The profiles file and its checks                                 |
+| `src-tauri/src/engine.rs`            | What happens to each key press                                   |
+| `src-tauri/src/keys.rs`, `macros.rs` | Key names and the macro syntax                                   |
+| `src-tauri/src/lighting/`            | Who gets the lights, and putting the original back               |
+| `src-tauri/src/plugins/`             | Plugins, built in and external                                   |
+| `src-tauri/src/background.rs`        | Follows the app in front                                         |
+| `src-tauri/src/platform/`            | Windows keyboard hook, and Linux evdev, uinput and X11; sound    |
 
 ## Releasing
 

@@ -1,0 +1,141 @@
+<script lang="ts">
+  import Icon from '../common/Icon.svelte';
+  import BindingEditor from '../profiles/BindingEditor.svelte';
+  import SaveBar from '../profiles/SaveBar.svelte';
+  import MacroLibrary from './MacroLibrary.svelte';
+  import { listHotkeys, type Hotkey } from '$lib/profiles/hotkeys';
+  import type { ConfirmStore } from '$lib/state/confirm.svelte';
+  import type { PluginsStore } from '$lib/state/plugins.svelte';
+  import type { ProfilesStore } from '$lib/state/profiles.svelte';
+  import type { ToastStore } from '$lib/state/toasts.svelte';
+
+  interface Props {
+    store: ProfilesStore;
+    plugins: PluginsStore;
+    toasts: ToastStore;
+    confirm: ConfirmStore;
+  }
+
+  let { store, plugins, toasts, confirm }: Props = $props();
+  let filter = $state('');
+  let target = $state(0);
+  const hotkeys = $derived(listHotkeys(store.profiles));
+
+  /** A new one, without keys yet, always shows. */
+  function shown({ profile, binding }: Hotkey): boolean {
+    const words = `${profile.name} ${binding.trigger} ${binding.action} ${binding.value}`;
+    return !binding.trigger || words.toLowerCase().includes(filter.trim().toLowerCase());
+  }
+  const visible = $derived(hotkeys.filter(shown));
+</script>
+
+{#if store.loaded}
+  <section class="card" aria-label="Hotkeys">
+    <div class="card-head">
+      <h2><Icon name="hotkeys" /> Hotkeys</h2>
+      <input type="search" aria-label="Find a hotkey" placeholder="Find…" bind:value={filter} />
+      <p>
+        Every hotkey of every profile. They work in the background, on any keyboard, and rest while
+        this window is in front.
+      </p>
+    </div>
+    {#each store.status?.problems ?? [] as problem (problem)}
+      <p class="error-text">{problem}</p>
+    {/each}
+
+    {#each visible as { profile, binding, index, note } (binding)}
+      <div class="hotkey">
+        <span class="chip" title="Profile">{profile.name || 'Unnamed'}</span>
+        <div class="editor">
+          <BindingEditor
+            bind:binding={profile.bindings[index]!}
+            name={binding.trigger || 'without keys'}
+            macros={store.macros}
+            plugins={plugins.plugins}
+            onremove={() => profile.bindings.splice(index, 1)}
+          />
+          {#if note}<p class={note.clash ? 'error-text' : 'muted'}>{note.text}</p>{/if}
+        </div>
+      </div>
+    {:else}
+      <p class="muted">{hotkeys.length ? 'Nothing matches.' : 'No hotkeys yet.'}</p>
+    {/each}
+
+    <div class="add">
+      <select aria-label="Profile of the new hotkey" bind:value={target}>
+        {#each store.profiles as profile, index (index)}
+          <option value={index}>
+            {profile.name || 'Unnamed'}{profile.apps.length ? '' : ' (every app)'}
+          </option>
+        {/each}
+      </select>
+      <button
+        class="btn btn-sm"
+        disabled={!store.profiles.length}
+        onclick={() => store.addBinding(store.profiles[target] ?? store.profiles[0])}
+      >
+        Add hotkey
+      </button>
+    </div>
+  </section>
+
+  <section class="card" aria-label="Macro library">
+    <div class="card-head">
+      <h2><Icon name="macros" /> Macro library</h2>
+      <p>
+        Macros this computer plays, as long and as many as you like. The ones on the Macros tab live
+        on the keyboard and also work on other computers.
+      </p>
+    </div>
+    <MacroLibrary {store} {confirm} />
+  </section>
+
+  <SaveBar {store} {toasts} what="hotkeys" />
+{:else}
+  <p class="muted">Loading hotkeys…</p>
+{/if}
+
+<style>
+  .card-head input {
+    margin-left: auto;
+  }
+
+  .hotkey {
+    display: flex;
+    align-items: start;
+    gap: 0.6rem;
+  }
+
+  .hotkey .chip {
+    margin-top: 0.65rem;
+    max-width: 9rem;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    cursor: default;
+  }
+
+  .editor {
+    flex: 1;
+    min-width: 0;
+  }
+
+  .editor p {
+    margin: 0.25rem 0 0 1.6rem;
+    font-size: 0.85rem;
+  }
+
+  .add {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    margin-top: 1rem;
+  }
+
+  @media (max-width: 760px) {
+    .hotkey {
+      flex-direction: column;
+      gap: 0;
+    }
+  }
+</style>

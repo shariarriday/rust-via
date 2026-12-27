@@ -132,7 +132,7 @@ these commands and the hidden matrix row alone when adjusting the bar.
 
 ### Optional direct control
 
-The [firmware extension](../firmware/nut65/README.md) uses a dedicated custom channel. On the
+The [firmware extension](../firmware/nut65/README.md) uses a dedicated custom channel, `4C`. On the
 NUT65 with VIA 11 or later, the app reads `08 4C 42` when it reads lighting. Only a reply with
 the matching header, signature `52 56 01`, and three valid bytes enables direct control.
 Unknown commands, timeouts and malformed replies leave the stock controls available.
@@ -147,16 +147,28 @@ The extension uses the existing firmware modes and configuration layout. Bar set
 separate from profile lighting and definition-based backups. The simulator implements the same
 reports. Hardware behaviour has not been verified.
 
-### Temporary progress overlay
+### Drawing on the bar
 
-The [usage monitor](usage-monitor.md) probes `08 4C 50` on the NUT65 only. A matching
-`08 4C 50 52 56 01 50` reply confirms version 1 and 80 LEDs. Each connection must pass this
-check before any overlay writes. A different id keeps the older direct-control extension
-usable without advertising the meter.
+The app can draw on the bar for a few seconds at a time, in two shapes. It asks for each once per
+connection, on the NUT65 only, and uses only what answers.
 
-The set report is `07 4C 50 52 56 01 count` followed by up to two groups of four bytes
-`fill red green blue`. Count 0 removes the overlay, 1 uses the whole strip and 2 divides
-it into equal halves. Fill is 0–100 percent or 101 for a moving indicator. The firmware
-scales RGB by the configured bar brightness and paints LEDs 71–150 after the normal effects.
-It temporarily selects the LED input and restores the configured music input on release.
-There is no save command for this overlay.
+| Report (hex)                            | Meaning                                                     |
+| --------------------------------------- | ----------------------------------------------------------- |
+| `08 4C 50`                              | Meters? Answers `08 4C 50 52 56 01 50`: version 1, 80 LEDs  |
+| `07 4C 50 52 56 01 count (fill r g b)…` | One meter over the whole bar, or two halves                 |
+| `08 4C 53`                              | Colours? Answers `08 4C 53 52 56 01 08`: version 1, up to 8 |
+| `07 4C 53 52 56 01 count (r g b)…`      | 1–8 colours from left to right, blended into each other     |
+
+- **Meters:** `fill` is 0–100 percent, or 101 for a light that moves.
+- **Letting go:** count 0 of either shape ends the drawing. So does the firmware by itself six
+  seconds after the last report, even if the app crashes.
+- **Colours** are LED values: the app converts them from screen colours. The firmware scales them by
+  the bar's brightness, and paints LEDs 71–150 after the normal effects.
+- **Microphone:** a drawing takes the LEDs over from the keyboard's music mode, which returns after.
+- **Nothing is saved:** there is no save command for drawings.
+
+### Reading the LEDs
+
+`08 4C 4C first` answers `08 4C 4C first 52 56 01 count (r g b)…` with the colours that `count` LEDs
+show now, up to eight from `first` on. The NUT65 has 151 LEDs, so 19 reports read them all. The
+Lighting tab uses this for its live preview while it is open.

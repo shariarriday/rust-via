@@ -21,11 +21,18 @@ use x11rb::protocol::xproto::{AtomEnum, ConnectionExt, ImageFormat, ImageOrder, 
 use x11rb::rust_connection::RustConnection;
 
 use super::{Area, Display, Problem};
+use crate::color::Rgb;
 use crate::device::Connection;
 use crate::engine::{Engine, Press, Step};
 use crate::keys::{self, Key};
 use crate::lock;
-use crate::screen::Rgb;
+
+mod activity;
+mod audio;
+mod sensors;
+pub use activity::Watcher;
+pub use audio::Recording;
+pub use sensors::{CPU_TEMPERATURE_HELP, Sensors};
 
 pub struct Foreground(Option<X11>);
 
@@ -348,10 +355,12 @@ pub struct Capture {
     connection: RustConnection,
     root: Window,
     area: Area,
+    grid: (i32, i32),
 }
 
 impl Capture {
-    pub fn new(area: Area) -> Result<Self> {
+    /// Samples `grid` places across and down `area`.
+    pub fn new(area: Area, grid: (i32, i32)) -> Result<Self> {
         let (connection, root) = x11()?;
         if connection.setup().image_byte_order != ImageOrder::LSB_FIRST {
             bail!("this screen's pixel format is not supported");
@@ -360,6 +369,7 @@ impl Capture {
             connection,
             root,
             area,
+            grid,
         })
     }
 
@@ -367,7 +377,7 @@ impl Capture {
     /// requests are sent before any answer is awaited, so it stays cheap.
     pub fn sample(&mut self) -> Result<Vec<Rgb>> {
         let size = PATCH as u16;
-        let requests = super::grid(self.area, PATCH)
+        let requests = super::grid(self.area, self.grid, PATCH)
             .map(|(x, y)| {
                 let image = self.connection.get_image(
                     ImageFormat::Z_PIXMAP,

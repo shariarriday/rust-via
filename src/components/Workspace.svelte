@@ -1,37 +1,41 @@
 <script lang="ts">
   import Icon, { type IconName } from './common/Icon.svelte';
+  import HotkeysTab from './hotkeys/HotkeysTab.svelte';
   import KeymapTab from './keymap/KeymapTab.svelte';
   import LightingTab from './lighting/LightingTab.svelte';
   import MacrosTab from './macros/MacrosTab.svelte';
+  import PluginsTab from './plugins/PluginsTab.svelte';
   import ProfilesTab from './profiles/ProfilesTab.svelte';
   import KeyTesterTab from './tester/KeyTesterTab.svelte';
   import SettingsTab from './settings/SettingsTab.svelte';
   import type { DefinitionRegistry } from '$lib/definition/registry';
   import type { ConfirmStore } from '$lib/state/confirm.svelte';
   import type { KeyboardController } from '$lib/state/keyboard-controller.svelte';
+  import type { PluginsStore } from '$lib/state/plugins.svelte';
   import type { ProfilesStore } from '$lib/state/profiles.svelte';
   import type { ToastStore } from '$lib/state/toasts.svelte';
-  import { UsageStore } from '$lib/state/usage.svelte';
 
   interface Props {
     controller: KeyboardController;
     toasts: ToastStore;
     confirm: ConfirmStore;
     registry: DefinitionRegistry;
-    /** Per-app profiles; only the desktop app has them. */
+    /** Per-app profiles and hotkeys; only the desktop app has them. */
     profiles: ProfilesStore | null;
-    usage: UsageStore;
+    plugins: PluginsStore;
   }
 
-  let { controller, toasts, confirm, registry, profiles, usage }: Props = $props();
-  const demoUsage = new UsageStore(null);
+  let { controller, toasts, confirm, registry, profiles, plugins }: Props = $props();
 
-  type TabId = 'keymap' | 'lighting' | 'macros' | 'profiles' | 'tester' | 'settings';
+  type TabId =
+    'keymap' | 'lighting' | 'plugins' | 'macros' | 'hotkeys' | 'profiles' | 'tester' | 'settings';
 
   const ICONS: Record<TabId, IconName> = {
     keymap: 'keyboard',
     lighting: 'lighting',
+    plugins: 'plugins',
     macros: 'macros',
+    hotkeys: 'hotkeys',
     profiles: 'profiles',
     tester: 'tester',
     settings: 'settings',
@@ -45,7 +49,9 @@
         label: 'Lighting',
         visible: (controller.definition?.menus.length ?? 0) > 0,
       },
+      { id: 'plugins', label: 'Plugins', visible: true },
       { id: 'macros', label: 'Macros', visible: (controller.info?.macroCount ?? 0) > 0 },
+      { id: 'hotkeys', label: 'Hotkeys', visible: profiles !== null },
       { id: 'profiles', label: 'Profiles', visible: profiles !== null },
       { id: 'tester', label: 'Key tester', visible: true },
       { id: 'settings', label: 'Settings', visible: true },
@@ -89,11 +95,15 @@
   {#if current === 'keymap'}
     <KeymapTab {controller} />
   {:else if current === 'lighting'}
-    <LightingTab {controller} usage={controller.isDemo ? demoUsage : usage} />
+    <LightingTab {controller} {plugins} />
+  {:else if current === 'plugins'}
+    <PluginsTab store={plugins} {toasts} demo={controller.isDemo} />
   {:else if current === 'macros'}
     <MacrosTab {controller} {toasts} {confirm} />
+  {:else if current === 'hotkeys' && profiles}
+    <HotkeysTab store={profiles} {plugins} {toasts} {confirm} />
   {:else if current === 'profiles' && profiles}
-    <ProfilesTab {controller} store={profiles} {toasts} {confirm} />
+    <ProfilesTab {controller} store={profiles} {plugins} {toasts} {confirm} />
   {:else if current === 'tester'}
     <KeyTesterTab {controller} />
   {:else}

@@ -1,8 +1,9 @@
-import type { Native } from '$lib/native';
+import type { ProfilesBackend } from '$lib/native';
 import {
   DEFAULT_SCREEN,
   type Binding,
   type DisplayInfo,
+  type Macro,
   type Profile,
   type ProfilesStatus,
   type ScreenSettings,
@@ -13,6 +14,7 @@ import { errorMessage } from '$lib/utils/async';
 /** What a save hands to the engine, besides pausing. */
 interface Edited {
   profiles: Profile[];
+  macros: Macro[];
   screen: ScreenSettings;
 }
 
@@ -20,6 +22,8 @@ interface Edited {
 export class ProfilesStore {
   /** The profiles being edited; `save` hands them to the engine. */
   profiles = $state<Profile[]>([]);
+  /** Macros that hotkeys can play. */
+  macros = $state<Macro[]>([]);
   /** How profiles that match the screen follow it. */
   screen = $state<ScreenSettings>(structuredClone(DEFAULT_SCREEN));
   status = $state<ProfilesStatus | null>(null);
@@ -33,7 +37,7 @@ export class ProfilesStore {
   readonly dirty = $derived(JSON.stringify(this.edited()) !== this.saved);
   readonly current = $derived(this.profiles[this.selected] ?? null);
 
-  constructor(private readonly native: Native) {}
+  constructor(private readonly native: ProfilesBackend) {}
 
   /** Loads the profiles and follows the engine's status. Resolves to a stop function. */
   async load(): Promise<() => void> {
@@ -43,7 +47,8 @@ export class ProfilesStore {
       this.native.profilesStatus(),
     ]);
     this.status = status;
-    this.reset({ profiles: config.profiles, screen: config.screen });
+    const { profiles, macros, screen } = config;
+    this.reset({ profiles, macros, screen });
     this.loaded = true;
     return stop;
   }
@@ -99,9 +104,35 @@ export class ProfilesStore {
     if (name && this.current && !this.current.apps.includes(name)) this.current.apps.push(name);
   }
 
-  addBinding(): void {
-    const binding: Binding = { trigger: '', action: 'macro', value: '' };
-    this.current?.bindings.push(binding);
+  addBinding(profile = this.current): void {
+    const binding: Binding = { trigger: '', action: 'macro', value: '', enabled: true };
+    profile?.bindings.push(binding);
+  }
+
+  /** Every hotkey of every profile. */
+  get bindings(): Binding[] {
+    return this.profiles.flatMap((profile) => profile.bindings);
+  }
+
+  addMacro(): Macro {
+    const taken = this.macros.map((macro) => macro.name);
+    let number = 1;
+    while (taken.includes(`Macro ${number}`)) number++;
+    this.macros.push({ name: `Macro ${number}`, text: '' });
+    return this.macros.at(-1)!;
+  }
+
+  /** Renames a macro and the hotkeys that play it. */
+  renameMacro(macro: Macro, name: string): void {
+    if (!this.macros.some((other) => other !== macro && other.name === macro.name)) {
+      for (const binding of this.playing(macro)) binding.value = name;
+    }
+    macro.name = name;
+  }
+
+  /** The hotkeys that play a macro. */
+  playing(macro: Macro): Binding[] {
+    return this.bindings.filter(({ action, value }) => action === 'play' && value === macro.name);
   }
 
   setLighting(lighting: Setting[]): void {
@@ -122,11 +153,12 @@ export class ProfilesStore {
   }
 
   private edited(): Edited {
-    return { profiles: this.profiles, screen: this.screen };
+    return { profiles: this.profiles, macros: this.macros, screen: this.screen };
   }
 
   private reset(edited: Edited): void {
     this.profiles = edited.profiles;
+    this.macros = edited.macros;
     this.screen = edited.screen;
     this.saved = JSON.stringify(edited);
     this.selected = Math.min(this.selected, Math.max(edited.profiles.length - 1, 0));

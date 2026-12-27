@@ -13,8 +13,6 @@
     tested?: boolean;
     /** Backlight colour shining through the key (any CSS colour). */
     glow?: string | null;
-    /** Offset of this key's lighting animation, in seconds. */
-    glowDelay?: number;
     /** Makes the key a button. */
     onclick?: () => void;
     testId?: string;
@@ -30,7 +28,6 @@
     pressed = false,
     tested = false,
     glow = null,
-    glowDelay = 0,
     onclick,
     testId,
   }: Props = $props();
@@ -38,9 +35,6 @@
   const long = $derived(main.length > 4);
   const short = $derived([...main].length === 1);
   const label = $derived(title || main);
-  const style = $derived(
-    box.style + (glow ? `--glow:${glow};` : '') + (glowDelay ? `--delay:${glowDelay}s;` : ''),
-  );
 </script>
 
 <svelte:element
@@ -53,7 +47,8 @@
   class:long
   class:short
   class:glowing={glow !== null}
-  {style}
+  style={box.style}
+  style:--glow={glow}
   title={title || undefined}
   aria-label={label || undefined}
   aria-pressed={onclick ? selected : undefined}
@@ -240,7 +235,6 @@
     border-radius: calc(var(--u) * 0.14);
     background: var(--glow);
     filter: blur(calc(var(--u) * 0.12));
-    animation-delay: var(--delay, 0s);
   }
 
   .glowing .main,

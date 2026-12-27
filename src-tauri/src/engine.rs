@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use std::time::Duration;
 
 use crate::keys::{Key, Mods};
-use crate::profiles::{Bound, Compiled, Setting};
+use crate::profiles::{Bound, Compiled, Setting, Switch};
 use crate::screen::ScreenSettings;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -23,17 +23,19 @@ pub enum Step {
     Text(String),
     Wait(Duration),
     Run(String),
+    /// Turns a feature of this app on or off.
+    Toggle(Switch),
     /// Taps a key that does nothing, so releasing Win or Alt alone does not
     /// open the Start menu or a menu bar.
     Mask,
 }
 
 /// Whether the steps can be carried out at once, inside the key handler:
-/// they neither wait nor start programs.
+/// they neither wait nor start or change anything beyond keys.
 pub fn instant(steps: &[Step]) -> bool {
     !steps
         .iter()
-        .any(|step| matches!(step, Step::Wait(_) | Step::Run(_)))
+        .any(|step| matches!(step, Step::Wait(_) | Step::Run(_) | Step::Toggle(_)))
 }
 
 /// What became of a key that is held down.
@@ -144,14 +146,14 @@ impl Engine {
                 Held::Remapped(*target),
                 Some(vec![Step::Key(*target, Press::Down)]),
             ),
-            Some(Bound::Run(command)) => (
-                Held::Swallowed,
-                Some(
-                    mask.into_iter()
-                        .chain([Step::Run(command.clone())])
-                        .collect(),
-                ),
-            ),
+            Some(Bound::Run(command)) => {
+                let steps = mask.into_iter().chain([Step::Run(command.clone())]);
+                (Held::Swallowed, Some(steps.collect()))
+            }
+            Some(Bound::Toggle(switch)) => {
+                let steps = mask.into_iter().chain([Step::Toggle(switch.clone())]);
+                (Held::Swallowed, Some(steps.collect()))
+            }
             Some(Bound::Macro(steps)) => {
                 // Let go of the shortcut's modifiers first, or "Ctrl+M" would type Ctrl+letters.
                 let release = self.held_modifiers().map(|m| Step::Key(m, Press::Up));
@@ -198,11 +200,13 @@ mod tests {
                     trigger: trigger.to_string(),
                     action: *action,
                     value: value.to_string(),
+                    enabled: true,
                 })
                 .collect()
         };
         let config = Config {
             paused: false,
+            macros: Vec::new(),
             screen: Default::default(),
             profiles: vec![
                 Profile {
@@ -309,6 +313,15 @@ mod tests {
                 Step::Text("b".into())
             ])
         );
+    }
+
+    #[test]
+    fn toggles_features_once_per_press() {
+        let mut engine = engine(&[("F1", Action::Toggle, "rgb")], &[]);
+        let toggle = vec![Step::Toggle(Switch::Rgb)];
+        assert!(!instant(&toggle), "it saves a file");
+        assert_eq!(engine.on_key(k("F1"), true), Some(toggle));
+        assert_eq!(engine.on_key(k("F1"), true), Some(vec![]));
     }
 
     #[test]

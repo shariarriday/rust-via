@@ -20,6 +20,10 @@ export class LatestValueQueue<T> {
     return this.running;
   }
 
+  get busy(): boolean {
+    return this.running !== null;
+  }
+
   /** Resolves once every pushed value has been processed. */
   idle(): Promise<void> {
     return this.running ?? Promise.resolve();
@@ -46,6 +50,8 @@ export interface Debounced {
   (): void;
   /** Runs a pending call immediately. */
   flush(): Promise<void>;
+  /** Whether a call is waiting to run. */
+  readonly pending: boolean;
   cancel(): void;
 }
 
@@ -69,6 +75,7 @@ export function debounce(fn: () => Promise<void> | void, waitMs: number): Deboun
     if (timer) clearTimeout(timer);
     timer = null;
   };
+  Object.defineProperty(debounced, 'pending', { get: () => timer !== null });
   return debounced;
 }
 

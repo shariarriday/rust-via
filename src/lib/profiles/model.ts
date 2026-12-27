@@ -8,14 +8,25 @@ import type { LightingControls } from '$lib/lighting/preview';
  * profile of the app in front adds to it.
  */
 
-export type Action = 'remap' | 'macro' | 'run';
+export type Action = 'remap' | 'macro' | 'play' | 'run' | 'toggle';
 
 export interface Binding {
   /** A key or shortcut, such as `Ctrl+Shift+F1` or `CAPS`. */
   trigger: string;
   action: Action;
-  /** The key to act as, the macro text, or the command line. */
+  /**
+   * The key to act as, the macro text, the name of a saved macro, the command
+   * line, or what to turn on and off: `rgb` or `plugin:<id>`.
+   */
   value: string;
+  /** Off keeps the hotkey without using it. */
+  enabled: boolean;
+}
+
+/** A macro in the library, which hotkeys play by its name. */
+export interface Macro {
+  name: string;
+  text: string;
 }
 
 /** A VIA custom value: `command` is `[channel, id]`. */
@@ -78,6 +89,8 @@ export interface DisplayInfo {
 export interface ProfilesConfig {
   paused: boolean;
   profiles: Profile[];
+  /** Macros that hotkeys of any profile can play. */
+  macros: Macro[];
   screen: ScreenSettings;
 }
 
@@ -99,7 +112,9 @@ export interface ProfilesStatus {
 export const ACTIONS: readonly { value: Action; label: string; placeholder: string }[] = [
   { value: 'remap', label: 'Act as key', placeholder: 'Key name, e.g. ESC' },
   { value: 'macro', label: 'Type macro', placeholder: 'Text and keys, e.g. Hi{KC_ENT}' },
+  { value: 'play', label: 'Play saved macro', placeholder: '' },
   { value: 'run', label: 'Run command', placeholder: 'Command line, e.g. calc' },
+  { value: 'toggle', label: 'Turn on or off', placeholder: '' },
 ];
 
 /** Apps match by program name, ignoring case and `.exe`, as in the desktop app. */

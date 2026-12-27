@@ -1,20 +1,20 @@
 <script lang="ts">
   import { onMount } from 'svelte';
+  import BindingEditor from './BindingEditor.svelte';
+  import SaveBar from './SaveBar.svelte';
   import Icon from '../common/Icon.svelte';
   import { collectControls } from '$lib/definition/menus';
   import { findLightingControls } from '$lib/lighting/preview';
   import {
-    ACTIONS,
     appId,
     currentLighting,
     describeSettings,
     displayLabel,
     screenCommands,
-    triggerFromEvent,
-    type Binding,
   } from '$lib/profiles/model';
   import type { ConfirmStore } from '$lib/state/confirm.svelte';
   import type { KeyboardController } from '$lib/state/keyboard-controller.svelte';
+  import type { PluginsStore } from '$lib/state/plugins.svelte';
   import type { ProfilesStore } from '$lib/state/profiles.svelte';
   import type { ToastStore } from '$lib/state/toasts.svelte';
   import { errorMessage } from '$lib/utils/async';
@@ -22,11 +22,12 @@
   interface Props {
     controller: KeyboardController;
     store: ProfilesStore;
+    plugins: PluginsStore;
     toasts: ToastStore;
     confirm: ConfirmStore;
   }
 
-  let { controller, store, toasts, confirm }: Props = $props();
+  let { controller, store, plugins, toasts, confirm }: Props = $props();
   const lighting = $derived(
     findLightingControls(collectControls(controller.definition?.menus ?? [])),
   );
@@ -48,36 +49,6 @@
   let newApp = $state('');
 
   onMount(() => void store.loadDisplays());
-  /** The binding whose trigger is being recorded. */
-  let recording = $state<number | null>(null);
-
-  function startRecording(index: number) {
-    recording = index;
-    document.getElementById(`trigger-${index}`)?.focus();
-  }
-
-  function record(event: KeyboardEvent, binding: Binding, index: number) {
-    if (recording !== index) return;
-    // Esc cancels and Tab moves on, as everywhere else; type "ESC" or "TAB" to use them.
-    if (event.key === 'Escape' || event.key === 'Tab') {
-      recording = null;
-      return;
-    }
-    event.preventDefault();
-    const trigger = triggerFromEvent(event);
-    if (!trigger) return;
-    binding.trigger = trigger;
-    recording = null;
-  }
-
-  async function save() {
-    try {
-      await store.save();
-      toasts.push('success', 'Profiles saved.');
-    } catch (error) {
-      toasts.push('error', `Could not save profiles: ${errorMessage(error)}`);
-    }
-  }
 
   async function setPaused(box: HTMLInputElement) {
     try {
@@ -216,45 +187,14 @@
         </datalist>
 
         <h3>Keys</h3>
-        {#each profile.bindings as binding, index (index)}
-          <div class="binding">
-            <input
-              id="trigger-{index}"
-              type="text"
-              class:recording={recording === index}
-              aria-label="Key or shortcut"
-              placeholder={recording === index ? 'Press keys…' : 'e.g. Ctrl+Shift+F1'}
-              bind:value={binding.trigger}
-              onkeydown={(event) => record(event, binding, index)}
-              onblur={() => (recording = null)}
-            />
-            <button
-              class="btn btn-sm"
-              aria-label="Record key {index + 1}"
-              onclick={() => startRecording(index)}
-            >
-              Record
-            </button>
-            <select aria-label="Action" bind:value={binding.action}>
-              {#each ACTIONS as action (action.value)}
-                <option value={action.value}>{action.label}</option>
-              {/each}
-            </select>
-            <input
-              type="text"
-              class="grow"
-              aria-label="Action value"
-              placeholder={ACTIONS.find((a) => a.value === binding.action)?.placeholder}
-              bind:value={binding.value}
-            />
-            <button
-              class="btn btn-ghost btn-sm"
-              aria-label="Remove key {binding.trigger}"
-              onclick={() => profile.bindings.splice(index, 1)}
-            >
-              Remove
-            </button>
-          </div>
+        {#each profile.bindings, index (index)}
+          <BindingEditor
+            bind:binding={profile.bindings[index]!}
+            name={`${index + 1}`}
+            macros={store.macros}
+            plugins={plugins.plugins}
+            onremove={() => profile.bindings.splice(index, 1)}
+          />
         {:else}
           <p class="muted">No keys changed.</p>
         {/each}
@@ -354,11 +294,7 @@
     {#if store.displaysProblem}<p class="error-text">{store.displaysProblem}</p>{/if}
   </section>
 
-  <div class="actions">
-    {#if store.dirty}<span class="muted">Unsaved changes</span>{/if}
-    <button class="btn" disabled={!store.dirty} onclick={() => store.revert()}>Revert</button>
-    <button class="btn btn-primary" disabled={!store.dirty} onclick={save}>Save profiles</button>
-  </div>
+  <SaveBar {store} {toasts} what="profiles" />
 {:else}
   <p class="muted">Loading profiles…</p>
 {/if}
@@ -439,21 +375,12 @@
     font-size: 0.95rem;
   }
 
-  .row,
-  .binding {
+  .row {
     display: flex;
     flex-wrap: wrap;
     align-items: end;
     gap: 0.5rem;
     margin-top: 0.5rem;
-  }
-
-  .binding {
-    align-items: center;
-  }
-
-  .binding input:first-child {
-    width: 11rem;
   }
 
   .grow {
@@ -469,11 +396,6 @@
 
   label.grow input {
     width: 100%;
-  }
-
-  .recording {
-    border-color: var(--accent);
-    box-shadow: var(--focus-ring);
   }
 
   .chip.app {
@@ -506,14 +428,6 @@
   .screen select,
   .screen input[type='range'] {
     width: 100%;
-  }
-
-  .actions {
-    display: flex;
-    align-items: center;
-    justify-content: flex-end;
-    gap: 0.6rem;
-    margin-top: 1rem;
   }
 
   @media (max-width: 760px) {

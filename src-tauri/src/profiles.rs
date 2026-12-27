@@ -5,11 +5,8 @@
 //! Either may have the keyboard follow the screen's colour instead.
 
 use std::collections::HashMap;
-use std::fs;
-use std::io::Write;
-use std::path::Path;
 
-use anyhow::{Context, Result, anyhow, bail};
+use anyhow::{Context, Result, anyhow, bail, ensure};
 use serde::{Deserialize, Serialize};
 
 use crate::engine::Step;
@@ -23,6 +20,8 @@ pub struct Config {
     /// Turns every profile off without forgetting them.
     pub paused: bool,
     pub profiles: Vec<Profile>,
+    /// Macros any profile can play by name.
+    pub macros: Vec<Named>,
     /// How profiles that match the screen follow it.
     pub screen: ScreenSettings,
 }
@@ -36,9 +35,18 @@ impl Default for Config {
         Self {
             paused: false,
             profiles: vec![default],
+            macros: Vec::new(),
             screen: ScreenSettings::default(),
         }
     }
+}
+
+/// A macro in the library.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Named {
+    pub name: String,
+    /// What it does, in the syntax of `macros`.
+    pub text: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
@@ -59,6 +67,12 @@ pub struct Binding {
     pub trigger: String,
     pub action: Action,
     pub value: String,
+    #[serde(default = "yes")]
+    pub enabled: bool,
+}
+
+fn yes() -> bool {
+    true
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -68,8 +82,31 @@ pub enum Action {
     Remap,
     /// Plays a macro (`value` is its text).
     Macro,
+    /// Plays a macro from the library (`value` is its name).
+    Play,
     /// Runs a command line.
     Run,
+    /// Turns a feature of this app on or off (`value` is a `Switch`).
+    Toggle,
+}
+
+/// A feature of this app that a key can turn on and off.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Switch {
+    /// All the keyboard's lights: `rgb`.
+    Rgb,
+    /// A plugin, by its id: `plugin:music`.
+    Plugin(String),
+}
+
+impl Switch {
+    fn parse(text: &str) -> Option<Self> {
+        match text.trim().split_once(':') {
+            None if text.trim() == "rgb" => Some(Self::Rgb),
+            Some(("plugin", id)) if !id.is_empty() => Some(Self::Plugin(id.to_owned())),
+            _ => None,
+        }
+    }
 }
 
 /// A VIA custom value, as listed in the keyboard's VIA definition: `command`
@@ -80,13 +117,26 @@ pub struct Setting {
     pub value: Vec<u8>,
 }
 
+impl Setting {
+    pub fn new(command: [u8; 2], value: impl Into<Vec<u8>>) -> Self {
+        Self {
+            command: command.to_vec(),
+            value: value.into(),
+        }
+    }
+}
+
 /// A binding, checked and ready to use.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Bound {
     Remap(Key),
     Macro(Vec<Step>),
     Run(String),
+    Toggle(Switch),
 }
+
+/// The macro library, ready to play.
+type Library<'a> = HashMap<&'a str, Vec<Step>>;
 
 /// The profiles, checked and ready to use.
 #[derive(Debug, Default)]
@@ -108,11 +158,12 @@ struct Ready {
 impl Config {
     /// Checks every profile; the error names the profile and binding at fault.
     pub fn compile(&self) -> Result<Compiled> {
+        let library = self.library()?;
         let profiles: Vec<Ready> = self
             .profiles
             .iter()
             .map(|p| {
-                p.compile()
+                p.compile(&library)
                     .with_context(|| format!("profile \"{}\"", p.name))
             })
             .collect::<Result<_>>()?;
@@ -139,16 +190,35 @@ impl Config {
             screen: self.screen.clone(),
         })
     }
+
+    fn library(&self) -> Result<Library<'_>> {
+        let mut library = Library::new();
+        for Named { name, text } in &self.macros {
+            ensure!(
+                !name.trim().is_empty(),
+                "a macro in the library has no name"
+            );
+            let steps = macros::parse(text).with_context(|| format!("macro \"{name}\""))?;
+            if library.insert(name, steps).is_some() {
+                bail!("two macros are called \"{name}\"");
+            }
+        }
+        Ok(library)
+    }
 }
 
 impl Profile {
-    fn compile(&self) -> Result<Ready> {
+    fn compile(&self, library: &Library) -> Result<Ready> {
         let mut bindings = HashMap::new();
         for binding in &self.bindings {
             let trigger = parse_trigger(&binding.trigger)?;
+            // Checked even when off, so turning it on cannot fail.
             let bound = binding
-                .compile()
+                .compile(library)
                 .with_context(|| format!("binding \"{}\"", binding.trigger))?;
+            if !binding.enabled {
+                continue;
+            }
             if bindings.insert(trigger, bound).is_some() {
                 bail!("\"{}\" is bound twice", binding.trigger);
             }
@@ -169,14 +239,24 @@ impl Profile {
 }
 
 impl Binding {
-    fn compile(&self) -> Result<Bound> {
+    fn compile(&self, library: &Library) -> Result<Bound> {
         Ok(match self.action {
             Action::Remap => Bound::Remap(
                 Key::parse(&self.value).ok_or_else(|| anyhow!("unknown key \"{}\"", self.value))?,
             ),
             Action::Macro => Bound::Macro(macros::parse(&self.value)?),
+            Action::Play => Bound::Macro(
+                library
+                    .get(self.value.as_str())
+                    .cloned()
+                    .ok_or_else(|| anyhow!("there is no macro called \"{}\"", self.value))?,
+            ),
             Action::Run if self.value.trim().is_empty() => bail!("the command is empty"),
             Action::Run => Bound::Run(self.value.trim().to_owned()),
+            Action::Toggle => Bound::Toggle(
+                Switch::parse(&self.value)
+                    .ok_or_else(|| anyhow!("cannot turn \"{}\" on or off", self.value))?,
+            ),
         })
     }
 }
@@ -268,33 +348,6 @@ pub fn app_id(name: &str) -> String {
     name.strip_suffix(".exe").unwrap_or(&name).to_owned()
 }
 
-/// Reads the settings file; `None` when there is none yet.
-pub fn load(path: &Path) -> Result<Option<Config>> {
-    match fs::read_to_string(path) {
-        Ok(text) => {
-            Ok(Some(serde_json::from_str(&text).with_context(|| {
-                format!("{} is not valid", path.display())
-            })?))
-        }
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(error) => Err(error.into()),
-    }
-}
-
-/// Writes the settings file in one step, so a crash cannot leave half a file.
-pub fn save(path: &Path, config: &impl Serialize) -> Result<()> {
-    if let Some(dir) = path.parent() {
-        fs::create_dir_all(dir)?;
-    }
-    let temp = path.with_extension("json.tmp");
-    let mut file = fs::File::create(&temp)?;
-    file.write_all(serde_json::to_string_pretty(config)?.as_bytes())?;
-    // On disk before it replaces the old file, so a power cut cannot leave it empty.
-    file.sync_all()?;
-    fs::rename(&temp, path)?;
-    Ok(())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -304,6 +357,7 @@ mod tests {
             trigger: trigger.into(),
             action,
             value: value.into(),
+            enabled: true,
         }
     }
 
@@ -323,15 +377,13 @@ mod tests {
     }
 
     fn setting(command: [u8; 2], value: u8) -> Setting {
-        Setting {
-            command: command.to_vec(),
-            value: vec![value],
-        }
+        Setting::new(command, [value])
     }
 
     fn config() -> Config {
         Config {
             paused: false,
+            macros: Vec::new(),
             screen: ScreenSettings::default(),
             profiles: vec![
                 profile(
@@ -547,17 +599,55 @@ mod tests {
     }
 
     #[test]
-    fn saves_and_loads_the_settings_file() {
-        let dir = std::env::temp_dir().join(format!("rust-via-test-{}", std::process::id()));
-        let path = dir.join("profiles.json");
-        assert_eq!(load(&path).unwrap(), None);
-        save(&path, &config()).unwrap();
-        assert_eq!(load(&path).unwrap(), Some(config()));
-        let json = fs::read_to_string(&path).unwrap();
-        assert!(json.contains("\"action\": \"macro\""), "{json}");
-        fs::write(&path, "{ nope").unwrap();
-        assert!(load(&path).is_err());
-        fs::remove_dir_all(dir).unwrap();
+    fn plays_macros_from_the_library() {
+        let mut config = config();
+        config.macros.push(Named {
+            name: "Greet".into(),
+            text: "hello".into(),
+        });
+        let greet = binding("F5", Action::Play, "Greet");
+        config.profiles[0].bindings.push(greet.clone());
+        config.profiles[1].bindings.push(greet);
+        let f5 = Key::parse("F5").unwrap();
+        let played = |config: &Config| {
+            let compiled = config.compile().unwrap();
+            compiled.binding(None, Mods::default(), f5).cloned()
+        };
+        let hello = Some(Bound::Macro(vec![Step::Text("hello".into())]));
+        assert_eq!(played(&config), hello);
+
+        config.profiles[0].bindings.last_mut().unwrap().enabled = false;
+        assert_eq!(played(&config), None, "turned off");
+
+        let error = |config: &Config| format!("{:#}", config.compile().unwrap_err());
+        config.macros[0].name = "Hi".into();
+        assert!(error(&config).contains("there is no macro called \"Greet\""));
+        config.macros[0].text = "{x".into();
+        assert!(error(&config).starts_with("macro \"Hi\": "));
+        config.macros = vec![config.macros[0].clone(); 2];
+        config.macros[0].text.clear();
+        config.macros[1].text.clear();
+        assert_eq!(error(&config), "two macros are called \"Hi\"");
+    }
+
+    #[test]
+    fn turns_features_on_and_off() {
+        assert_eq!(Switch::parse("rgb"), Some(Switch::Rgb));
+        let music = Switch::Plugin("music".into());
+        assert_eq!(Switch::parse("plugin:music"), Some(music));
+        for wrong in ["", "plugin", "plugin:", "lights", "rgb:1"] {
+            assert_eq!(Switch::parse(wrong), None, "{wrong}");
+        }
+    }
+
+    #[test]
+    fn reads_the_settings_file_of_an_older_version() {
+        let old = r#"{ "profiles": [{ "name": "A", "bindings":
+            [{ "trigger": "F1", "action": "macro", "value": "hi" }] }] }"#;
+        let config: Config = serde_json::from_str(old).unwrap();
+        let hi = binding("F1", Action::Macro, "hi");
+        assert_eq!(config.profiles[0].bindings, [hi]);
+        assert!(config.macros.is_empty());
     }
 
     #[test]

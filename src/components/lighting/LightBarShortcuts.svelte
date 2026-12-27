@@ -1,10 +1,10 @@
 <script lang="ts">
   import { resolveLayout } from '$lib/definition/layout';
-  import type { LightBarInfo } from '$lib/device/extras';
+  import type { LightBarModel } from '$lib/device/model';
   import { barActions } from '$lib/device/light-bar';
   import type { KeyboardController } from '$lib/state/keyboard-controller.svelte';
 
-  let { controller, info }: { controller: KeyboardController; info: LightBarInfo } = $props();
+  let { controller, info }: { controller: KeyboardController; info: LightBarModel } = $props();
   let layer = $state(1);
   let target = $state(-1);
   let action = $state(0);

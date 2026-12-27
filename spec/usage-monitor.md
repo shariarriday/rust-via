@@ -1,19 +1,20 @@
 # Claude Code and Codex usage monitor
 
-**Lighting → Usage monitor** is off by default. Try **Split** in the browser demo to see
-sample values without configuring either tool. The desktop app can preview real readings on a
-stock NUT65. The physical strip requires the [updated firmware add-on](../firmware/nut65/README.md).
+The **Claude and Codex limits** [plugin](plugins.md) shows how much of the limits is used, on the
+light bar. It is off by default; turn it on in the **Plugins** tab. The browser demo shows sample
+values without configuring either tool. The card shows real readings on a stock NUT65 too. The
+physical strip requires the [updated firmware add-on](../firmware/nut65/README.md).
 The app checks for support and never flashes firmware.
 
 ## Choose what to display
 
 - **Claude Code** or **Codex** uses the whole strip for one provider.
-- **Split** keeps Claude on the left and Codex on the right. A missing provider leaves
-  its half empty. If neither has a reading, normal lighting returns.
-- **Follow active app** matches `claude`, `claude-code`, `codex` or `codex-desktop`, ignoring
+- **Claude and Codex side by side** keeps Claude on the left and Codex on the right. A missing provider leaves
+  its half empty. If neither has a reading, the bar is free for other plugins or returns to normal.
+- **Whichever is in use** matches `claude`, `claude-code`, `codex` or `codex-desktop`, ignoring
   case and the Windows `.exe` suffix. A terminal, browser or editor does not identify the
   tool inside it. The most recently updated active task hook is the fallback, including on
-  Wayland where app detection is unavailable. Otherwise the bar returns to normal.
+  Wayland where app detection is unavailable. Otherwise the bar is free.
 - **Primary limit** and **Secondary limit** use the provider's two quota windows. Claude's
   are five hours and seven days. Codex supplies its own windows. Reset times are local.
   The meter can fill as usage grows or shrink as quota runs out. Warning and critical
@@ -21,10 +22,10 @@ The app checks for support and never flashes firmware.
 - **Task progress** shows movement while a turn is active. A tool can supply an actual
   completion percentage. The app makes no estimate from elapsed time or tokens.
 
-Select **Save monitor** and switch apps. Monitoring continues in the tray. The bar returns
-to normal while profiles rest or pause, when you save **Off**, when the reading expires,
-and on exit. Settings live in `usage.json` beside `profiles.json` on the computer.
-The keyboard's saved lighting is never changed by usage updates.
+Changes apply by themselves, and monitoring continues in the tray. The bar returns to normal while
+paused, when the plugin is turned off, when the reading expires, and on exit. Settings live with
+those of the other [plugins](plugins.md). The keyboard's saved lighting is never changed by usage
+updates.
 
 ## Connect the providers
 
@@ -63,7 +64,7 @@ rust-via --usage codex done
 ```
 
 The app never edits provider configuration. The hooks you install remain active until
-you remove them. With monitoring off rust-via stops reading the files and querying Codex.
+you remove them. With the plugin off rust-via stops reading the files and querying Codex.
 Remove the added entries to stop the helpers as well.
 
 ## Data and device behaviour
@@ -73,7 +74,6 @@ Task commands store only time and progress in `claude-task.json` or `codex-task.
 Codex quota stays in memory. The monitor reads no transcripts or credential files. Readings
 are discarded at reset or after 15 minutes without a fresh quota sample.
 
-The service checks for changes every 500 ms. It sends a new [overlay](via-protocol.md#temporary-progress-overlay)
-on change and renews it every two seconds while visible. Firmware expires the overlay after
-six seconds without a refresh, even if the host crashes. Provider I/O happens outside the
-keyboard and key processing locks. The preview uses sample data only in demo mode.
+The plugin looks for changes every 500 ms. [Lights](architecture.md#lights) sends a new
+[drawing](via-protocol.md#drawing-on-the-bar) on change and renews it while visible. Provider I/O
+happens outside the keyboard and key processing locks. Sample data shows only in demo mode.

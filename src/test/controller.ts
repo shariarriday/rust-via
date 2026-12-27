@@ -5,6 +5,8 @@ import { createDemoKeyboard } from '$lib/device/demo';
 import type { SimulatedKeyboard } from '$lib/device/simulated-keyboard';
 import { ConfirmStore } from '$lib/state/confirm.svelte';
 import { KeyboardController } from '$lib/state/keyboard-controller.svelte';
+import { DemoPlugins } from '$lib/plugins/demo';
+import { PluginsStore } from '$lib/state/plugins.svelte';
 import { ToastStore } from '$lib/state/toasts.svelte';
 import { MemoryStorage } from './fixtures';
 
@@ -16,5 +18,6 @@ export async function connectedDemo(device: SimulatedKeyboard = createDemoKeyboa
   const notify = vi.fn(toasts.push);
   const controller = new KeyboardController({ registry, notify, saveDelayMs: 0 });
   await controller.connect(device, { demo: true });
-  return { controller, device, toasts, confirm, registry, notify };
+  const plugins = new PluginsStore(new DemoPlugins());
+  return { controller, device, toasts, confirm, registry, notify, plugins };
 }

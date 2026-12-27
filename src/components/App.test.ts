@@ -21,7 +21,7 @@ describe('App', () => {
       within(tabs)
         .getAllByRole('tab')
         .map((tab) => tab.textContent?.trim()),
-    ).toEqual(['Keymap', 'Lighting', 'Macros', 'Key tester', 'Settings']);
+    ).toEqual(['Keymap', 'Lighting', 'Plugins', 'Macros', 'Key tester', 'Settings']);
     expect(screen.getByText('Demo')).toBeInTheDocument();
     expect(screen.getByTestId('key-0-0')).toBeInTheDocument();
 
@@ -29,7 +29,7 @@ describe('App', () => {
     expect(await screen.findByLabelText('Brightness')).toBeInTheDocument();
 
     await fireEvent.keyDown(screen.getByRole('tab', { name: 'Lighting' }), { key: 'ArrowRight' });
-    expect(screen.getByRole('tab', { name: 'Macros' })).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByRole('tab', { name: 'Plugins' })).toHaveAttribute('aria-selected', 'true');
 
     await fireEvent.click(screen.getByRole('button', { name: 'Disconnect' }));
     await waitFor(() =>
@@ -103,6 +103,42 @@ describe('App', () => {
 
     await fireEvent.click(screen.getByRole('button', { name: 'Disconnect' }));
     await fireEvent.click(await screen.findByRole('button', { name: 'Connect NUT65' }));
+    expect(await screen.findByTestId('key-0-0')).toBeInTheDocument();
+  });
+
+  it('turns every light off with one click, wherever that was asked for', async () => {
+    const native = new FakeNative();
+    native.plug(nut65Keyboard());
+    render(App, { props: { native } });
+    const button = await screen.findByRole('button', { name: 'RGB off' });
+    await fireEvent.click(button);
+    await waitFor(() => expect(button).toHaveAttribute('aria-pressed', 'true'));
+    expect((await native.lightsStatus()).off).toBe(true);
+
+    // From the tray or with a hotkey.
+    await native.turnLightsOff(false);
+    await waitFor(() => expect(button).toHaveAttribute('aria-pressed', 'false'));
+
+    native.rejectSave = 'the keyboard did not answer';
+    await fireEvent.click(button);
+    expect(await screen.findByText(/the keyboard did not answer/)).toBeInTheDocument();
+    expect(button).toHaveAttribute('aria-pressed', 'false');
+  });
+
+  it('switches between keyboards that are plugged in', async () => {
+    const native = new FakeNative();
+    native.plug(nut65Keyboard(), 'Desk');
+    render(App, { props: { native } });
+    expect(await screen.findByText('Desk')).toBeInTheDocument();
+    expect(screen.queryByLabelText('Keyboard')).not.toBeInTheDocument();
+
+    native.plug(new SimulatedKeyboard({ vendorId: 1, productId: 2, rows: 1, cols: 1 }), 'Other');
+    const picker = await screen.findByLabelText('Keyboard');
+    expect(await screen.findByTestId('key-0-0')).toBeInTheDocument();
+    await fireEvent.change(picker, { target: { value: 'fake:1:2' } });
+    expect(await screen.findByText('Unknown keyboard')).toBeInTheDocument();
+    expect(screen.queryByText('The keyboard was disconnected.')).not.toBeInTheDocument();
+    await fireEvent.change(picker, { target: { value: 'fake:13357:58650' } });
     expect(await screen.findByTestId('key-0-0')).toBeInTheDocument();
   });
 

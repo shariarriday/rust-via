@@ -1,9 +1,12 @@
 import type { ProfilesBackend } from '$lib/native';
 import type { References } from '$lib/profiles/actions';
+import type { Here } from '$lib/profiles/adopt';
 import { sameKeys } from '$lib/profiles/hotkeys';
 import { renameEverywhere } from '$lib/profiles/rename';
 import { newRule } from '$lib/profiles/rules';
+import type { SharedProfile } from '$lib/profiles/share';
 import {
+  appId,
   DEFAULT_SCREEN,
   type Binding,
   type DisplayInfo,
@@ -186,6 +189,31 @@ export class ProfilesStore {
       const profile = general(profiles);
       profile.bindings = profile.bindings.filter((other) => !sameHotkey(other, hotkey));
     });
+  }
+
+  /**
+   * Adds somebody's profile at once, and leaves unsaved edits as they are. Its apps no
+   * longer belong to other profiles. @throws the engine's explanation when it is invalid.
+   */
+  async addShared({ profile, macros, scenes }: SharedProfile): Promise<void> {
+    const ids = profile.apps.map(appId);
+    await this.saveScenes([...this.scenes, ...scenes], (edited) => {
+      for (const other of edited.profiles)
+        other.apps = other.apps.filter((app) => !ids.includes(appId(app)));
+      edited.profiles.push(structuredClone(profile));
+      edited.macros.push(...structuredClone([...macros]));
+    });
+    this.selected = this.profiles.length - 1;
+  }
+
+  /** Everything as edited and as saved: neither's names and apps are free for others. */
+  get known(): Here {
+    const saved = this.saved ? (JSON.parse(this.saved) as Edited) : null;
+    return {
+      profiles: [...this.profiles, ...(saved?.profiles ?? [])],
+      macros: [...this.macros, ...(saved?.macros ?? [])],
+      scenes: this.scenes,
+    };
   }
 
   /** The keys of every hotkey, as edited and as saved: neither is free for another. */

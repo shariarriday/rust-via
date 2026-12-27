@@ -46,10 +46,14 @@ export const ordinaryKeys = (trigger: string): string[] =>
   parts(trigger).filter((name) => !['ctrl', 'shift', 'alt', 'win'].includes(name));
 
 /** What is held for `Ctrl+CAPS+T` is `Ctrl+CAPS`; null without such an ordinary key. */
-function heldFor(trigger: string): string | null {
+export function heldFor(trigger: string): string | null {
   const held = parts(trigger).slice(0, -1);
   return ordinaryKeys(held.join('+')).some(Boolean) ? sameKeys(held.join('+')) : null;
 }
+
+/** Whether a hotkey is on these keys, or has them held for another one. */
+export const isOn = (trigger: string, keys: string): boolean =>
+  [sameKeys(trigger), heldFor(trigger)].includes(sameKeys(keys));
 
 /** Short enough for a keycap. */
 const HOW: Readonly<Record<When, string>> = { press: '', tap: '', hold: 'Hold: ', double: '2×: ' };

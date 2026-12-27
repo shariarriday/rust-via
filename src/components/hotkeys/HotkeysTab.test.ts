@@ -49,6 +49,54 @@ describe('HotkeysTab', () => {
     expect(warn).not.toHaveBeenCalled();
   });
 
+  it('finds a hotkey by its keys, or says that they are free', async () => {
+    const { native } = await setup();
+    const button = () => hotkeys().getByRole('button', { name: /^Press/ });
+    const press = async (...keys: { code: string; key: string; ctrlKey?: boolean }[]) => {
+      await fireEvent.click(button());
+      expect(button()).toHaveTextContent('Press keys…');
+      for (const key of keys) await fireEvent.keyDown(button(), key);
+      for (const key of keys) await fireEvent.keyUp(button(), key);
+      expect(button()).toHaveTextContent('Press its keys');
+    };
+    await press({ code: 'F1', key: 'F1' });
+    expect(hotkeys().getByRole('status')).toHaveTextContent('F1 does something in Default, Code.');
+    expect(hotkeys().getAllByLabelText('Key or shortcut')).toHaveLength(2);
+    await press({ code: 'CapsLock', key: 'CapsLock' }, { code: 'KeyT', key: 't' });
+    expect(hotkeys().getByRole('status')).toHaveTextContent('CAPS+T is free.');
+    expect(hotkeys().getByText('Nothing matches.')).toBeInTheDocument();
+    // Esc cancels, and what was found stays.
+    await press({ code: 'Escape', key: 'Escape' });
+    expect(hotkeys().getByRole('status')).toHaveTextContent('CAPS+T is free.');
+
+    await fireEvent.input(screen.getByLabelText('Find a hotkey'), { target: { value: 'calc' } });
+    expect(hotkeys().queryByRole('status')).not.toBeInTheDocument();
+    expect(hotkeys().getAllByLabelText('Key or shortcut')).toHaveLength(1);
+    await press({ code: 'KeyC', key: 'c', ctrlKey: true });
+    expect(screen.getByLabelText('Find a hotkey')).toHaveValue('');
+    await fireEvent.click(hotkeys().getByRole('button', { name: 'Show all hotkeys' }));
+    expect(hotkeys().getAllByLabelText('Key or shortcut')).toHaveLength(2);
+    expect(native.profiles.profiles[0]?.bindings[0]?.trigger).toBe('F1');
+  });
+
+  it('lists what is worth a look, and leads to each', async () => {
+    const { save } = await setup((native) => {
+      native.profiles.profiles[1]!.bindings[0]!.enabled = false;
+    });
+    const list = hotkeys().getByRole('list', { name: 'Worth a look' });
+    expect(within(list).getAllByRole('button')).toHaveLength(1);
+    await fireEvent.input(screen.getByLabelText('Find a hotkey'), { target: { value: 'calc' } });
+    await fireEvent.click(within(list).getByText('F1 in Code is turned off.'));
+    const triggers = hotkeys().getAllByLabelText('Key or shortcut');
+    expect(triggers).toHaveLength(2);
+    await waitFor(() => expect(triggers[1]).toHaveFocus());
+
+    await fireEvent.click(screen.getByLabelText('Use hotkey F1', { selector: ':not(:checked)' }));
+    await fireEvent.input(triggers[1]!, { target: { value: 'F2' } });
+    expect(hotkeys().queryByText(/Worth a look/)).not.toBeInTheDocument();
+    await save();
+  });
+
   it('records a key that is held for another one', async () => {
     const { native, save } = await setup();
     const trigger = hotkeys().getAllByLabelText('Key or shortcut')[0]!;

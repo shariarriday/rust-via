@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { actsIn, changeActs, doText } from './routine';
+import { actsIn, changeActs, doText, typedIn } from './routine';
 
 const read = (text: string) => actsIn(text).map(({ action, value }) => [action, value]);
 
@@ -13,6 +13,12 @@ describe('actions in macros', () => {
     expect(read('{date}{KC_LCTL,KC_C}\\{do run calc}')).toEqual([]);
     expect(read('\\\\{do run calc}')).toEqual([['run', 'calc']]);
     expect(read('{do}{do }{done}')).toEqual([]);
+  });
+
+  it('leaves what is typed when they are taken away', () => {
+    expect(typedIn('Hi{do open zoom}{800}{do run {a\\}} you\\{do run b}')).toBe(
+      'Hi{800} you\\{do run b}',
+    );
   });
 
   it('reads braces and backslashes in values', () => {

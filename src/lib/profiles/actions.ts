@@ -13,7 +13,12 @@ export interface References {
   readonly scenes: readonly Scene[];
   /** The names of devices that play sound. */
   readonly outputs: readonly string[];
-  readonly plugins: readonly { readonly id: string; readonly name: string }[];
+  readonly plugins: readonly {
+    readonly id: string;
+    readonly name: string;
+    /** What a plugin that is not built in runs. */
+    readonly program?: string | null;
+  }[];
 }
 
 /** What a hotkey can do. The placeholder is for what is typed. */

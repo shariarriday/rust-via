@@ -3,9 +3,22 @@ import { debounce, errorMessage, LatestValueQueue, sleep } from './async';
 import { hexToRgb, hsvToRgb, rgbToHex, rgbToHsv } from './color';
 import { backupFilename, downloadJson, readJsonFile } from './files';
 import { formatHex, parseHexId } from './hex';
+import { visible } from './visible';
 
 afterEach(() => {
   vi.useRealTimers();
+});
+
+describe('visible', () => {
+  it('shows what would hide, and leaves the rest', () => {
+    expect(visible('a  b é 漢')).toBe('a  b é 漢');
+    expect(visible('gnp.\u202eexe')).toBe('gnp.‹202e›exe');
+    expect(visible('a\u200b\u00a0\u3164\0')).toBe('a‹200b›‹a0›‹3164›‹0›');
+    // Some that join the character before them, and that nobody sees either.
+    expect(visible('c\u034fa\ufe0fl\u180b\u{e0100}c')).toBe('c‹34f›a‹fe0f›l‹180b›‹e0100›c');
+    expect(visible('e\u0301')).toBe('e\u0301');
+    expect(visible('one\ntwo')).toBe('one↵\ntwo');
+  });
 });
 
 describe('hex', () => {

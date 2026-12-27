@@ -36,8 +36,10 @@ export function actsIn(text: string): MacroAct[] {
       continue;
     }
     begins.lastIndex = i + 1;
-    const token = text[i] === '{' && begins.test(text) ? closed(text, i + 1) : null;
-    if (!token) continue;
+    if (text[i] !== '{' || !begins.test(text)) continue;
+    const token = closed(text, i + 1);
+    // Nor is there an end for any that comes later.
+    if (!token) break;
     const parts = /^\s*do\s+(\S+)\s?([\s\S]*)$/.exec(token.body);
     if (parts) {
       // The space after a last "\" only keeps it from the brace.
@@ -48,6 +50,20 @@ export function actsIn(text: string): MacroAct[] {
   }
   return acts;
 }
+
+/** Puts something in the place of each action. */
+function replaceActs(text: string, write: (act: MacroAct) => string): string {
+  const parts: string[] = [];
+  let from = 0;
+  for (const act of actsIn(text)) {
+    parts.push(text.slice(from, act.start), write(act));
+    from = act.end;
+  }
+  return parts.join('') + text.slice(from);
+}
+
+/** Macro text without its actions: what it types, and its waits. */
+export const typedIn = (text: string): string => replaceActs(text, () => '');
 
 /** Writes an action as macro text. */
 export function doText(action: string, value: string): string {
@@ -60,11 +76,8 @@ export function changeActs(
   text: string,
   change: (action: string, value: string) => string,
 ): string {
-  let changed = text;
-  for (const { action, value, start, end } of actsIn(text).reverse()) {
+  return replaceActs(text, ({ action, value, start, end }) => {
     const next = change(action, value);
-    if (next !== value)
-      changed = changed.slice(0, start) + doText(action, next) + changed.slice(end);
-  }
-  return changed;
+    return next === value ? text.slice(start, end) : doText(action, next);
+  });
 }

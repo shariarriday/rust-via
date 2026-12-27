@@ -151,7 +151,7 @@
   {:else if current === 'macros'}
     <MacrosTab {controller} {toasts} {confirm} />
   {:else if current === 'hotkeys' && profiles}
-    <HotkeysTab store={profiles} {plugins} {toasts} {confirm} {app} />
+    <HotkeysTab store={profiles} {plugins} {toasts} {confirm} {app} {controller} />
   {:else if current === 'profiles' && profiles}
     <ProfilesTab {controller} store={profiles} {plugins} {toasts} {confirm} />
   {:else if current === 'tester'}

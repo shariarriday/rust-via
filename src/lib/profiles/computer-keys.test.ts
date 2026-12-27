@@ -1,7 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import { KeycodeCodec } from '$lib/keycodes/codec';
 import { newProfile } from '../../test/fake-native';
-import { COMPUTER_KEYS, computerKey, computerLegend, freeKey, hotkeysOn } from './computer-keys';
+import {
+  COMPUTER_KEYS,
+  computerKey,
+  computerLegend,
+  freeKey,
+  hotkeysOn,
+  keysOf,
+} from './computer-keys';
 import type { Binding } from './model';
 
 const binding = (trigger: string, change: Partial<Binding> = {}): Binding => ({
@@ -25,6 +32,14 @@ describe.each([10, 12])('keys for the computer, on VIA protocol %i', (protocolVe
     for (const other of ['KC_F12', 'KC_A', 'LCTL(KC_F13)', 'KC_NO']) {
       expect(computerKey(codec.parse(other), codec), other).toBeNull();
     }
+  });
+
+  it('are among those a keyboard has, unless only its firmware knows', () => {
+    const macro = [{ type: 'tap', keycode: codec.parse('KC_F13') } as const];
+    const has = keysOf(keymap('KC_A', 'LSFT_T(KC_ENTER)', 'MO(1)', 'QK_GESC'), [macro], codec);
+    expect([...has!].sort()).toEqual(['a', 'ent', 'esc', 'f13', 'grv']);
+    expect(keysOf(keymap('KC_NUHS'), [], codec)).toContain('bsls');
+    expect(keysOf(keymap('KC_A', 'TD(0)'), [], codec)).toBeNull();
   });
 
   it('are free when nothing sends them and no hotkey has them', () => {

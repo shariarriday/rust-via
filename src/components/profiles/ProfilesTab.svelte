@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import BindingEditor from './BindingEditor.svelte';
+  import ImportProfile from './ImportProfile.svelte';
   import Problems from './Problems.svelte';
   import SaveBar from './SaveBar.svelte';
   import Icon from '../common/Icon.svelte';
@@ -12,13 +13,16 @@
     describeSettings,
     displayLabel,
     screenCommands,
+    type Profile,
   } from '$lib/profiles/model';
+  import { shareProfile } from '$lib/profiles/share';
   import type { ConfirmStore } from '$lib/state/confirm.svelte';
   import type { KeyboardController } from '$lib/state/keyboard-controller.svelte';
   import type { PluginsStore } from '$lib/state/plugins.svelte';
   import type { ProfilesStore } from '$lib/state/profiles.svelte';
   import type { ToastStore } from '$lib/state/toasts.svelte';
   import { errorMessage } from '$lib/utils/async';
+  import { backupFilename, downloadJson } from '$lib/utils/files';
 
   interface Props {
     controller: KeyboardController;
@@ -80,6 +84,16 @@
     } catch (error) {
       toasts.push('error', errorMessage(error));
     }
+  }
+
+  function exportProfile(profile: Profile) {
+    const { macros, scenes } = store;
+    downloadJson(backupFilename(profile.name), shareProfile({ profile, macros, scenes }));
+    toasts.push(
+      'info',
+      'The file holds what these hotkeys type and run, word for word. Look it over before you pass it on.',
+      7000,
+    );
   }
 
   async function removeProfile(name: string) {
@@ -159,6 +173,7 @@
         </button>
       {/each}
       <button class="btn btn-sm" onclick={() => store.addProfile()}>New profile</button>
+      <ImportProfile {store} {references} {toasts} />
       {#if suggestions.length}
         <p class="muted small">Recent apps</p>
         <div class="chip-tabs">
@@ -187,6 +202,9 @@
               oninput={(event) => store.renameProfile(profile, event.currentTarget.value)}
             />
           </label>
+          <button class="btn btn-ghost btn-sm" onclick={() => exportProfile(profile)}>
+            Export…
+          </button>
           <button class="btn btn-ghost btn-sm" onclick={() => removeProfile(profile.name)}>
             Delete profile
           </button>

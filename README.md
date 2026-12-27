@@ -34,6 +34,10 @@ definition. It is not affiliated with the VIA project.
   and if a keyboard may not be opened, the app says why and what to do.
 - **Typing statistics,** if you want them: a heatmap of your keys, and which ones fire twice. The app can
   ignore those second presses until you have cleaned or replaced the switch.
+- **Share a profile:** export one to a file for somebody else. Importing one shows everything it would run,
+  open or type before you agree, and its commands come in switched off.
+- **Finds and checks hotkeys:** press a key to see what it does in every profile, or that it is free. The
+  Hotkeys tab also points out hotkeys that can never work, or that hide something you may need.
 - **Says what it did:** after a hotkey, a few words on the screen say what came of it, such as _Volume 40%_,
   or why it failed.
 - **Always ready:** the app lives in the tray and starts at login, so all of this keeps working with

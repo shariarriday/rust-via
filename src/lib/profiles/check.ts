@@ -1,0 +1,127 @@
+import { BASIC_KEYCODES } from '$lib/keycodes/basic';
+import type { References } from './actions';
+import {
+  describeHotkeys,
+  heldFor,
+  isOn,
+  keyOf,
+  ordinaryKeys,
+  sameKeys,
+  type Hotkey,
+} from './hotkeys';
+import type { Binding } from './model';
+import { isKept, usualUse } from './system-shortcuts';
+
+/** A hotkey that never works, or may surprise. */
+export interface Finding {
+  readonly text: string;
+  readonly hotkey: Hotkey;
+}
+
+export interface World {
+  readonly windows: boolean;
+  readonly references: References;
+  /** The connected keyboard and the keys it can send, if that is known. */
+  readonly keyboard: { readonly name: string; readonly keys: ReadonlySet<string> } | null;
+}
+
+const LONGEST = 60;
+const short = (text: string) => (text.length > LONGEST ? `${text.slice(0, LONGEST)}…` : text);
+
+const nameOf = ({ profile }: Hotkey) => profile.name || 'Unnamed';
+const sameDeed = (a: Binding, b: Binding) =>
+  a.when === b.when && a.action === b.action && a.value === b.value;
+
+/** Media keys are left out: a knob sends them too, and is on no layer. */
+const TOLD_BY_LAYERS = new Set(
+  BASIC_KEYCODES.filter(({ group }) => group !== 'media').map(({ name }) => keyOf(name)),
+);
+
+/** What is worth a look about hotkeys, the worst first. It only advises. */
+export function worthALook(hotkeys: readonly Hotkey[], world: World): Finding[] {
+  const { windows, references, keyboard } = world;
+  const inUse = hotkeys.filter(({ binding }) => binding.enabled);
+  const onKeys = inUse.filter(({ binding }) => binding.trigger.trim());
+  const general = onKeys.filter(({ profile }) => !profile.apps.length);
+
+  const unfinished = ({ binding: { trigger, action, value } }: Hotkey) => {
+    if (!trigger.trim()) return 'has no keys yet.';
+    const played = references.macros.find(({ name }) => action === 'play' && name === value);
+    const isEmpty = action !== 'overlay' && (!value.trim() || played?.text === '');
+    return isEmpty ? 'does nothing yet.' : null;
+  };
+
+  const never = ({ binding }: Hotkey) =>
+    isKept(binding.trigger, windows) ? 'cannot work: Windows keeps it to itself.' : null;
+
+  const clashes = ({ note }: Hotkey) =>
+    note?.clash ? 'gets in the way of another hotkey of its profile.' : null;
+
+  const unreachable = ({ binding }: Hotkey) => {
+    const missing = ordinaryKeys(binding.trigger).filter(
+      (key) => TOLD_BY_LAYERS.has(key) && !keyboard?.keys.has(key),
+    );
+    if (!keyboard || !missing.length) return null;
+    const what = missing.join(' and ').toUpperCase();
+    const isAll = sameKeys(binding.trigger) === what.toLowerCase();
+    const so = windows ? 'only another keyboard can press it' : 'it never works';
+    return `${isAll ? 'is' : `needs ${what}, which is`} on no layer of your ${keyboard.name}, so ${so}.`;
+  };
+
+  // A hold or a double tap leaves the shortcut itself as it is.
+  const covers = ({ binding: { trigger, when } }: Hotkey) => {
+    const use = when === 'press' || when === 'tap' ? usualUse(trigger, windows) : null;
+    return use && !isKept(trigger, windows) ? `hides what it usually does: it ${use}.` : null;
+  };
+
+  const replaces = ({ profile, binding, index }: Hotkey) => {
+    if (!profile.apps.length) return null;
+    const own = profile.bindings.filter(({ enabled }) => enabled);
+    const keys = sameKeys(binding.trigger);
+    // Told once for a key, however many ways it is pressed.
+    const isFirst =
+      own.find(({ trigger }) => sameKeys(trigger) === keys) === profile.bindings[index];
+    const hidden = general.filter(({ binding: other }) => {
+      const isHidden =
+        (isFirst && sameKeys(other.trigger) === keys) ||
+        (binding.when === 'press' && heldFor(other.trigger) === keys);
+      const isSame = (mine: Binding) =>
+        sameKeys(mine.trigger) === sameKeys(other.trigger) && sameDeed(mine, other);
+      return isHidden && !own.some(isSame);
+    });
+    if (!hidden.length) return null;
+    const what = hidden.map(
+      ({ binding: other }) => `${other.trigger} (${short(describeHotkeys([other], references))})`,
+    );
+    return `takes the place of ${what.join(', ')} in ${nameOf(hidden[0]!)}.`;
+  };
+
+  const off = ({ binding }: Hotkey) => (binding.enabled ? null : 'is turned off.');
+
+  const find = (all: readonly Hotkey[], tell: (hotkey: Hotkey) => string | null): Finding[] =>
+    all.flatMap((hotkey) => {
+      const what = tell(hotkey);
+      const name = `${hotkey.binding.trigger.trim() || 'A hotkey'} in ${nameOf(hotkey)}`;
+      return what ? [{ text: `${name} ${what}`, hotkey }] : [];
+    });
+  return [
+    ...find(onKeys, never),
+    ...find(onKeys, clashes),
+    ...find(onKeys, unreachable),
+    ...find(inUse, unfinished),
+    ...find(onKeys, covers),
+    ...find(onKeys, replaces),
+    ...find(hotkeys, off),
+  ];
+}
+
+/** What there is to say about keys somebody pressed: who uses them, or that they are free. */
+export function tellKeys(keys: string, hotkeys: readonly Hotkey[], windows: boolean): string {
+  const found = hotkeys.filter(({ binding }) => isOn(binding.trigger, keys));
+  const users = new Set(found.filter(({ binding }) => binding.enabled).map(nameOf));
+  if (users.size) return `${keys} does something in ${[...users].join(', ')}.`;
+  const free = found.length ? 'is free: what is on it is turned off.' : 'is free.';
+  if (isKept(keys, windows)) return `${keys} ${free} But Windows keeps it to itself.`;
+  const use = usualUse(keys, windows);
+  return `${keys} ${free}${use ? ` But it usually ${use}.` : ''}`;
+}

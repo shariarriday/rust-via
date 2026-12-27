@@ -1,17 +1,20 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
+  import { onMount, tick } from 'svelte';
   import Icon from '../common/Icon.svelte';
   import Toggle from '../common/Toggle.svelte';
   import RangeField from '../common/RangeField.svelte';
   import BindingEditor from '../profiles/BindingEditor.svelte';
   import Problems from '../profiles/Problems.svelte';
   import SaveBar from '../profiles/SaveBar.svelte';
+  import KeyFinder from './KeyFinder.svelte';
   import MacroLibrary from './MacroLibrary.svelte';
   import RulesCard from './RulesCard.svelte';
   import SnippetList from './SnippetList.svelte';
-  import { listHotkeys, type Hotkey } from '$lib/profiles/hotkeys';
+  import WorthALook from './WorthALook.svelte';
+  import { isOn, listHotkeys, type Hotkey } from '$lib/profiles/hotkeys';
   import type { AppStore } from '$lib/state/app.svelte';
   import type { ConfirmStore } from '$lib/state/confirm.svelte';
+  import type { KeyboardController } from '$lib/state/keyboard-controller.svelte';
   import type { PluginsStore } from '$lib/state/plugins.svelte';
   import type { ProfilesStore } from '$lib/state/profiles.svelte';
   import type { ToastStore } from '$lib/state/toasts.svelte';
@@ -22,10 +25,15 @@
     toasts: ToastStore;
     confirm: ConfirmStore;
     app?: AppStore | null;
+    /** Tells which keys the connected keyboard has. */
+    controller?: KeyboardController | null;
   }
 
-  let { store, plugins, toasts, confirm, app = null }: Props = $props();
+  let { store, plugins, toasts, confirm, app = null, controller = null }: Props = $props();
   let filter = $state('');
+  /** Keys that were pressed to find their hotkeys. */
+  let keys = $state('');
+  let card = $state<HTMLElement>();
   let target = $state(0);
   const hotkeys = $derived(listHotkeys(store.profiles));
   const references = $derived(store.references(plugins.plugins));
@@ -34,17 +42,25 @@
 
   /** A new one, without keys yet, always shows. */
   function shown({ profile, binding }: Hotkey): boolean {
+    if (keys && binding.trigger) return isOn(binding.trigger, keys);
     const words = `${profile.name} ${binding.trigger} ${binding.action} ${binding.value}`;
     return !binding.trigger || words.toLowerCase().includes(filter.trim().toLowerCase());
   }
   const visible = $derived(hotkeys.filter(shown));
+
+  async function goTo(hotkey: Hotkey) {
+    filter = keys = '';
+    await tick();
+    const row = card?.querySelectorAll('.hotkey')[hotkeys.indexOf(hotkey)];
+    row?.querySelector<HTMLElement>('input[type="text"]')?.focus();
+  }
 </script>
 
 {#if store.loaded}
-  <section class="card" aria-label="Hotkeys">
+  <section class="card" aria-label="Hotkeys" bind:this={card}>
     <div class="card-head">
       <h2><Icon name="hotkeys" /> Hotkeys</h2>
-      <input type="search" aria-label="Find a hotkey" placeholder="Find…" bind:value={filter} />
+      <KeyFinder bind:words={filter} bind:keys {hotkeys} />
       <p>
         Every hotkey of every profile. They work in the background, and rest while this window is in
         front. On Windows they work on any keyboard, on Linux on the VIA keyboard while it is on its
@@ -52,6 +68,7 @@
       </p>
     </div>
     <Problems {store} />
+    <WorthALook {hotkeys} {references} {controller} onshow={goTo} />
 
     {#each visible as { profile, binding, index, note } (binding)}
       <div class="hotkey">
@@ -154,10 +171,6 @@
 {/if}
 
 <style>
-  .card-head input {
-    margin-left: auto;
-  }
-
   .hotkey {
     display: flex;
     align-items: start;

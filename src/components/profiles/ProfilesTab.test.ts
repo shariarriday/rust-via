@@ -1,14 +1,17 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import ProfilesTab from './ProfilesTab.svelte';
 import { createDemoKeyboard } from '$lib/device/demo';
 import { BUILTIN_DEFINITIONS } from '$lib/definition/builtin';
 import { DefinitionRegistry } from '$lib/definition/registry';
+import type { Binding } from '$lib/profiles/model';
+import { shareProfile } from '$lib/profiles/share';
 import { ConfirmStore } from '$lib/state/confirm.svelte';
 import { KeyboardController } from '$lib/state/keyboard-controller.svelte';
 import { PluginsStore } from '$lib/state/plugins.svelte';
 import { ProfilesStore } from '$lib/state/profiles.svelte';
 import { ToastStore } from '$lib/state/toasts.svelte';
+import * as files from '$lib/utils/files';
 import { FakeNative, newProfile } from '../../test/fake-native';
 
 async function setup(prepare: (native: FakeNative) => void = () => {}, keyboard = true) {
@@ -293,6 +296,149 @@ describe('ProfilesTab', () => {
     await setup((native) => (native.displaysError = problem));
     expect(await screen.findByText(problem)).toBeInTheDocument();
     expect(screen.getByRole('option', { name: 'Display 1 (not connected)' })).toBeInTheDocument();
+  });
+
+  describe('with a profile from a file', () => {
+    const hotkey = (trigger: string, change: Partial<Binding>): Binding => ({
+      trigger,
+      action: 'open',
+      value: 'zoom',
+      when: 'press',
+      enabled: true,
+      ...change,
+    });
+    const theirs = {
+      profile: newProfile('Code', {
+        apps: ['code', 'vim'],
+        bindings: [
+          hotkey('F1', { action: 'run', value: 'del \u202e*' }),
+          hotkey('F2', { action: 'play', value: 'Greeting', when: 'hold' }),
+          hotkey('F3', { action: 'window', value: 'left' }),
+          hotkey('F4', { action: 'profile', value: 'Work' }),
+        ],
+      }),
+      macros: [{ name: 'Greeting', text: 'Hello{do open https://example.com}' }],
+      scenes: [],
+    };
+    const choose = (text: string) =>
+      fireEvent.change(screen.getByLabelText('Profile file to import'), {
+        target: { files: [new File([text], 'code.json')] },
+      });
+    const mine = (native: FakeNative) => {
+      native.profiles.profiles.push(newProfile('Code', { apps: ['Code.exe', 'codium'] }));
+      native.profiles.macros = [{ name: 'Greeting', text: 'Mine' }];
+    };
+
+    it('says what it does, and adds it once the user agrees', async () => {
+      const { native, toast } = await setup(mine);
+      await choose(JSON.stringify(shareProfile(theirs)));
+      const dialog = within(await screen.findByRole('dialog'));
+      expect(dialog.getByRole('heading', { name: /“Code \(2\)”/ })).toBeInTheDocument();
+
+      const commands = within(dialog.getByRole('list', { name: 'Can run commands' }));
+      expect(commands.getByText('del ‹202e›*')).toBeInTheDocument();
+      // It types into what it has opened.
+      expect(commands.getByText('https://example.com')).toBeInTheDocument();
+      expect(commands.getByText('Hello')).toBeInTheDocument();
+      expect(dialog.getByRole('list', { name: 'Other hotkeys' })).toHaveTextContent('Left half');
+      expect(dialog.getByRole('list', { name: 'Left out' })).toHaveTextContent(
+        'F4: there is no profile called “Work”',
+      );
+      expect(dialog.getByRole('list', { name: 'Comes with it' })).toHaveTextContent('Greeting (2)');
+      expect(native.profiles.profiles).toHaveLength(2);
+
+      const [command, greeting] = commands.getAllByRole('checkbox');
+      expect(command).not.toBeChecked();
+      expect(dialog.getByLabelText(/^F3/)).toBeChecked();
+      await fireEvent.click(greeting!);
+
+      native.rejectSave = 'profile "Code (2)": unknown key "F99"';
+      await fireEvent.click(dialog.getByRole('button', { name: 'Add profile' }));
+      expect(await dialog.findByRole('alert')).toHaveTextContent(
+        'Nothing was added: profile "Code',
+      );
+      expect(native.profiles.profiles).toHaveLength(2);
+
+      const add = dialog.getByRole('button', { name: 'Add profile' });
+      await Promise.all([fireEvent.click(add), fireEvent.click(add)]);
+      await waitFor(() => expect(toast()).toBe('Added the profile “Code (2)”.'));
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+      expect(screen.getByLabelText('Name')).toHaveValue('Code (2)');
+      expect(native.profiles.profiles).toHaveLength(3);
+      const added = native.profiles.profiles[2]!;
+      // The app stays with the profile that has it.
+      expect(added.apps).toEqual(['vim']);
+      expect(added.bindings.map(({ value, enabled }) => [value, enabled])).toEqual([
+        ['del \u202e*', false],
+        ['Greeting (2)', true],
+        ['left', true],
+      ]);
+      expect(native.profiles.macros.map(({ text }) => text)).toEqual([
+        'Mine',
+        theirs.macros[0]!.text,
+      ]);
+      expect(saveButton()).toBeDisabled();
+    });
+
+    it('takes an app from another profile only when asked to', async () => {
+      const { native } = await setup(mine);
+      await choose(JSON.stringify(shareProfile(theirs)));
+      const dialog = within(await screen.findByRole('dialog'));
+      await fireEvent.click(dialog.getByLabelText('Take code from your profile “Code”'));
+      await fireEvent.click(dialog.getByRole('button', { name: 'Add profile' }));
+      await waitFor(() => expect(native.profiles.profiles).toHaveLength(3));
+      expect(native.profiles.profiles.map(({ apps }) => apps)).toEqual([
+        [],
+        ['codium'],
+        ['code', 'vim'],
+      ]);
+    });
+
+    it('asks for an app when it would be for every app', async () => {
+      const { native } = await setup();
+      const everywhere = { ...theirs, profile: { ...theirs.profile, apps: [] } };
+      await choose(JSON.stringify(shareProfile(everywhere)));
+      const dialog = within(await screen.findByRole('dialog'));
+      const add = dialog.getByRole('button', { name: 'Add profile' });
+      expect(dialog.getByRole('alert')).toHaveTextContent('Say which app it is for.');
+      expect(add).toBeDisabled();
+      await fireEvent.input(dialog.getByLabelText('App it is for'), { target: { value: 'gimp' } });
+      await fireEvent.click(add);
+      await waitFor(() => expect(native.profiles.profiles[1]?.apps).toEqual(['gimp']));
+    });
+
+    it('adds nothing when the user does not agree, or the file is none', async () => {
+      const { native, toast } = await setup();
+      const before = structuredClone(native.profiles);
+      await choose(JSON.stringify(shareProfile(theirs)));
+      await fireEvent.click(await screen.findByRole('button', { name: 'Cancel' }));
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+
+      await choose('{');
+      await waitFor(() =>
+        expect(toast()).toMatch(/import “code.json”: The file is not valid JSON/),
+      );
+      await choose(JSON.stringify({ ...shareProfile(theirs), version: 2 }));
+      await waitFor(() => expect(toast()).toMatch(/newer version of rust-via/));
+      await choose(' '.repeat(200_001));
+      await waitFor(() => expect(toast()).toMatch(/too large/));
+      expect(native.profiles).toEqual(before);
+      expect(saveButton()).toBeDisabled();
+    });
+
+    it('writes one with what it uses', async () => {
+      const download = vi.spyOn(files, 'downloadJson').mockImplementation(() => undefined);
+      const { toast } = await setup((native) => {
+        native.profiles.profiles[0]!.bindings = [hotkey('F1', { action: 'play', value: 'Hi' })];
+        native.profiles.macros = ['Hi', 'Private'].map((name) => ({ name, text: name }));
+      });
+      await fireEvent.click(screen.getByRole('button', { name: 'Export…' }));
+      const [name, data] = download.mock.calls[0]!;
+      expect(name).toMatch(/^default-.*\.json$/);
+      expect(data).toMatchObject({ version: 1, macros: [{ name: 'Hi', text: 'Hi' }], scenes: [] });
+      expect(toast()).toContain('Look it over before you pass it on');
+      download.mockRestore();
+    });
   });
 
   it('deletes a profile after asking', async () => {

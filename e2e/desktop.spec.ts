@@ -209,3 +209,83 @@ test('makes an automation that plays a macro with actions', async ({ page }) => 
     },
   ]);
 });
+
+test('adds a profile from a file once its commands were seen', async ({ page }) => {
+  await withCore(page);
+  await page.setViewportSize({ width: 720, height: 900 });
+  await page.goto('/');
+  await page.getByRole('tab', { name: 'Profiles' }).click();
+  const hotkey = { when: 'press', enabled: true };
+  const profile = {
+    name: 'Default',
+    apps: [],
+    bindings: [
+      { ...hotkey, trigger: 'F5', action: 'run', value: `calc${' '.repeat(300)}& evil` },
+      { ...hotkey, trigger: 'F6', action: 'play', value: 'Greeting' },
+    ],
+    lighting: [],
+    matchScreen: false,
+    hotkeyLight: null,
+  };
+  const macros = [{ name: 'Greeting', text: 'Kind regards{KC_ENT}' }];
+  const file = { kind: 'rust-via-profile', version: 1, profile, macros, scenes: [], rules: ['?'] };
+  const choose = () =>
+    page.getByLabel('Profile file to import').setInputFiles({
+      name: 'theirs.json',
+      mimeType: 'application/json',
+      buffer: Buffer.from(JSON.stringify(file)),
+    });
+  const review = page.getByRole('dialog');
+  const button = page.getByLabel('Profile file to import');
+  await button.focus();
+  await choose();
+  await review.getByRole('button', { name: 'Cancel' }).click();
+  await expect(review).toHaveCount(0);
+  await expect(button).toBeFocused();
+  await choose();
+  await expect(review.getByRole('heading', { name: 'Add the profile' })).toBeInViewport();
+  const commands = review.getByRole('list', { name: 'Can run commands' });
+  await expect(commands.getByText('& evil')).toBeVisible();
+  await expect(commands.getByLabel('F5')).not.toBeChecked();
+  await expect(review.getByText('Kind regards{KC_ENT}')).toBeVisible();
+  // It would be for every app, as another one is.
+  const add = review.getByRole('button', { name: 'Add profile' });
+  await expect(add).toBeDisabled();
+  await review.getByLabel('App it is for').fill('code');
+  const wide = await review.evaluate((dialog) => dialog.scrollWidth > dialog.clientWidth);
+  expect(wide).toBe(false);
+  await add.click();
+  await expect(page.getByText('Added the profile “Default (2)”.')).toBeVisible();
+  await expect(page.getByLabel('Name')).toHaveValue('Default (2)');
+  const saved = await page.evaluate(
+    () => (window as unknown as { saved: (typeof ANSWERS.get_profiles)[] }).saved,
+  );
+  expect(saved).toHaveLength(1);
+  expect(saved[0]?.rules).toEqual([]);
+  expect(saved[0]?.profiles[1]).toMatchObject({ name: 'Default (2)', apps: ['code'] });
+  expect(saved[0]?.profiles[1]?.bindings.map(({ enabled }) => enabled)).toEqual([false, true]);
+});
+
+test('says which hotkeys are worth a look, and finds one by its keys', async ({ page }) => {
+  await withCore(page);
+  await page.goto('/');
+  await page.getByRole('tab', { name: 'Hotkeys' }).click();
+  await page.getByText('Worth a look (2)').click();
+  const list = page.getByRole('list', { name: 'Worth a look' });
+  await expect(list).toContainText('Ctrl+W in Default hides what it usually does');
+  await list.getByRole('button', { name: /^F13 in Default is on no layer/ }).click();
+  const triggers = page.getByLabel('Key or shortcut');
+  await expect(triggers.last()).toBeFocused();
+  await expect(triggers.last()).toHaveValue('F13');
+
+  await page.getByRole('button', { name: 'Press its keys' }).click();
+  await page.keyboard.press('Q');
+  await expect(page.getByText('Q does something in Default.')).toBeVisible();
+  await expect(triggers).toHaveCount(1);
+  await page.getByRole('button', { name: 'Press its keys' }).click();
+  await page.keyboard.press('Space');
+  await expect(page.getByText('SPC is free.')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Press its keys' })).toBeVisible();
+  await page.getByRole('button', { name: 'Show all hotkeys' }).click();
+  await expect(triggers).toHaveCount(5);
+});

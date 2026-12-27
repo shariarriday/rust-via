@@ -1,0 +1,246 @@
+<script lang="ts">
+  import { onMount, untrack } from 'svelte';
+  import { WHENS, type References } from '$lib/profiles/actions';
+  import { chooseApps, ownerOf, type Adopted } from '$lib/profiles/adopt';
+  import { canRun, doingsOf } from '$lib/profiles/doings';
+  import type { Profile } from '$lib/profiles/model';
+  import type { SharedProfile } from '$lib/profiles/share';
+  import { visible } from '$lib/utils/visible';
+
+  // Shows what somebody's profile does, and asks whether to add it. Whatever the file
+  // says is shown in full, and through `visible`.
+  interface Props {
+    offer: Adopted;
+    /** Why it could not be added. */
+    problem: string;
+    references: References;
+    /** Those there are, whose apps are not free. */
+    profiles: readonly Profile[];
+    recentApps: readonly string[];
+    onadd: (chosen: SharedProfile) => void;
+    oncancel: () => void;
+  }
+
+  let { offer, problem, references, profiles, recentApps, onadd, oncancel }: Props = $props();
+  const { profile, macros, scenes, leftOut } = untrack(() => offer);
+
+  /** Names in the file go first, as they are what its hotkeys mean. */
+  const to = $derived({
+    ...references,
+    macros,
+    profiles: [profile, ...references.profiles],
+    scenes: [...scenes, ...references.scenes],
+  });
+  const hotkeys = $derived(
+    profile.bindings.map((binding, index) => {
+      const doings = doingsOf(binding, to);
+      const how = WHENS.find(({ value }) => value === binding.when)!.label;
+      const kind = canRun(binding, to) ? 'runs' : doings.some(({ verb }) => verb) ? 'acts' : '';
+      return { trigger: binding.trigger, index, how, doings, kind };
+    }),
+  );
+  const GROUPS = [
+    {
+      kind: 'runs',
+      title: 'Can run commands',
+      hint: 'These run a command, open a file, or press shortcuts and type, which can do anything on this computer. They are off unless you tick them.',
+    },
+    {
+      kind: 'acts',
+      title: 'Opens or types something',
+      hint: 'Text goes to whatever app is in front, also to a terminal.',
+    },
+    { kind: '', title: 'Other hotkeys', hint: '' },
+  ];
+  const listed = (all: readonly { readonly name: string }[]) =>
+    all.map(({ name }) => `“${visible(name)}”`).join(', ');
+  const extras = [
+    macros.length && `Macros for your library: ${listed(macros)}.`,
+    scenes.length && `Lighting scenes: ${listed(scenes)}.`,
+    profile.lighting.length && 'Lighting of its own for the keyboard.',
+    profile.matchScreen && "The keyboard's colour follows the screen.",
+    profile.hotkeyLight && 'Lights the keys that have hotkeys.',
+  ].filter(Boolean);
+
+  const on = $state(
+    untrack(() => profile.bindings.map((binding) => binding.enabled && !canRun(binding, to))),
+  );
+  /** Apps to take from the profiles they belong to. */
+  let taken = $state<string[]>([]);
+  let named = $state('');
+  const choice = $derived(chooseApps(profile.apps, profiles, taken, named));
+
+  let dialog = $state<HTMLDialogElement>();
+  onMount(() => dialog?.showModal());
+
+  /** Gives the focus back to where it was, which only happens while it is on the page. */
+  export function close() {
+    dialog?.close();
+  }
+
+  function add() {
+    const bindings = profile.bindings.map((binding, index) => ({
+      ...binding,
+      enabled: on[index] === true,
+    }));
+    onadd({ profile: { ...profile, apps: [...choice.apps], bindings }, macros, scenes });
+  }
+</script>
+
+<dialog
+  bind:this={dialog}
+  aria-labelledby="import-title"
+  oncancel={(event) => {
+    event.preventDefault();
+    oncancel();
+  }}
+>
+  <h2 id="import-title">Add the profile “{visible(profile.name)}”?</h2>
+  <p class="muted">
+    Nothing has been added yet. Look through what it does first, above all when you do not know who
+    made it.
+  </p>
+
+  <h3>Apps</h3>
+  {#each profile.apps as app (app)}
+    {@const owner = ownerOf(app, profiles)}
+    {#if owner}
+      <label class="check">
+        <input type="checkbox" value={app} bind:group={taken} />
+        Take {visible(app)} from your profile “{owner.name}”
+      </label>
+    {:else}
+      <p>{visible(app)}</p>
+    {/if}
+  {:else}
+    <p>
+      It is for every app{choice.needsApp ? ', and you have a profile for that already.' : '.'}
+    </p>
+  {/each}
+  {#if choice.needsApp}
+    <label class="named">
+      App it is for
+      <input type="text" list="apps-here" placeholder="Program, e.g. code.exe" bind:value={named} />
+    </label>
+    <datalist id="apps-here">
+      {#each recentApps as app (app)}<option value={app}></option>{/each}
+    </datalist>
+  {/if}
+
+  {#each GROUPS as { kind, title, hint } (kind)}
+    {@const items = hotkeys.filter((hotkey) => hotkey.kind === kind)}
+    {#if items.length}
+      <h3>{title}</h3>
+      {#if hint}<p class="muted">{hint}</p>{/if}
+      <ul aria-label={title}>
+        {#each items as { trigger, index, how, doings } (index)}
+          <li>
+            <label class="check">
+              <input type="checkbox" bind:checked={on[index]} />
+              <strong>{visible(trigger)}</strong>
+              <span class="muted">{how}</span>
+            </label>
+            {#each doings as { verb, what }, place (place)}
+              <div class="doing">
+                {#if verb}{verb} <code>{visible(what)}</code>{:else}{visible(what)}{/if}
+              </div>
+            {/each}
+          </li>
+        {/each}
+      </ul>
+    {/if}
+  {/each}
+
+  {#if extras.length}
+    <h3>Comes with it</h3>
+    <ul aria-label="Comes with it">
+      {#each extras as extra (extra)}<li>{extra}</li>{/each}
+    </ul>
+  {/if}
+  {#if leftOut.length}
+    <h3>Left out</h3>
+    <ul aria-label="Left out">
+      {#each leftOut as why, index (index)}<li>{visible(why)}</li>{/each}
+    </ul>
+  {/if}
+
+  {#if problem || choice.problem}
+    <p class="error-text" role="alert">{problem || choice.problem}</p>
+  {/if}
+  <div class="buttons">
+    <button class="btn" onclick={oncancel}>Cancel</button>
+    <button class="btn btn-primary" disabled={choice.problem !== null} onclick={add}>
+      Add profile
+    </button>
+  </div>
+</dialog>
+
+<style>
+  dialog {
+    width: min(620px, calc(100vw - 2rem));
+    max-height: calc(100vh - 2rem);
+    padding: 1.4rem 1.5rem 1.2rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    background: var(--surface);
+    color: var(--text);
+    box-shadow: var(--shadow);
+    overflow-y: auto;
+  }
+
+  dialog::backdrop {
+    background: rgb(0 0 0 / 0.5);
+  }
+
+  h3 {
+    margin: 1.1rem 0 0.4rem;
+    font-size: 0.95rem;
+  }
+
+  p {
+    margin: 0 0 0.4rem;
+    overflow-wrap: anywhere;
+  }
+
+  ul {
+    display: grid;
+    gap: 0.5rem;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    overflow-wrap: anywhere;
+  }
+
+  .check {
+    display: flex;
+    align-items: center;
+    gap: 0.4rem;
+  }
+
+  .check strong {
+    min-width: 0;
+  }
+
+  .doing {
+    margin: 0.2rem 0 0 1.4rem;
+    font-size: 0.9rem;
+  }
+
+  /* Blanks and line breaks as they are, so nothing hides behind them. */
+  code {
+    unicode-bidi: isolate;
+    white-space: pre-wrap;
+  }
+
+  .named {
+    display: grid;
+    gap: 0.3rem;
+  }
+
+  .buttons {
+    display: flex;
+    justify-content: flex-end;
+    gap: 0.5rem;
+    margin-top: 1.2rem;
+  }
+</style>

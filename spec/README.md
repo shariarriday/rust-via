@@ -76,13 +76,15 @@ The status table below is the source of truth for what is done.
 | 46  | Store apps, and a Windows key hook that recovers                 | Done. See [profiles.md](profiles.md). Not tried live.                                                                                                                                                                        |
 | 47  | Labels: a word on the screen after a hotkey                      | Done. See [profiles.md](profiles.md#labels). Tried in the browser only: that the window never takes the focus on Windows was not.                                                                                            |
 | 48  | The App card, the problem report and quitting                    | Done. See [configurator.md](configurator.md#settings). Tried in unit tests and in the browser only.                                                                                                                          |
+| 49  | Sharing a profile                                                | Done. See [profiles.md](profiles.md#sharing-a-profile). Tried in unit tests, with files made to do harm, and in the browser.                                                                                                 |
+| 50  | Hotkeys worth a look, and finding one by its keys                | Done. See [profiles.md](profiles.md). What Windows keeps to itself was not tried live.                                                                                                                                       |
 
 ### Verified so far
 
 All of this runs in Docker and on CI:
 
-- 559 UI unit and component tests, at about 95% statement coverage;
-- 22 Playwright end-to-end tests;
+- 639 UI unit and component tests, at about 95% statement coverage;
+- 24 Playwright end-to-end tests;
 - a standalone C test for the optional firmware extension;
 - 294 Rust unit tests;
 - clippy with warnings as errors for Linux and Windows;

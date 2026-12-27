@@ -619,6 +619,23 @@ Also only in the desktop app. It shows the same settings from the side of the ke
   without losing it. A note says when keys are used twice in a profile, or when a key acts at once and is
   also held for others, which cannot be saved, and when an app's hotkey stands in for the default
   profile's.
+- **Finding:** the search box looks for words. _Press its keys_ takes the next key or shortcut instead, as
+  recording does, lists what is on it in every profile, also when it is held for another key, and says so
+  when it is free. A free one may still be something the system or most apps use, which it says, too.
+- **Worth a look:** one list of hotkeys that never work or may surprise, the worst first. Each line leads to
+  its hotkey, and without any there is no list. It only advises (`src/lib/profiles/check.ts`). It names
+
+  - shortcuts that Windows keeps to itself: `Win+L` and `Ctrl+Alt+Del`. On Linux they can be taken over;
+  - hotkeys that get in each other's way;
+  - keys that are on no layer and in no macro of the connected keyboard. On Windows another keyboard may have
+    them. Nothing is said about media keys, as knobs send them, too, nor when the keymap has a tap dance or
+    another key that only the firmware knows;
+  - hotkeys without keys, or that do nothing;
+  - shortcuts most people use, such as `Ctrl+C`, `Alt+F4` and `Win+D`, when pressing them does something
+    else. Held or double-tapped, they leave the shortcut as it is;
+  - hotkeys of an app that take the place of different ones in the default profile, with what those do;
+  - hotkeys that are off.
+
 - **Recording** takes the next key with the modifiers held. A second key pressed while the first is still
   down makes a pair, such as `CAPS+T`. Esc cancels and Tab moves on, so pairs that start with them are typed.
 - **Held after:** the `tapTime` of every hotkey.
@@ -658,6 +675,9 @@ unsaved edits.
 
   A second profile without apps is flagged until it gets an app.
 
+- **Export and import:** _Export…_ writes the profile to a file, _Import a profile…_ adds one. See
+  [sharing a profile](#sharing-a-profile).
+
 - **Recording a trigger:** _Record key n_ records the next key or shortcut pressed. Esc cancels
   and Tab moves on; type `ESC` or `TAB` to bind those keys.
 - **Screen colour card:** sets how matching profiles follow the screen: the display, chosen from
@@ -665,6 +685,59 @@ unsaved edits.
   profiles.
 - **Saving:** _Save profiles_ checks and saves everything, showing the reason if anything is
   invalid; _Revert_ drops unsaved edits. Deleting a profile asks first.
+
+## Sharing a profile
+
+A profile can be passed on in a file of its own (`src/lib/profiles/share.ts`). It holds the profile as it is
+in the editor, and the macros and scenes that its hotkeys use, also from inside macros:
+
+```json
+{
+  "kind": "rust-via-profile",
+  "version": 1,
+  "profile": { "name": "Code", "apps": ["code"], "bindings": [], "…": "…" },
+  "macros": [{ "name": "Greeting", "text": "Kind regards{KC_ENT}" }],
+  "scenes": []
+}
+```
+
+Text shortcuts, automations and the screen colour's settings belong to no profile and are not in it. Hotkeys
+that have no keys yet are left out.
+
+**Whoever opens it may not know who made it,** so a file must not be able to run, open or type anything
+that the user has not seen and agreed to:
+
+- **Only what is known gets in.** The file is read field by field into a new profile. Other fields, and
+  macros and scenes no hotkey uses, are dropped, so they can neither be added nor go unseen. An action this
+  version does not know, also in a macro, makes it refuse the file.
+- **Everything is named first.** A dialog lists each hotkey with the commands it runs, the programs and links
+  it opens and the text it types, in full, also those inside macros. Characters that are invisible or turn
+  text around are shown by their number, as `‹202e›`. Nothing is added until _Add profile_. A macro of more
+  than 20,000 characters is refused, as nobody would look through it.
+- **Commands come in switched off,** unless the user ticks them. Some things count as commands that do not say so
+  (`src/lib/profiles/doings.ts`), and rather too many than too few:
+  - opening anything but a program by its bare name or a web page, since a path can lead to another computer. A
+    page with other letters in its address than plain ones counts as well, as it can look like another page;
+  - pressing any key in the same macro that opens something, or typing in one that presses keys which do not
+    write. `Win+R`, a name and Enter run a command, too;
+  - switching a plugin that is a program of its own.
+- **What is typed** goes to whatever app is in front, which may be a terminal. The dialog says so; it cannot
+  tell which text is harmful there.
+- **The core has the last word.** The profile is saved at once, together with its macros and scenes, and
+  unsaved edits stay as they are. When the core refuses it, nothing is added and the dialog says why.
+
+**How it fits in** (`src/lib/profiles/adopt.ts`):
+
+- **Names** that exist already, saved or only edited, get a number, as in `Code (2)`, wherever the file calls
+  them. So do names that mean something to the user's own hotkeys, such as `none` or, next to a scene _Red_,
+  `Red on`.
+- **Hotkeys that refer to something** neither in the file nor here, such as another profile, are left out, and
+  the dialog says which.
+- **Apps** that belong to another profile stay there unless the user ticks them, and cannot be the last one of
+  that profile. When none is left, or the file is for every app and there is such a profile already, the
+  user names an app.
+
+A file that is something else, damaged, from a newer version or larger than 200 kB is refused with a reason.
 
 ## Errors
 

@@ -205,6 +205,8 @@ Only in the desktop app. See [profiles.md](profiles.md#hotkeys-tab).
   - in the desktop app, also `desktop`: the profiles with their hotkeys, automations, macros, text shortcuts and scenes, the plugins with
     their settings and order, and the lights-out settings.
 
+  A single profile can be [exported by itself](profiles.md#sharing-a-profile).
+
   The core fields match VIA's own saved layouts. A restore reports, rather than skips silently,
   keys or macros it could not apply, and plugins that are not installed here. Because hotkeys can start
   programs, the question before a restore names every program the file could start, also from

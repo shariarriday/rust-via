@@ -66,6 +66,39 @@ describe('saving one hotkey', () => {
     expect(store.dirty).toBe(false);
   });
 
+  it('happens for a whole profile, too, which takes its apps along', async () => {
+    const { native, store } = await setup([
+      newProfile('Default'),
+      newProfile('Code', { apps: ['Code.exe', 'codium'] }),
+    ]);
+    store.profiles[1]!.name = 'Mine';
+    const shared = {
+      profile: newProfile('Theirs', { apps: ['code'], bindings: [hotkey('F1', 'zoom')] }),
+      macros: [{ name: 'Hi', text: 'Hello' }],
+      scenes: [{ name: 'Red', lighting: [] }],
+    };
+    native.rejectSave = 'unknown key "F1"';
+    await expect(store.addShared(shared)).rejects.toBe('unknown key "F1"');
+    expect(store.known.macros.length + store.scenes.length).toBe(0);
+
+    await store.addShared(shared);
+    const { profiles, macros, scenes } = native.profiles;
+    expect(profiles.map(({ name, apps }) => [name, apps])).toEqual([
+      ['Default', []],
+      ['Code', ['codium']],
+      ['Theirs', ['code']],
+    ]);
+    expect({ profile: profiles[2], macros, scenes }).toEqual(shared);
+    expect(store.current?.name).toBe('Theirs');
+    expect(store.profiles[1]).toMatchObject({ name: 'Mine', apps: ['codium'] });
+    // Names that are only edited are taken, and so are those only saved.
+    expect(store.known.profiles.map(({ name }) => name)).toEqual(
+      expect.arrayContaining(['Mine', 'Code']),
+    );
+    store.revert();
+    expect(store.profiles).toEqual(profiles);
+  });
+
   it('knows the keys of saved and of edited hotkeys', async () => {
     const { store } = await setup();
     store.profiles[0]!.bindings[0]!.trigger = 'F2';

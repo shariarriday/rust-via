@@ -1,0 +1,105 @@
+import { describe, expect, it } from 'vitest';
+import { canRun, doingsOf } from './doings';
+import type { Action, Binding } from './model';
+
+const hotkey = (action: Action, value: string): Binding => ({
+  trigger: 'F1',
+  action,
+  value,
+  when: 'press',
+  enabled: true,
+});
+const macros = [
+  { name: 'Hidden', text: `Hello${' '.repeat(200)}{do  run evil \\} & more}{KC_ENT}` },
+  { name: 'Kind', text: 'Kind regards{KC_ENT}' },
+];
+const plugins = [
+  { id: 'timer', name: 'Focus timer', program: null },
+  { id: 'clock', name: 'Clock', program: 'clock.exe' },
+];
+const to = { macros, plugins, profiles: [], scenes: [], outputs: [] };
+
+describe('what a hotkey does to the computer', () => {
+  it('is named in full, also from inside a macro', () => {
+    const path = 'C:\\a\\very\\long\\way\\tool.exe';
+    expect(doingsOf(hotkey('run', 'shutdown /s'), to)).toEqual([
+      { verb: 'Runs', what: 'shutdown /s' },
+    ]);
+    expect(doingsOf(hotkey('open', path), to)).toEqual([{ verb: 'Opens', what: path }]);
+    expect(doingsOf(hotkey('play', 'Hidden'), to)).toEqual([
+      { verb: 'Runs', what: 'evil } & more' },
+      { verb: 'Types', what: `Hello${' '.repeat(200)}{KC_ENT}` },
+    ]);
+    expect(doingsOf(hotkey('macro', '{do open zoom}{800}{do window left}'), to)).toEqual([
+      { verb: 'Opens', what: 'zoom' },
+      { verb: '', what: 'Left half' },
+    ]);
+    expect(doingsOf(hotkey('remap', 'KC_ESC'), to)).toEqual([{ verb: '', what: 'Acts as ESC' }]);
+    expect(doingsOf(hotkey('play', 'Gone'), to)).toEqual([{ verb: '', what: 'Nothing' }]);
+  });
+
+  it.each([
+    ['run', 'calc'],
+    ['play', 'Hidden'],
+    ['macro', '{do run calc}'],
+    // From another computer, or by a program that takes such links.
+    ['open', '\\\\server\\share\\tool.exe'],
+    ['open', '//server/share/tool.exe'],
+    ['open', 'C:\\tool.exe'],
+    ['open', 'file://server/tool.exe'],
+    ['open', 'ms-msdt:/id'],
+    ['open', '%COMSPEC%'],
+    ['macro', '{do open \\\\server\\tool.exe}'],
+    // Win+R or the Start menu, and a name.
+    ['macro', '{KC_LGUI,KC_R}{500}calc{KC_ENT}'],
+    ['macro', '{LWIN}calc{ENT}'],
+    ['macro', '{+KC_LEFT_GUI}{R}{-KC_LEFT_GUI}{C}{M}{D}{ENT}'],
+    ['macro', '{LCTL,ESC}{500}{ENT}'],
+    ['macro', '{do open cmd}{500}del *{KC_ENT}'],
+    ['macro', '{do open cmd}{800}{C,A,L,C,ENT}'],
+    ['macro', '{do open cmd}{800}{KC_LCTL,KC_V}'],
+    // A program of its own, which starts.
+    ['toggle', 'plugin:clock'],
+    ['toggle', ' plugin:clock on '],
+    ['macro', '{do toggle plugin:clock on}'],
+    // The first letter is not a Latin one.
+    ['open', 'https://\u0430pple.com'],
+  ] as const)('could be a command: %s %s', (action, value) => {
+    expect(canRun(hotkey(action, value), to)).toBe(true);
+  });
+
+  it.each([
+    ['play', 'Kind'],
+    ['macro', 'Hi \\{there}{KC_TAB}{date}{200}!{ENT}'],
+    ['macro', '{KC_LCTL,KC_C}'],
+    ['macro', '{do open zoom}{800}{do window left}'],
+    ['open', 'Visual Studio Code'],
+    ['open', 'https://example.com/a?b=c'],
+    ['remap', 'KC_ESC'],
+    ['volume', '+5'],
+    ['toggle', 'plugin:timer on'],
+    ['toggle', 'rgb'],
+  ] as const)('is no command: %s %s', (action, value) => {
+    expect(canRun(hotkey(action, value), to)).toBe(false);
+  });
+
+  it('is told as the desktop app reads it, without blanks around', () => {
+    expect(doingsOf(hotkey('volume', 'mute off '), to)).toEqual(
+      doingsOf(hotkey('volume', 'mute off'), to),
+    );
+    expect(doingsOf(hotkey('volume', 'mute off '), to)).not.toEqual(
+      doingsOf(hotkey('volume', 'mute'), to),
+    );
+  });
+
+  it('is found out at once, however the file is made', () => {
+    const start = performance.now();
+    for (const text of [
+      '{do '.repeat(50_000),
+      '{'.repeat(200_000),
+      '{do volume +5}'.repeat(14_000),
+    ])
+      canRun(hotkey('macro', text), to);
+    expect(performance.now() - start).toBeLessThan(2000);
+  });
+});

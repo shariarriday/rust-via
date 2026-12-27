@@ -1,18 +1,33 @@
 <script lang="ts">
   import KeyboardView from '../keyboard/KeyboardView.svelte';
   import KeyCap from '../keyboard/KeyCap.svelte';
+  import ComputerKeyCard from './ComputerKeyCard.svelte';
   import KeycodePicker from './KeycodePicker.svelte';
+  import KeymapCheck from './KeymapCheck.svelte';
+  import LayerOverlayCard from './LayerOverlayCard.svelte';
   import { gridLayout, resolveLayout } from '$lib/definition/layout';
   import type { LayoutKey } from '$lib/definition/types';
   import { keycodeNameForCode } from '$lib/keycodes/browser';
-  import type { KeycodeCodec } from '$lib/keycodes/codec';
+  import { checkKeymap, type Advice } from '$lib/keycodes/check';
+  import type { KeycodeCodec, KeyLegend } from '$lib/keycodes/codec';
+  import type { LayerBackend } from '$lib/layers/model';
+  import { computerLegend } from '$lib/profiles/computer-keys';
   import type { KeyboardController } from '$lib/state/keyboard-controller.svelte';
+  import type { PluginsStore } from '$lib/state/plugins.svelte';
+  import type { ProfilesStore } from '$lib/state/profiles.svelte';
+  import type { ToastStore } from '$lib/state/toasts.svelte';
 
   interface Props {
     controller: KeyboardController;
+    /** Only the desktop app has them. */
+    profiles?: ProfilesStore | null;
+    plugins: PluginsStore;
+    toasts: ToastStore;
+    /** The desktop app's core. */
+    native?: LayerBackend | null;
   }
 
-  let { controller }: Props = $props();
+  let { controller, profiles = null, plugins, toasts, native = null }: Props = $props();
 
   let layer = $state(0);
   let selectedIndex = $state<number | null>(null);
@@ -28,9 +43,32 @@
   const order = $derived([...layout.keys, ...layout.stackedKeys]);
   const selected = $derived(order.find((key) => key.index === selectedIndex) ?? null);
   const selectedCode = $derived(selected ? keycodeAt(selected) : null);
+  const advice = $derived(
+    checkKeymap({
+      keymap: controller.keymap,
+      codec,
+      keys: order,
+      baseLayers: controller.model.baseLayers,
+      macros: controller.macros,
+    }),
+  );
+  const references = $derived(profiles?.references(plugins.plugins));
 
   function keycodeAt(key: LayoutKey): number {
     return controller.keymap[layer]?.[key.row]?.[key.col] ?? 0;
+  }
+
+  /** What a key does, also when the computer does it. */
+  function legendOf(code: number): KeyLegend {
+    const onComputer =
+      profiles && references && computerLegend(code, codec, profiles.profiles, references);
+    return onComputer ?? codec.describe(code);
+  }
+
+  function show({ layer: on, key }: Advice) {
+    layer = on;
+    swapping = false;
+    selectedIndex = order.find((k) => k.row === key?.row && k.col === key.col)?.index ?? null;
   }
 
   function select(key: LayoutKey) {
@@ -68,7 +106,10 @@
 
   function onWindowKeydown(event: KeyboardEvent) {
     const target = event.target;
-    if (target instanceof Element && target.closest('input:not([type="checkbox"]), textarea'))
+    if (
+      target instanceof Element &&
+      target.closest('input:not([type="checkbox"]), select, textarea')
+    )
       return;
     if (!capturing || !selected) {
       travel(event);
@@ -98,9 +139,12 @@
         class="chip"
         class:active={layer === index}
         aria-pressed={layer === index}
+        title={controller.model.layerNames[index]}
         onclick={() => (layer = index)}
       >
         Layer {index}
+        <!-- Told by the title already. -->
+        <small aria-hidden="true">{controller.model.layerNames[index]}</small>
       </button>
     {/each}
   </div>
@@ -134,7 +178,9 @@
     <select aria-label="Copy layer {layer} to" onchange={(event) => copyLayer(event.currentTarget)}>
       <option value="">Copy layer to…</option>
       {#each { length: layerCount }, index (index)}
-        {#if index !== layer}<option value={index}>Layer {index}</option>{/if}
+        {#if index !== layer}
+          <option value={index}>{controller.model.layerTitle(index)}</option>
+        {/if}
       {/each}
     </select>
   </div>
@@ -147,7 +193,7 @@
 <div class="stage">
   <KeyboardView {layout} label="Layer {layer} keymap">
     {#snippet key(k, box)}
-      {@const legend = codec.describe(keycodeAt(k))}
+      {@const legend = legendOf(keycodeAt(k))}
       <KeyCap
         {box}
         main={legend.main}
@@ -172,7 +218,7 @@
       </p>
       <KeyboardView layout={hidden} label="Hidden matrix positions" maxUnit={48} chrome="flat">
         {#snippet key(k, box)}
-          {@const legend = codec.describe(keycodeAt(k))}
+          {@const legend = legendOf(keycodeAt(k))}
           <KeyCap
             {box}
             main={legend.main}
@@ -189,11 +235,13 @@
   {/if}
 </div>
 
+<KeymapCheck {advice} onshow={show} />
+
 <div class="card picker-card">
   <div class="selection" aria-live="polite">
     {#if selected && selectedCode !== null}
       <strong>Layer {layer} · row {selected.row}, column {selected.col}</strong>
-      <span class="muted">{codec.describe(selectedCode).title}</span>
+      <span class="muted">{legendOf(selectedCode).title}</span>
       {#if swapping}
         <span class="hint">Click the key it should trade places with.</span>
       {:else if capturing}
@@ -203,6 +251,12 @@
       <span class="muted">Select a key above, then pick what it should do.</span>
     {/if}
   </div>
+  <!-- The demo's keys are not real, but the hotkey would be. -->
+  {#if profiles?.loaded && !controller.isDemo}
+    {#key `${layer}/${selectedIndex}`}
+      <ComputerKeyCard {controller} store={profiles} {plugins} {toasts} {layer} place={selected} />
+    {/key}
+  {/if}
   <KeycodePicker
     {codec}
     current={selectedCode}
@@ -211,6 +265,10 @@
     onpick={(code) => assign(code)}
   />
 </div>
+
+{#if native && definition && !controller.isDemo}
+  <LayerOverlayCard {controller} {definition} backend={native} />
+{/if}
 
 <style>
   .toolbar {
@@ -236,6 +294,10 @@
     color: var(--muted);
     font-size: 0.92rem;
     cursor: pointer;
+  }
+
+  small {
+    opacity: 0.75;
   }
 
   .stage {

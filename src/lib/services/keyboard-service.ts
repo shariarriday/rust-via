@@ -79,6 +79,11 @@ export class KeyboardService {
     return this.client.readKeymap(layerCount, this.rows, this.cols);
   }
 
+  async readLayer(layer: number): Promise<number[][]> {
+    const [keys] = await this.client.readKeymap(1, this.rows, this.cols, layer);
+    return keys ?? [];
+  }
+
   /** Writes whole layers (used when restoring a backup). */
   writeLayers(layers: Keymap, current: Keymap): Promise<void> {
     const merged = current.map((layer, index) => layers[index] ?? layer);

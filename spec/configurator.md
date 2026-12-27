@@ -24,7 +24,8 @@ keyboard's VIA definition, so another VIA keyboard needs only its definition. Co
 ### Keymap
 
 - **Layout:** the keyboard is drawn from the definition's KLE layout, in the selected layout
-  option. The layer selector switches between layers.
+  option. The layer selector switches between layers, and says what the maker made each one for
+  where the app knows it, such as _Mac Fn_ on the NUT65.
 - **Assigning a key:** select a key, then choose a keycode in one of these ways:
   - **picker:** categories with search: basic, media and mouse, layers, lighting, macros,
     special, extended and the keyboard's own custom keycodes;
@@ -33,12 +34,54 @@ keyboard's VIA definition, so another VIA keyboard needs only its definition. Co
   - **any keycode:** type an expression such as `LCTL(KC_C)` or `LT(1,KC_SPC)`. Errors are
     explained as you type;
   - **press to assign:** press a key on the computer's keyboard.
+- **Do something on the computer** (desktop app only, and not in the demo) lets the selected key, on any layer, open an
+  app, play a macro, change the volume or do anything else a [hotkey](profiles.md#actions) can. A
+  keyboard cannot do that by itself, so the key sends one of F13 to F24, and the app has a hotkey for
+  it in the profile for every app.
+  - The app picks the first of the twelve that is on no layer, not even with a modifier, in none of the
+    keyboard's macros, and in no hotkey of any profile, saved or not.
+  - Both are saved at once, the hotkey first: when the core refuses it, nothing changes on the
+    keyboard. When the keyboard refuses the key or was unplugged, a new hotkey is taken away again. Unsaved edits in the
+    Hotkeys and Profiles tabs stay as they are.
+  - Such a key shows what it does instead of "F13". Undo puts the old key back and leaves the hotkey.
+  - These keys do nothing while the app is not running, while profiles are paused, or while the app's
+    own window is in front.
+  - When all twelve are taken the tab says so. One is free again once it is off its key and its hotkey
+    is removed in the Hotkeys tab.
+  - A key that is tapped, held or double-tapped for different things is changed in the Hotkeys tab.
 - **Undo and redo:** the last 100 changes, with buttons or Ctrl+Z and Ctrl+Y. A reset, a restored backup
   or another keyboard starts afresh.
 - **Swap:** select a key, choose _Swap_, then click the key it should trade places with.
 - **Copy layer to…** makes another layer the same as this one, and shows it. It is one step to undo.
 - **Encoding:** QMK keycodes are encoded for the keyboard's protocol: the legacy layout below
   protocol 12, the QMK 0.19 layout from 12. Unknown values are shown in hex and kept as they are.
+
+#### Keymap check
+
+A folded list under the keyboard points at likely mistakes. It only advises, since any of them may be
+meant; choosing one shows the key or the layer. It looks for (`src/lib/keycodes/check.ts`):
+
+- **no way back:** a key that stays on a layer (`TO`, `TG`, `TT`, `DF`, `PDF`) when no key there, or on
+  a layer reached from there, leads away again. Empty layers and base layers do not count;
+- **lost layers:** a layer that has keys, but that no key leads to from a base layer;
+- **missing keys:** a base layer without Enter or Backspace;
+- **empty macros:** a key that plays a macro of the keyboard with nothing in it.
+
+Base layers are those the keyboard goes to by itself. That is layer 0, unless `KeyboardModel` knows
+better: [the NUT65 has two](via-protocol.md#layers).
+
+#### Layers on the screen
+
+Desktop app only, off until turned on, for each model of keyboard. While a layer key is held, the
+[overlay](profiles.md#layers) shows what every key does there. The card sets:
+
+- **Shows after:** how long the key is held first, 250 ms to begin with, so that quick use of Fn does
+  not flash;
+- **Base layer:** the layer that is typed on while no layer key is held. A keyboard that was switched to
+  Mac uses another one, and VIA does not tell which.
+
+The card says so when the firmware does not tell which keys are down. The app finds that out only once
+another window is in front.
 
 ### Lighting
 

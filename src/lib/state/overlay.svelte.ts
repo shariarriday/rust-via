@@ -3,6 +3,9 @@ import { unpackLayoutOptions } from '$lib/definition/layout-options';
 import type { DefinitionRegistry } from '$lib/definition/registry';
 import { CommandChannel } from '$lib/hid/command-channel';
 import { KeycodeCodec } from '$lib/keycodes/codec';
+import type { KeyboardModel } from '$lib/device/model';
+import { modelOf } from '$lib/device/models';
+import type { ShownLayer } from '$lib/layers/model';
 import type { Native } from '$lib/native';
 import { NativeKeyboard } from '$lib/native/keyboard';
 import type { References } from '$lib/profiles/actions';
@@ -10,16 +13,23 @@ import { hotkeysNow, keyOf } from '$lib/profiles/hotkeys';
 import type { Binding } from '$lib/profiles/model';
 import { KeyboardService } from '$lib/services/keyboard-service';
 import { ViaClient } from '$lib/via/client';
+import type { Keymap } from '$lib/via/keymap';
 
-/** The keyboard as it is drawn: its keys and what the first layer has on them. */
+/** The keyboard as it is drawn, and what its keys do. */
 export interface Board {
   readonly layout: ResolvedLayout;
   readonly codec: KeycodeCodec;
+  readonly model: KeyboardModel;
+  /** The layer to show; for hotkeys the first one, which has the keys that people know. */
   readonly keys: readonly (readonly number[])[];
+  /** The layers that show through where that one has nothing, the topmost first. */
+  readonly below: Keymap;
 }
 
-/** What the overlay shows: the hotkeys that work right now, and the keyboard. */
+/** What the overlay shows: the hotkeys that work right now, or a layer, and the keyboard. */
 export class OverlayStore {
+  /** The layer whose key is held; null for the hotkeys. */
+  layer = $state.raw<ShownLayer | null>(null);
   loaded = $state(false);
   profile = $state('');
   app = $state('');
@@ -32,6 +42,8 @@ export class OverlayStore {
     outputs: [],
   });
   board = $state.raw<Board | null>(null);
+  /** Counts refreshes, as a slow one must not undo a later one. */
+  private turn = 0;
 
   constructor(
     private readonly native: Native,
@@ -39,17 +51,23 @@ export class OverlayStore {
   ) {}
 
   /** Shows what is true now, each time the window appears. */
-  async refresh(): Promise<void> {
-    const [{ profiles, macros, scenes }, status, plugins] = await Promise.all([
+  async refresh(layer: ShownLayer | null): Promise<void> {
+    const turn = ++this.turn;
+    // Rather nothing for a moment than what was there last time.
+    if (layer?.layer !== this.layer?.layer) this.loaded = false;
+    this.layer = layer;
+    const [{ profiles, macros, scenes }, status, plugins, board] = await Promise.all([
       this.native.getProfiles(),
       this.native.profilesStatus(),
       this.native.plugins(),
+      this.readBoard(layer).catch(() => null),
     ]);
+    if (turn !== this.turn) return;
     this.profile = status.profile ?? '';
     this.app = status.app ?? '';
     this.references = { macros, plugins, profiles, scenes, outputs: [] };
     this.hotkeys = hotkeysNow(profiles, status.profile);
-    this.board = await this.readBoard().catch(() => null);
+    this.board = board;
     this.loaded = true;
   }
 
@@ -76,14 +94,17 @@ export class OverlayStore {
     }
   }
 
-  private async readBoard(): Promise<Board | null> {
+  private async readBoard(shown: ShownLayer | null): Promise<Board | null> {
     const info = await this.native.keyboard();
     const definition = info && this.registry.find(info.vendorId, info.productId)?.definition;
     if (!definition) return null;
     const keyboard = new NativeKeyboard(this.native, info);
     await keyboard.open();
     const client = await ViaClient.connect(new CommandChannel(keyboard));
-    const [keys] = await new KeyboardService(client, definition).readKeymap(1);
+    const service = new KeyboardService(client, definition);
+    const keys = await service.readLayer(shown?.layer ?? 0);
+    const below: number[][][] = [];
+    for (const layer of shown?.below ?? []) below.push(await service.readLayer(layer));
     const options = definition.layoutOptions.length ? await client.getLayoutOptions() : 0;
     return {
       layout: resolveLayout(
@@ -94,7 +115,9 @@ export class OverlayStore {
         protocolVersion: client.protocolVersion,
         customKeycodes: definition.customKeycodes,
       }),
-      keys: keys ?? [],
+      model: modelOf(definition.vendorId, definition.productId),
+      keys,
+      below,
     };
   }
 }

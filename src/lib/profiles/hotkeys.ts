@@ -1,4 +1,5 @@
-import type { Binding, Profile } from './model';
+import { describeBinding, type References } from './actions';
+import type { Binding, Profile, When } from './model';
 
 /** A hotkey with the profile it belongs to. */
 export interface Hotkey {
@@ -30,6 +31,13 @@ export function sameKeys(trigger: string): string {
 
 /** The key of a shortcut without its modifiers, such as `f1`. */
 export const keyOf = (trigger: string): string => sameKeys(trigger).split('+').at(-1) ?? '';
+
+/** Short enough for a keycap. */
+const HOW: Readonly<Record<When, string>> = { press: '', tap: '', hold: 'Hold: ', double: '2×: ' };
+
+/** What a key does, in a few words: all its hotkeys, and how each is pressed. */
+export const describeHotkeys = (bindings: readonly Binding[], to: References, between = ' ') =>
+  bindings.map((binding) => HOW[binding.when] + describeBinding(binding, to)).join(between);
 
 /** The hotkeys that work in a profile: its own, and the default ones it does not replace. */
 export function hotkeysNow(profiles: readonly Profile[], name: string | null): Binding[] {

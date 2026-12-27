@@ -10,6 +10,10 @@ definition. It is not affiliated with the VIA project.
   and switch the lighting, depending on the app in front. One key can do three things: tapped, held
   and double-tapped. Hold a key to see all your hotkeys on a picture of the keyboard.
 - **Text shortcuts:** type `;mail` in any app and your address takes its place.
+- **Any key can do something on the computer:** click a key on any layer in the Keymap tab and pick an
+  app, a macro, the volume or a lighting scene.
+- **See your Fn layer:** hold Fn, and the screen shows what every key does there. Off until you turn it
+  on, and which keys you press is never kept.
 - **Lights that show something:** a program that wants your attention, the progress of a download or a
   film, Claude and Codex limits, temperatures, music, the volume, the edge of your screen, a focus
   timer, a live microphone, Caps Lock, your keyboard language, or a signal from any script. One click turns every light off, and they can go out by themselves while you are away.

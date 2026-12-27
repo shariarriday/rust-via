@@ -9,7 +9,8 @@ use tauri::{AppHandle, Emitter, Manager, State};
 
 use crate::actions::{Act, Switch};
 use crate::background::{Background, Status};
-use crate::device::{Connection, DeviceInfo, Model, Via};
+use crate::device::{Connection, DeviceInfo, Model, Via, keymap};
+use crate::layers::{self, Layers};
 use crate::lighting::{self, Lights, Quiet};
 use crate::platform::{self, Awake, Display, SoundOutput};
 use crate::plugins::{self, Host};
@@ -54,11 +55,19 @@ pub const KEYBOARD_FILE: &str = "keyboard.json";
 
 /// Sends one VIA command for the UI and returns the keyboard's reply.
 #[tauri::command(async)]
-pub fn via_request(connection: State<Arc<Connection>>, command: Vec<u8>) -> Answer<Vec<u8>> {
-    connection
-        .request(&command)
-        .map(Vec::from)
-        .map_err(|error| error.to_string())
+pub fn via_request(
+    app: AppHandle,
+    connection: State<Arc<Connection>>,
+    command: Vec<u8>,
+) -> Answer<Vec<u8>> {
+    let reply = connection.request(&command);
+    // Not there yet while the app starts.
+    if keymap::changes(&command)
+        && let Some(layers) = app.try_state::<Arc<Layers>>()
+    {
+        layers.keymap_changed();
+    }
+    reply.map(Vec::from).map_err(|error| error.to_string())
 }
 
 // Profiles
@@ -105,6 +114,32 @@ pub fn end_scene(background: State<Arc<Background>>) {
 #[tauri::command(async)]
 pub fn sound_outputs() -> Answer<Vec<SoundOutput>> {
     answer(platform::sound_outputs())
+}
+
+// Layers on the screen
+
+/// Whether the layers of the connected keyboard show while their key is held.
+#[tauri::command]
+pub fn layer_overlay(
+    layers: State<Arc<Layers>>,
+    connection: State<Arc<Connection>>,
+) -> layers::Status {
+    layers.status(connection.info().map(|info| info.model()))
+}
+
+#[tauri::command(async)]
+pub fn configure_layer_overlay(
+    layers: State<Arc<Layers>>,
+    settings: layers::Settings,
+) -> Answer<()> {
+    answer(layers.configure(settings))
+}
+
+/// The layer in the overlay's window, or nothing while it shows hotkeys. Not on the
+/// main thread, which the window may still be waiting for.
+#[tauri::command(async)]
+pub fn shown_layer(app: AppHandle) -> Option<overlay::Layer> {
+    overlay::shown_layer(&app)
 }
 
 // Typing statistics
@@ -234,7 +269,7 @@ pub fn act(app: &AppHandle, act: Act) -> anyhow::Result<()> {
             app.state::<Arc<Background>>().switch_to(name);
             Ok(())
         }
-        Act::Overlay(shown) => overlay::show(app, shown),
+        Act::Overlay(shown) => overlay::show_hotkeys(app, shown),
         _ => Ok(()),
     }
 }

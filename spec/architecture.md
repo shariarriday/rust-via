@@ -37,12 +37,13 @@ flowchart LR
 | --------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `main.rs`       | `start` builds the parts and connects them; each part knows only the ones it is given. Also the window, and putting lights back on exit                                                      |
 | `commands.rs`   | What the UI, the tray and hotkeys can ask for, in one place, so all of them stay in step                                                                                                     |
-| `device/`       | Finding, opening and talking to keyboards (`Connection`, the `Via` trait); `driver.rs` and one file per model that needs its own `Driver`                                                    |
+| `device/`       | Finding, opening and talking to keyboards (`Connection`, the `Via` trait); `keymap.rs` reads keycodes and switches; `driver.rs` and one file per model that needs its own `Driver`           |
 | `lighting/`     | `Lights`: who gets the lights. `painter.rs` shows it on one keyboard; `overrides.rs` remembers and restores the keyboard's own values; `quiet.rs` turns the lights off or down by themselves |
 | `plugins/`      | The `Plugin` and `Effect` interfaces, the host, the built-in plugins and external ones. See [plugins.md](plugins.md)                                                                         |
 | `background.rs` | Follows the app in front, rests in its own window, asks for profile lighting and screen colour, reports status                                                                               |
 | `actions.rs`    | What hotkeys can do besides pressing keys: `Act`, carried out by `platform` and `commands`                                                                                                   |
-| `overlay.rs`    | The window that shows the hotkeys while a key is held                                                                                                                                        |
+| `overlay.rs`    | The window that shows the hotkeys, or a layer, while a key is held                                                                                                                           |
+| `layers.rs`     | Works out which layer's key is held, and has the overlay show that layer                                                                                                                     |
 | `typing.rs`     | Typing statistics: counts per key, and keys that fire twice, whose second press it can hold back                                                                                             |
 | `snippets.rs`   | Text shortcuts: the last characters typed, and what takes their place                                                                                                                        |
 | `profiles.rs`   | The profiles file (`Config`), checked (`compile`) into lookup-ready `Compiled` profiles                                                                                                      |
@@ -101,7 +102,8 @@ then RGB light (channel 2). To add more:
 1. **Core:** implement `Driver` in `device/<model>.rs` and list it in `DRIVERS` in
    `device/driver.rs`. Return a `Strip` if its firmware can draw on extra lights.
 2. **UI:** extend `KeyboardModel` in `src/lib/device/<model>.ts` and list it in `models.ts`: LED
-   numbers and places, the highest brightness, effects of its own, a light bar.
+   numbers and places, the highest brightness, effects of its own, a light bar, base layers and the
+   names of layers.
 
 With several keyboards plugged in, the header lets the user choose one; the choice is kept in
 `keyboard.json`.
@@ -117,6 +119,7 @@ With several keyboards plugged in, the header lets the user choose one; the choi
 | One per plugin                      | when the plugin asks to be called again; every 500 ms while off       | Calls `tick` and hands the result to `Lights`                                                                              |
 | `quiet`                             | every 1 s                                                             | Turns the lights off or down while nobody is there, and at night                                                           |
 | Plugin folder                       | every 2 s                                                             | Takes in plugins the user added, changed or removed                                                                        |
+| `layers`                            | every 40 ms while on, every 500 ms otherwise                          | Asks which switches are down, unless this app is in front, and shows the layer whose key is held                           |
 | Typing statistics                   | every 60 s                                                            | Saves the counts, if there are new ones                                                                                    |
 | Step worker                         | queued steps                                                          | Performs steps that wait, fill something in, start programs or turn things on and off, in order; also what scripts ask for |
 | Notifications plugin                | news from the system                                                  | Hears which programs want attention: a hidden window on Windows, the session bus on Linux                                  |
@@ -149,6 +152,8 @@ The UI reaches the core through Tauri commands (`src/lib/native/index.ts`):
 | `stay_with_profile`                                         | Stays with a profile; `null` follows apps again                                           |
 | `end_scene`                                                 | Goes back from a lighting scene to the profile's lighting                                 |
 | `sound_outputs`                                             | The devices that can play sound (`name`, `current`)                                       |
+| `layer_overlay`, `configure_layer_overlay`                  | Whether and how the connected keyboard shows its layers, and why it cannot                |
+| `shown_layer`                                               | The layer in the overlay's window, or `null` for the hotkeys                              |
 | `typing_stats`, `enable_typing_stats`, `clear_typing_stats` | Counts of key presses; turns counting on; forgets them                                    |
 | `fix_double_presses`                                        | Holds back the second press of keys that fire twice, or lets it through again             |
 
@@ -156,7 +161,8 @@ The core emits events:
 
 - `keyboard-changed` carries the keyboard in use or `null`, and `keyboards-changed` all of them. The
   first may repeat the keyboard already in use.
-- `overlay-shown` goes to the overlay's window each time it appears.
+- `overlay-shown` goes to the overlay's window each time what it shows changes. It carries the `layer` to
+  show and the `base` layer below it, or `null` for the hotkeys.
 - `lights-off` carries whether RGB is off, whoever changed it.
 - `profiles-status` carries a `Status` whenever it changes. A `Status` holds:
   - `paused` and `resting`;
@@ -203,8 +209,9 @@ RawHidDevice         NativeKeyboard (via the core) | SimulatedKeyboard (demo, te
 
 - `App.svelte` follows `keyboard-changed` and connects automatically.
 - **Two pages:** `index.html` is the app, `overlay.html` the overlay's window.
-- **Core interfaces:** `KeyboardBackend`, `ProfilesBackend`, `PluginBackend` and `TypingBackend`
-  (`lib/native`, `lib/plugins/model.ts`, `lib/typing/stats.ts`) say what the UI needs from the core. `tauriNative` implements them all;
+- **Core interfaces:** `KeyboardBackend`, `ProfilesBackend`, `PluginBackend`, `TypingBackend` and
+  `LayerBackend` (`lib/native`, `lib/plugins/model.ts`, `lib/typing/stats.ts`, `lib/layers/model.ts`)
+  say what the UI needs from the core. `tauriNative` implements them all;
   `DemoPlugins` stands in for plugins in the demo, and `FakeNative` for everything in tests.
 - The profiles store lives as long as the app, so unsaved profile edits survive switching tabs.
 - While profiles rest, the app reads the lighting values again, so the Lighting tab shows the

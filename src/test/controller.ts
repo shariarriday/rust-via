@@ -11,13 +11,16 @@ import { ToastStore } from '$lib/state/toasts.svelte';
 import { MemoryStorage } from './fixtures';
 
 /** A controller connected to the demo NUT65, plus the stores the UI needs. */
-export async function connectedDemo(device: SimulatedKeyboard = createDemoKeyboard()) {
+export async function connectedDemo(
+  device: SimulatedKeyboard = createDemoKeyboard(),
+  options = { demo: true },
+) {
   const toasts = new ToastStore();
   const confirm = new ConfirmStore();
   const registry = new DefinitionRegistry(new MemoryStorage(), [NUT65_DEFINITION]);
   const notify = vi.fn(toasts.push);
   const controller = new KeyboardController({ registry, notify, saveDelayMs: 0 });
-  await controller.connect(device, { demo: true });
+  await controller.connect(device, options);
   const plugins = new PluginsStore(new DemoPlugins());
   return { controller, device, toasts, confirm, registry, notify, plugins };
 }

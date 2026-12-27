@@ -62,15 +62,19 @@ The status table below is the source of truth for what is done.
 | 32  | Lights for volume, Caps Lock and keyboard language               | Done, as plugins: [volume](plugins.md#volume), [Caps Lock](plugins.md#caps-lock), [language](plugins.md#keyboard-language). Volume was tried on Windows 11 and Linux, the language on Windows 11 and with one layout on X11. |
 | 33  | Lighting scenes                                                  | Done. See [profiles.md](profiles.md#lighting-scenes). Tried in unit tests only.                                                                                                                                              |
 | 34  | Undo, swap and copying layers in the keymap                      | Done. See [configurator.md](configurator.md#keymap).                                                                                                                                                                         |
+| 35  | Break reminder                                                   | Done, as a [plugin](plugins.md#break-reminder). Tried in unit tests only.                                                                                                                                                    |
+| 36  | Computer actions on any key, from the Keymap tab                 | Done. See [configurator.md](configurator.md#keymap). Tried with a simulated keyboard only.                                                                                                                                   |
+| 37  | The Fn layer on the screen                                       | Done. See [profiles.md](profiles.md#layers). Tried with a simulated keyboard only; the window itself was not tried with it.                                                                                                  |
+| 38  | Layer names, and a check for mistakes in the keymap              | Done. See [configurator.md](configurator.md#keymap-check).                                                                                                                                                                   |
 
 ### Verified so far
 
 All of this runs in Docker and on CI:
 
-- 403 UI unit and component tests, at about 95% statement coverage;
-- 14 Playwright end-to-end tests;
+- 444 UI unit and component tests, at about 95% statement coverage;
+- 16 Playwright end-to-end tests;
 - a standalone C test for the optional firmware extension;
-- 169 Rust unit tests;
+- 184 Rust unit tests;
 - clippy with warnings as errors for Linux and Windows;
 - Linux deb and rpm packages build.
 

@@ -1,5 +1,6 @@
 import type { SimulatedKeyboard } from '$lib/device/simulated-keyboard';
 import type { Native, NativeKeyboardInfo } from '$lib/native';
+import type { LayerOverlaySettings, LayerOverlayStatus, ShownLayer } from '$lib/layers/model';
 import { DemoPlugins } from '$lib/plugins/demo';
 import type { PluginFolder } from '$lib/plugins/model';
 import type { TypingCounts } from '$lib/typing/stats';
@@ -44,10 +45,11 @@ export const newProfile = (name: string, change: Partial<Profile> = {}): Profile
 export class FakeNative extends DemoPlugins implements Native {
   private current: Plugged | null = null;
   private plugged: Plugged[] = [];
+  private lastRequest: Promise<unknown> = Promise.resolve();
   private readonly keyboardChanged = new Listeners<NativeKeyboardInfo | null>();
   private readonly keyboardsChanged = new Listeners<NativeKeyboardInfo[]>();
   private readonly statusChanged = new Listeners<ProfilesStatus>();
-  private readonly overlayShown = new Listeners<void>();
+  private readonly overlayShown = new Listeners<ShownLayer | null>();
   profiles: ProfilesConfig = {
     paused: false,
     profiles: [newProfile('Default')],
@@ -83,6 +85,9 @@ export class FakeNative extends DemoPlugins implements Native {
   readonly onOverlayShown = this.overlayShown.add;
   /** What was sent to the signals plugin. */
   readonly signals: string[] = [];
+  layers: LayerOverlayStatus = { settings: null, problem: null };
+  /** What the overlay's window shows when it loads. */
+  shown: ShownLayer | null = null;
   folder: PluginFolder = { path: '/home/me/.config/rust-via/plugins', problems: [], notice: null };
   typing: TypingCounts = { enabled: false, since: 0, presses: {}, chatter: {}, fix: false };
   outputs = [
@@ -183,9 +188,23 @@ export class FakeNative extends DemoPlugins implements Native {
     return this.outputs;
   }
 
-  /** Shows the overlay, as holding its key does. */
-  showOverlay(): void {
-    this.overlayShown.emit();
+  /** Shows the hotkeys or a layer, as holding their key does. */
+  showOverlay(layer: ShownLayer | null = null): void {
+    this.shown = layer;
+    this.overlayShown.emit(layer);
+  }
+
+  async shownLayer(): Promise<ShownLayer | null> {
+    return this.shown;
+  }
+
+  async layerOverlay(): Promise<LayerOverlayStatus> {
+    return structuredClone(this.layers);
+  }
+
+  async configureLayerOverlay(settings: LayerOverlaySettings): Promise<void> {
+    this.failIfAsked();
+    this.layers = { settings, problem: null };
   }
 
   async typingStats(): Promise<TypingCounts> {
@@ -217,15 +236,22 @@ export class FakeNative extends DemoPlugins implements Native {
     if (problem) throw problem;
   }
 
-  async viaRequest(command: Uint8Array): Promise<Uint8Array> {
+  /** One at a time, as in the Rust core. */
+  viaRequest(command: Uint8Array): Promise<Uint8Array> {
+    const reply = this.lastRequest.then(() => this.ask(command));
+    this.lastRequest = reply.catch(() => undefined);
+    return reply;
+  }
+
+  private async ask(command: Uint8Array): Promise<Uint8Array> {
     const keyboard = this.current?.keyboard;
     if (!keyboard) throw new Error('no keyboard is connected');
-    return new Promise((resolve) => {
+    return new Promise((resolve, reject) => {
       const stop = keyboard.onInputReport((reply) => {
         stop();
         resolve(reply);
       });
-      void keyboard.sendReport(command);
+      keyboard.sendReport(command).catch(reject);
     });
   }
 }

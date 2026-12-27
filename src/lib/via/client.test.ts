@@ -37,6 +37,15 @@ describe('ViaClient', () => {
     expect(await client.readKeymap(2, 2, 3)).toEqual(keymap);
   });
 
+  it('reads one layer', async () => {
+    const keymap = [createKeymap(1, 2, 3, 0x04)[0]!, createKeymap(1, 2, 3, 0x05)[0]!];
+    for (const unsupportedCommands of [[], [Command.DynamicKeymapGetBuffer]]) {
+      const keyboard = smallKeyboard({ defaultKeymap: keymap, unsupportedCommands });
+      const { client } = await connectClient(keyboard);
+      expect(await client.readKeymap(1, 2, 3, 1)).toEqual([keymap[1]]);
+    }
+  });
+
   it('writes and resets the keymap', async () => {
     const { client, device } = await connectClient(smallKeyboard());
     const keymap = createKeymap(2, 2, 3, 0x05);

@@ -2,13 +2,15 @@
   import { onMount } from 'svelte';
   import KeyboardView from '../keyboard/KeyboardView.svelte';
   import KeyCap from '../keyboard/KeyCap.svelte';
+  import LayerView from './LayerView.svelte';
   import type { DefinitionRegistry } from '$lib/definition/registry';
   import type { Native } from '$lib/native';
-  import { describeBinding } from '$lib/profiles/actions';
-  import type { Binding, When } from '$lib/profiles/model';
+  import { describeHotkeys } from '$lib/profiles/hotkeys';
+  import type { Binding } from '$lib/profiles/model';
   import { OverlayStore } from '$lib/state/overlay.svelte';
 
-  // The page of the window that shows while the "Show my hotkeys" key is held.
+  // The page of the window that shows while the "Show my hotkeys" key, or the key of a
+  // layer, is held.
   interface Props {
     native: Native;
     registry: DefinitionRegistry;
@@ -18,20 +20,24 @@
   // svelte-ignore state_referenced_locally
   const store = new OverlayStore(native, registry);
 
-  /** Short enough for a keycap. */
-  const HOW: Readonly<Record<When, string>> = {
-    press: '',
-    tap: '',
-    hold: 'Hold: ',
-    double: '2×: ',
-  };
-  const describe = (binding: Binding) =>
-    HOW[binding.when] + describeBinding(binding, store.references);
+  const describe = (bindings: readonly Binding[], between?: string) =>
+    describeHotkeys(bindings, store.references, between);
+  const title = $derived.by(() => {
+    const layer = store.layer?.layer;
+    if (layer === undefined) return store.profile || 'No profile';
+    return store.board?.model.layerTitle(layer) ?? `Layer ${layer}`;
+  });
 
   onMount(() => {
-    const refresh = () => void store.refresh();
-    refresh();
-    const following = native.onOverlayShown(refresh);
+    let told = false;
+    const following = native.onOverlayShown((layer) => {
+      told = true;
+      void store.refresh(layer);
+    });
+    // The first time, the window appeared before this page could listen.
+    void native.shownLayer().then((layer) => {
+      if (!told) void store.refresh(layer);
+    });
     return () => void following.then((stop) => stop());
   });
 </script>
@@ -39,37 +45,44 @@
 <main class="overlay">
   {#if store.loaded}
     <header>
-      <h1>{store.profile || 'No profile'}</h1>
-      {#if store.app}<span class="muted">for {store.app}</span>{/if}
+      <h1>{title}</h1>
+      {#if store.app && !store.layer}<span class="muted">for {store.app}</span>{/if}
+      {#if store.layer && !store.board}
+        <span class="muted">The keyboard did not tell what its keys do.</span>
+      {/if}
     </header>
-    {#if store.board}
-      {@const { layout, codec, keys } = store.board}
-      <KeyboardView {layout} label="Hotkeys">
-        {#snippet key(k, box)}
-          {@const code = keys[k.row]?.[k.col] ?? 0}
-          {@const { alone, shared } = store.on(code)}
-          {@const legend = codec.describe(code).main}
-          <div class:unused={!alone.length && !shared}>
-            <KeyCap
-              {box}
-              top={alone.length === 1 ? legend : ''}
-              main={alone.length ? alone.map(describe).join(' ') : legend}
-              title={alone.map(describe).join(', ')}
-              selected={alone.length > 0}
-              tint={shared ? 'color-mix(in srgb, var(--accent) 30%, var(--key-face))' : null}
-            />
-          </div>
-        {/snippet}
-      </KeyboardView>
-    {/if}
-    {#if store.listed.length}
-      <ul aria-label="Shortcuts">
-        {#each store.listed as binding, index (index)}
-          <li><kbd>{binding.trigger}</kbd> {describe(binding)}</li>
-        {/each}
-      </ul>
-    {:else if !store.hotkeys.length}
-      <p class="muted">No hotkeys here yet.</p>
+    {#if store.layer}
+      {#if store.board}<LayerView {store} board={store.board} {title} />{/if}
+    {:else}
+      {#if store.board}
+        {@const { layout, codec, keys } = store.board}
+        <KeyboardView {layout} label="Hotkeys">
+          {#snippet key(k, box)}
+            {@const code = keys[k.row]?.[k.col] ?? 0}
+            {@const { alone, shared } = store.on(code)}
+            {@const legend = codec.describe(code).main}
+            <div class:unused={!alone.length && !shared}>
+              <KeyCap
+                {box}
+                top={alone.length === 1 ? legend : ''}
+                main={alone.length ? describe(alone) : legend}
+                title={describe(alone, ', ')}
+                selected={alone.length > 0}
+                tint={shared ? 'color-mix(in srgb, var(--accent) 30%, var(--key-face))' : null}
+              />
+            </div>
+          {/snippet}
+        </KeyboardView>
+      {/if}
+      {#if store.listed.length}
+        <ul aria-label="Shortcuts">
+          {#each store.listed as binding, index (index)}
+            <li><kbd>{binding.trigger}</kbd> {describe([binding])}</li>
+          {/each}
+        </ul>
+      {:else if !store.hotkeys.length}
+        <p class="muted">No hotkeys here yet.</p>
+      {/if}
     {/if}
   {/if}
 </main>

@@ -3,10 +3,16 @@ import { describe, expect, it } from 'vitest';
 import { connectedDemo } from '../../test/controller';
 import KeymapTab from './KeymapTab.svelte';
 
+async function setup() {
+  const demo = await connectedDemo();
+  const { controller, plugins, toasts } = demo;
+  render(KeymapTab, { props: { controller, plugins, toasts } });
+  return demo;
+}
+
 describe('KeymapTab', () => {
   it('assigns a keycode from the picker and advances to the next key', async () => {
-    const { controller, device } = await connectedDemo();
-    render(KeymapTab, { props: { controller } });
+    const { device } = await setup();
 
     const key = screen.getByTestId('key-0-1');
     await fireEvent.click(key);
@@ -24,8 +30,7 @@ describe('KeymapTab', () => {
   });
 
   it('switches layers', async () => {
-    const { controller } = await connectedDemo();
-    render(KeymapTab, { props: { controller } });
+    await setup();
     const before = screen.getByTestId('key-0-1').getAttribute('aria-label');
     await fireEvent.click(screen.getByRole('button', { name: 'Layer 1' }));
     expect(screen.getByRole('button', { name: 'Layer 1' })).toHaveAttribute('aria-pressed', 'true');
@@ -33,8 +38,7 @@ describe('KeymapTab', () => {
   });
 
   it('assigns keys by pressing them on the computer keyboard', async () => {
-    const { controller, device } = await connectedDemo();
-    render(KeymapTab, { props: { controller } });
+    const { device } = await setup();
     await fireEvent.click(screen.getByLabelText('Assign by pressing keys'));
     await fireEvent.click(screen.getByTestId('key-1-1'));
     await fireEvent.keyDown(window, { code: 'KeyB', key: 'b' });
@@ -42,8 +46,7 @@ describe('KeymapTab', () => {
   });
 
   it('swaps two keys, and takes it back', async () => {
-    const { controller, device } = await connectedDemo();
-    render(KeymapTab, { props: { controller } });
+    const { device } = await setup();
     const keys = () => [device.keymap[0]?.[1]?.[1], device.keymap[0]?.[2]?.[3]];
     const before = keys();
     const undo = screen.getByRole('button', { name: 'Undo' });
@@ -72,8 +75,7 @@ describe('KeymapTab', () => {
   });
 
   it('copies a layer and shows the copy', async () => {
-    const { controller, device } = await connectedDemo();
-    render(KeymapTab, { props: { controller } });
+    const { device } = await setup();
     const before = structuredClone(device.keymap[2]);
     await fireEvent.change(screen.getByLabelText('Copy layer 0 to'), { target: { value: '2' } });
     expect(screen.getByRole('button', { name: 'Layer 2' })).toHaveAttribute('aria-pressed', 'true');
@@ -83,8 +85,7 @@ describe('KeymapTab', () => {
   });
 
   it('builds advanced keycodes', async () => {
-    const { controller, device } = await connectedDemo();
-    render(KeymapTab, { props: { controller } });
+    const { device } = await setup();
     await fireEvent.click(screen.getByTestId('key-2-0'));
     await fireEvent.click(screen.getByRole('button', { name: 'Advanced' }));
     await fireEvent.click(screen.getByRole('button', { name: 'Layer-tap' }));
@@ -94,8 +95,7 @@ describe('KeymapTab', () => {
   });
 
   it('accepts typed keycode expressions and reports errors', async () => {
-    const { controller, device } = await connectedDemo();
-    render(KeymapTab, { props: { controller } });
+    const { device } = await setup();
     await fireEvent.click(screen.getByTestId('key-3-0'));
     await fireEvent.click(screen.getByRole('button', { name: 'Advanced' }));
 
@@ -109,9 +109,31 @@ describe('KeymapTab', () => {
     await waitFor(() => expect(device.keymap[0]?.[3]?.[0]).toBe(0x5222));
   });
 
+  it('names the layers the maker made', async () => {
+    await setup();
+    const mac = screen.getByRole('button', { name: 'Layer 3' });
+    expect(mac).toHaveTextContent('Layer 3 Mac Fn');
+    expect(mac).toHaveAccessibleDescription('Mac Fn');
+  });
+
+  it('points at likely mistakes in the keymap', async () => {
+    const { controller } = await setup();
+    expect(screen.queryByText(/may be a mistake/)).not.toBeInTheDocument();
+    await controller.setKeycode(1, 2, 7, controller.codec!.parse('MC_9'));
+    await screen.findByText('One thing in this keymap may be a mistake');
+    const list = screen.getByRole('list', { name: 'Possible mistakes', hidden: true });
+    await fireEvent.click(within(list).getByText('M9 on layer 1 plays an empty macro.'));
+    expect(screen.getByRole('button', { name: 'Layer 1' })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByTestId('key-2-7')).toHaveAttribute('aria-pressed', 'true');
+    // Without a key to show, it shows the layer.
+    await controller.setKeycode(0, 0, 13, controller.codec!.parse('KC_A'));
+    await fireEvent.click(await within(list).findByText('Layer 0 has no Backspace key.'));
+    expect(screen.getByRole('button', { name: 'Layer 0' })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.queryByRole('button', { pressed: true, name: /^KC_/ })).not.toBeInTheDocument();
+  });
+
   it('lists hidden matrix positions so they stay editable', async () => {
-    const { controller } = await connectedDemo();
-    render(KeymapTab, { props: { controller } });
+    await setup();
     expect(screen.getByText('Hidden matrix positions')).toBeInTheDocument();
     expect(screen.getByTestId('key-5-14')).toBeInTheDocument();
   });

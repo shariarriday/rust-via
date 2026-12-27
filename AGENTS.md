@@ -68,7 +68,8 @@ for Windows, prefix commands with `MSYS_NO_PATHCONV=1` so container paths are no
 | `src/lib/plugins`        | Plugin settings and readings; stand-ins for the demo                     |
 | `src/lib/profiles`       | Profiles and hotkeys, and what hotkeys can do                            |
 | `src/lib/typing`         | Typing statistics                                                        |
-| `src/lib/keycodes`       | QMK keycode names and encoding for both keycode generations              |
+| `src/lib/keycodes`       | QMK keycode names and encoding for both generations; the keymap check    |
+| `src/lib/layers`         | Layers on the screen while their key is held                             |
 | `src/lib/state`          | UI state: keyboard controller, profiles, plugins, toasts, confirmations  |
 | `src/lib/native`         | Bridge to the Rust core (Tauri commands and events)                      |
 | `src/components`         | Svelte components, one folder per tab                                    |

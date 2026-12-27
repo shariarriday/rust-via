@@ -35,9 +35,19 @@ export abstract class KeyboardModel {
   readonly ledCount: number = 0;
   /** Effects that this firmware shows its own way. */
   readonly effects: Effects = {};
+  /** What the maker made each layer for, from layer 0 on. */
+  readonly layerNames: readonly string[] = [];
+  /** Layers that are typed on while no layer key is held: one for each system, on some. */
+  readonly baseLayers: readonly number[] = [0];
 
   /** Where matrix effects place a key's LED. */
   abstract point(key: LayoutKey, layout: ResolvedLayout): Point;
+
+  /** What to call a layer, such as `Layer 1 · Windows Fn`. */
+  layerTitle(layer: number): string {
+    const name = this.layerNames[layer];
+    return name ? `Layer ${layer} · ${name}` : `Layer ${layer}`;
+  }
 
   /** The number of a key's LED, or null when it is unknown. */
   led(_key: LayoutKey): number | null {

@@ -8,7 +8,7 @@ run in the Rust core, in the background, while the window is closed.
 | Settings file and checking      | `src-tauri/src/profiles.rs`                                                                                    |
 | Key logic                       | `src-tauri/src/engine.rs`                                                                                      |
 | What hotkeys can do             | `src-tauri/src/actions.rs`                                                                                     |
-| Overlay                         | `src-tauri/src/overlay.rs`, `src/components/overlay/`                                                          |
+| Overlay                         | `src-tauri/src/overlay.rs`, `src-tauri/src/layers.rs`, `src/components/overlay/`                               |
 | Key names                       | `src-tauri/src/keys.rs`                                                                                        |
 | Macro text                      | `src-tauri/src/macros.rs`                                                                                      |
 | Lighting                        | `src-tauri/src/lighting/`                                                                                      |
@@ -309,6 +309,50 @@ through and never becomes the window in front, which would change the profile.
 - The page (`overlay.html`) reads the profiles, the status and the first layer each time it appears.
 - For a keyboard without a definition it shows the list alone.
 
+### Layers
+
+The same window can show a layer of the keyboard while the key of that layer is held: what every key
+does there, with keys that have nothing there dimmed and showing what the layers below it have. Keys with a
+hotkey show what that does. It is turned on in the
+[Keymap tab](configurator.md#layers-on-the-screen).
+
+- **How it knows:** about every 40 ms the core asks the keyboard which switches are down, and works out
+  the layer from the keymap as the firmware does. `MO`, `LT`, `LM` and `TT` count, also one that is on
+  the layer of another.
+- **When it asks:** only while this is on, and never while the app's own window is in front.
+- **What is kept:** the number of the layer. Which keys are down is looked at and forgotten: it is never
+  stored, logged or sent to the UI.
+- **The keymap** is read once for a connection, and again after the UI changed it. As VIA or another
+  program may change it too, it is also read again after a minute.
+- **Together with the hotkeys:** while the key of the `overlay` action is held, the hotkeys show, also
+  when that key is on the layer itself. After that the layer shows again, if its key is still held.
+- **What it cannot see:** layers that stay on after their key is let go (`TG`, `TO`, `DF`, and `TT` once it is
+  tapped often enough) or for one key (`OSL`), the older tri-layer keys (`FN_MO13`, `TL_LOWR` and the
+  like), and which base layer a keyboard was switched to. Choose the base layer in the card. When
+  several layer keys are held it cannot see which came first either, and takes the highest layer they
+  lead to.
+- **Without an answer:** after three failures in a row the keyboard is asked every 5 seconds only, so
+  layers come back after it slept. For firmware that never tells which switches are down, the card says so.
+
+The settings are in `layers.json`, next to `profiles.json`, for each model of keyboard:
+
+```json
+[
+  {
+    "vendorId": 13357,
+    "productId": 58650,
+    "rows": 6,
+    "cols": 15,
+    "enabled": true,
+    "delay": 250,
+    "base": 0
+  }
+]
+```
+
+`rows` and `cols` are the size of the switch matrix, which the UI takes from the VIA definition. `delay`
+is at most 2000 ms and `base` at most 31. Entries that make no sense are ignored.
+
 ## Lighting
 
 - **Capturing:** _Use current lighting_ in the Profiles tab captures the keyboard's current
@@ -383,6 +427,8 @@ Also only in the desktop app. It shows the same settings from the side of the ke
   without losing it. A note says when keys are used twice in a profile, which cannot be saved, and
   when an app's hotkey stands in for the default profile's.
 - **Held after:** the `tapTime` of every hotkey.
+- **Keys of the keyboard itself:** the [Keymap tab](configurator.md#keymap) makes hotkeys too, on F13 to
+  F24, for keys that should do something on the computer. They show up here like any other.
 - **Macro library:** macros kept on the computer, as many and as long as needed. _Record_ adds keys
   as they are typed. Renaming a macro renames it in every hotkey that plays it.
 - **Text shortcuts:** what is typed and what takes its place, each with an on/off box.

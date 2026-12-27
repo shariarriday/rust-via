@@ -7,10 +7,10 @@
 use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
-use anyhow::{Result, ensure};
+use anyhow::Result;
 
 use super::driver::{Backlight, Driver, KeyLights, Strip, confirmed, probe};
-use super::{DeviceInfo, SET_VALUE, UNHANDLED, Via};
+use super::{DeviceInfo, SET_VALUE, Via, keymap};
 use crate::color::{self, Rgb};
 use crate::keys::Key;
 use crate::lighting::{Frame, Marks};
@@ -29,8 +29,6 @@ const BUSY: u8 = 101;
 /// As many colours as fit in one report.
 pub const MAX_COLORS: usize = 8;
 
-/// VIA's command for reading the keymap.
-const GET_KEYMAP: u8 = 0x12;
 /// Rows times columns of the switch matrix.
 const POSITIONS: usize = 6 * 15;
 /// The user may move keys while the app runs.
@@ -83,7 +81,8 @@ impl KeyLights for Keys {
             .as_ref()
             .is_none_or(|(_, at)| at.elapsed() > REREAD)
         {
-            self.keymap = Some((read_keymap(via)?, Instant::now()));
+            let codes = keymap::keycodes(via, POSITIONS)?;
+            self.keymap = Some((codes.into_iter().map(key_of).collect(), Instant::now()));
         }
         let (keymap, _) = self.keymap.as_ref().expect("read above");
         let mut groups: BTreeMap<Rgb, Places> = BTreeMap::new();
@@ -114,26 +113,6 @@ impl KeyLights for Keys {
 /// Lights the keys in some places, or hands them back to the keyboard.
 fn key_report(lit: bool, color: Rgb, places: &Places) -> Vec<u8> {
     report(KEYS, lit.into(), &[&color[..], places].concat())
-}
-
-fn read_keymap(via: &dyn Via) -> Result<Vec<Option<Key>>> {
-    /// As many bytes as fit in one report, two for each key.
-    const PART: usize = 28;
-    let mut codes = Vec::new();
-    while codes.len() < POSITIONS * 2 {
-        let [_, _, high, low] = (codes.len() as u32).to_be_bytes();
-        let size = PART.min(POSITIONS * 2 - codes.len());
-        let reply = via.request(&[GET_KEYMAP, high, low, size as u8])?;
-        ensure!(
-            reply[0] != UNHANDLED,
-            "the keyboard did not tell its keymap"
-        );
-        codes.extend_from_slice(&reply[4..4 + size]);
-    }
-    let codes = codes.as_chunks::<2>().0.iter();
-    Ok(codes
-        .map(|&code| key_of(u16::from_be_bytes(code)))
-        .collect())
 }
 
 /// The key a keycode types, also when it does something else while held.
@@ -194,7 +173,7 @@ fn report(id: u8, count: u8, data: &[u8]) -> Vec<u8> {
 mod tests {
     use super::*;
     use crate::device::REPORT_SIZE;
-    use crate::device::fake::FakeKeyboard;
+    use crate::device::fake::{FakeKeyboard, FakeKeys};
     use crate::lighting::Meter;
 
     fn bar(values: &[(&[u8], &[u8])]) -> Option<Box<dyn Strip>> {
@@ -222,15 +201,12 @@ mod tests {
     /// A keyboard with A, B and "Esc, or a layer while held" as its first keys.
     fn with_keymap() -> FakeKeyboard {
         let keyboard = FakeKeyboard::with(&[(&[CHANNEL, KEYS], &[b'R', b'V', 1, 6, 15])]);
-        for offset in (0..POSITIONS * 2).step_by(28) {
-            let mut part = vec![28; 29];
-            part[1..].fill(0);
-            if offset == 0 {
-                part[1..7].copy_from_slice(&[0, 0x04, 0, 0x05, 0x41, 0x29]);
-            }
-            let id = (offset as u16).to_be_bytes().to_vec();
-            keyboard.values.borrow_mut().insert(id, part);
-        }
+        let mut keymap = vec![0; POSITIONS];
+        keymap[..3].copy_from_slice(&[0x04, 0x05, 0x4129]);
+        *keyboard.keys.borrow_mut() = FakeKeys {
+            keymap: vec![keymap],
+            ..FakeKeys::default()
+        };
         keyboard
     }
 

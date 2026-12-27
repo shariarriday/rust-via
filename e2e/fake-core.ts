@@ -75,6 +75,8 @@ export const ANSWERS = {
     chatter: { 8: 30 },
     fix: false,
   },
+  layer_overlay: { settings: null, problem: null },
+  shown_layer: null,
   screen_displays: [],
   sound_outputs: [
     { name: 'Speakers', current: true },
@@ -82,30 +84,36 @@ export const ANSWERS = {
   ],
 };
 
-/** Stands in for the core. A keyboard answers just enough to be drawn. */
-export async function withCore(page: Page) {
-  await page.addInitScript((answers: Record<string, unknown>) => {
-    const via = ([command, high = 0, low = 0, size = 0]: number[]): number[] => {
-      if (command === 1) return [1, 0, 12];
-      if (command !== 0x12) return [0xff];
-      // Every key of the first layer is a different one, from A on.
-      const byte = (at: number) => (at % 2 ? 4 + (at - 1) / 2 : 0);
-      const start = high * 256 + low;
-      return [0x12, high, low, size, ...Array.from({ length: size }, (_, i) => byte(start + i))];
-    };
-    const saved: unknown[] = [];
-    Object.assign(window, {
-      saved,
-      isTauri: true,
-      __TAURI_INTERNALS__: {
-        transformCallback: () => 1,
-        invoke: async (command: string, args: Record<string, never>) => {
-          if (command === 'via_request') return via(args.command);
-          if (command === 'save_profiles') saved.push(args.config);
-          return answers[command] ?? null;
+/** Stands in for the core, with other answers if given. Its keyboard has keys, and no more than that. */
+export async function withCore(page: Page, change: Record<string, unknown> = {}) {
+  await page.addInitScript(
+    (answers: Record<string, unknown>) => {
+      const via = ([command = 0, ...rest]: number[]): number[] => {
+        const [high = 0, low = 0, size = 0] = rest;
+        if (command === 1) return [1, 0, 12];
+        if (command === 0x05) return [command, ...rest];
+        if (command === 0x11) return [command, 4];
+        if (command !== 0x12) return [0xff, ...rest];
+        // Every key of the first layer is a different one, from A on. The others are transparent.
+        const byte = (at: number) => (at % 2 ? (at < 180 ? 4 + (at - 1) / 2 : 1) : 0);
+        const start = high * 256 + low;
+        return [0x12, high, low, size, ...Array.from({ length: size }, (_, i) => byte(start + i))];
+      };
+      const saved: unknown[] = [];
+      Object.assign(window, {
+        saved,
+        isTauri: true,
+        __TAURI_INTERNALS__: {
+          transformCallback: () => 1,
+          invoke: async (command: string, args: Record<string, never>) => {
+            if (command === 'via_request') return via(args.command);
+            if (command === 'save_profiles') saved.push(args.config);
+            return answers[command] ?? null;
+          },
         },
-      },
-      __TAURI_EVENT_PLUGIN_INTERNALS__: { unregisterListener: () => {} },
-    });
-  }, ANSWERS);
+        __TAURI_EVENT_PLUGIN_INTERNALS__: { unregisterListener: () => {} },
+      });
+    },
+    { ...ANSWERS, ...change },
+  );
 }

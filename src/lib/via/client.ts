@@ -8,7 +8,7 @@ import {
   LEGACY_LIGHTING_IDS,
   ProtocolVersion,
 } from './constants';
-import { bufferToKeymap, createKeymap, keymapToBuffer, type Keymap } from './keymap';
+import { bufferToKeymap, createKeymap, keymapOffset, keymapToBuffer, type Keymap } from './keymap';
 import { bytesPerMatrixRow, decodeSwitchMatrix } from './matrix';
 
 /**
@@ -118,14 +118,14 @@ export class ViaClient {
   }
 
   /**
-   * Reads every layer of the keymap. Uses the bulk buffer command and falls
-   * back to one request per key on firmware that lacks it.
+   * Reads layers of the keymap, from the `first` on. Uses the bulk buffer command
+   * and falls back to one request per key on firmware that lacks it.
    */
-  async readKeymap(layers: number, rows: number, cols: number): Promise<Keymap> {
+  async readKeymap(layers: number, rows: number, cols: number, first = 0): Promise<Keymap> {
     try {
       const bytes = await this.readBuffer(
         Command.DynamicKeymapGetBuffer,
-        0,
+        keymapOffset(first, 0, 0, rows, cols),
         layers * rows * cols * 2,
       );
       return bufferToKeymap(bytes, layers, rows, cols);
@@ -135,7 +135,7 @@ export class ViaClient {
       for (let layer = 0; layer < layers; layer++) {
         for (let row = 0; row < rows; row++) {
           for (let col = 0; col < cols; col++) {
-            keymap[layer]![row]![col] = await this.getKeycode(layer, row, col);
+            keymap[layer]![row]![col] = await this.getKeycode(first + layer, row, col);
           }
         }
       }

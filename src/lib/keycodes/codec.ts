@@ -21,6 +21,9 @@ import {
 } from './scheme';
 import type { KeycodeGroup, KeycodeInfo } from './types';
 
+/** A key that does what the layer below has there. */
+export const TRANSPARENT = 0x0001;
+
 export class KeycodeParseError extends Error {
   constructor(message: string) {
     super(message);
@@ -231,7 +234,7 @@ export class KeycodeCodec {
     if (info) {
       if (code === 0x00)
         return { main: '', top: '', title: `${name}: ${info.title}`, kind: 'empty' };
-      if (code === 0x01) {
+      if (code === TRANSPARENT) {
         return { main: '▽', top: '', title: `${name}: ${info.title}`, kind: 'transparent' };
       }
       const kind = code >= 0xe0 && code <= 0xe7 ? 'modifier' : GROUP_KIND[info.group];

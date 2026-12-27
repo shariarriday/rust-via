@@ -63,6 +63,14 @@ describe('NUT65', () => {
     expect(first(3, 4, 55 * 15)).toEqual([0, 55, 0]);
   });
 
+  it('has a base layer each for Windows and Mac', () => {
+    expect(model.baseLayers.map((layer) => model.layerTitle(layer))).toEqual([
+      'Layer 0 · Windows',
+      'Layer 2 · Mac',
+    ]);
+    expect(model.layerTitle(9)).toBe('Layer 9');
+  });
+
   it('runs through the colours in Solid Reactive', () => {
     const effect = model.effects['solid reactive']!;
     const settings = { h: 10, s: 255, v: 160, speed: 255 };
@@ -75,6 +83,8 @@ describe('keyboards without a model', () => {
     const generic = modelOf(0x1234, 0x5678);
     expect(generic).toBeInstanceOf(GenericKeyboard);
     expect(generic.lightBar).toBeNull();
+    expect(generic.baseLayers).toEqual([0]);
+    expect(generic.layerTitle(1)).toBe('Layer 1');
     expect(generic.led(keyAt(0, 0))).toBeNull();
     const left = generic.point(keyAt(0, 0), layout);
     const right = generic.point(keyAt(4, 14), layout);

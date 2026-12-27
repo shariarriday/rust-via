@@ -113,6 +113,9 @@ export class Nut65 extends KeyboardModel {
   override readonly maxBrightness = 160;
   override readonly lightBar = LIGHT_BAR;
   override readonly ledCount = BAR_FIRST + BAR_LENGTH;
+  // From the default keymap. Holding the key for the system mode changes the base.
+  override readonly layerNames = ['Windows', 'Windows Fn', 'Mac', 'Mac Fn', 'Service'];
+  override readonly baseLayers = [0, 2];
   override readonly effects = {
     // Runs through the colours at rest, where QMK's own keeps the chosen one.
     'solid reactive': typing(({ speed }, _, ms) => ({

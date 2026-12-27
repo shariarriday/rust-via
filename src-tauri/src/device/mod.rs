@@ -5,6 +5,7 @@
 //! command id, or with 0xFF when the firmware does not know the command.
 
 mod driver;
+pub mod keymap;
 mod nut65;
 
 use std::ffi::CString;
@@ -148,8 +149,11 @@ pub struct Model {
 }
 
 impl DeviceInfo {
-    fn is(&self, model: Model) -> bool {
-        (self.vendor_id, self.product_id) == (model.vendor_id, model.product_id)
+    pub fn model(&self) -> Model {
+        Model {
+            vendor_id: self.vendor_id,
+            product_id: self.product_id,
+        }
     }
 }
 
@@ -175,7 +179,7 @@ impl Known {
     fn candidates(&self) -> Vec<DeviceInfo> {
         let mut found = self.present.clone();
         found.sort_by_key(|info| {
-            let preferred = self.preferred.is_some_and(|model| info.is(model));
+            let preferred = self.preferred.is_some_and(|model| info.model() == model);
             (!preferred, self.connected.as_ref() != Some(info))
         });
         found
@@ -285,13 +289,75 @@ pub mod fake {
     use std::cell::RefCell;
     use std::collections::HashMap;
 
+    use super::keymap::{
+        GET_KEYBOARD_VALUE, GET_KEYMAP, GET_LAYER_COUNT, GET_PROTOCOL_VERSION, ROW_OFFSET, SWITCHES,
+    };
     use super::*;
 
-    /// Answers for the custom values it has, and logs every change to them.
+    /// Answers for the custom values and the keys it has, and logs every change to them.
     #[derive(Default)]
     pub struct FakeKeyboard {
         pub values: RefCell<HashMap<Vec<u8>, Vec<u8>>>,
         pub sets: RefCell<Vec<Vec<u8>>>,
+        pub keys: RefCell<FakeKeys>,
+        /// The commands it was sent, by id.
+        asked: RefCell<Vec<u8>>,
+    }
+
+    #[derive(Default)]
+    pub struct FakeKeys {
+        /// The VIA protocol it speaks.
+        pub version: u16,
+        pub cols: usize,
+        /// Keycodes by layer, row after row. Without any it tells nothing about keys.
+        pub keymap: Vec<Vec<u16>>,
+        /// The places of the keys that are down.
+        pub down: Vec<usize>,
+        /// Its firmware does not tell which keys are down.
+        pub secret: bool,
+    }
+
+    impl FakeKeys {
+        fn answer(&self, command: &[u8]) -> Option<Report> {
+            let mut reply = pad(command).ok()?;
+            let mut put = |at: usize, bytes: &[u8]| {
+                reply[at..at + bytes.len()].copy_from_slice(bytes);
+            };
+            match *command {
+                [GET_PROTOCOL_VERSION] => put(1, &self.version.to_be_bytes()),
+                [GET_LAYER_COUNT] => put(1, &[self.keymap.len() as u8]),
+                [GET_KEYMAP, high, low, size] => {
+                    let codes = self.keymap.iter().flatten();
+                    let bytes: Vec<u8> = codes.flat_map(|code| code.to_be_bytes()).collect();
+                    let start = usize::from(u16::from_be_bytes([high, low]));
+                    put(4, bytes.get(start..start + usize::from(size))?);
+                }
+                [GET_KEYBOARD_VALUE, SWITCHES, ..] if self.secret => return None,
+                [GET_KEYBOARD_VALUE, SWITCHES, ref row @ ..] => {
+                    assert_eq!(row.len(), usize::from(self.version >= ROW_OFFSET));
+                    let first = row.first().map_or(0, |&row| row.into());
+                    put(command.len(), &self.switches(first));
+                }
+                _ => return None,
+            }
+            Some(reply)
+        }
+
+        /// As many rows as fit in one report, from the `first` on.
+        fn switches(&self, first: usize) -> Vec<u8> {
+            let width = self.cols.div_ceil(8);
+            let mut bytes = vec![0; 28 / width * width];
+            for place in &self.down {
+                let (row, col) = (place / self.cols, place % self.cols);
+                let at = row
+                    .checked_sub(first)
+                    .map(|row| row * width + width - 1 - col / 8);
+                if let Some(byte) = at.and_then(|at| bytes.get_mut(at)) {
+                    *byte |= 1 << (col % 8);
+                }
+            }
+            bytes
+        }
     }
 
     impl FakeKeyboard {
@@ -303,6 +369,22 @@ pub mod fake {
             }
         }
 
+        pub fn with_keys(keys: FakeKeys) -> Self {
+            Self {
+                keys: RefCell::new(keys),
+                ..Self::default()
+            }
+        }
+
+        /// How often it was sent this command.
+        pub fn asked(&self, id: u8) -> usize {
+            self.asked
+                .borrow()
+                .iter()
+                .filter(|asked| **asked == id)
+                .count()
+        }
+
         pub fn value(&self, id: [u8; 2]) -> Vec<u8> {
             self.values.borrow()[&id.to_vec()].clone()
         }
@@ -310,8 +392,13 @@ pub mod fake {
 
     impl Via for FakeKeyboard {
         fn request(&self, command: &[u8]) -> Result<Report> {
+            self.asked.borrow_mut().push(command[0]);
+            if let Some(answer) = self.keys.borrow().answer(command) {
+                return Ok(answer);
+            }
             let mut reply = pad(command)?;
-            match self.values.borrow_mut().get_mut(&command[1..3]) {
+            let id = command.get(1..3).unwrap_or_default();
+            match self.values.borrow_mut().get_mut(id) {
                 None => reply[0] = UNHANDLED,
                 Some(value) if command[0] == SET_VALUE => {
                     *value = command[3..].to_vec();

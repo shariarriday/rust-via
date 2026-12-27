@@ -46,8 +46,24 @@ client is `src/lib/via/`, the Rust transport is in `src-tauri/src/device/`, and 
 | `0x12` | dynamic keymap get buffer  | Reading the whole keymap, 28 bytes at a time                               |
 | `0x13` | dynamic keymap set buffer  | Writing many keys at once                                                  |
 
-The core itself sends only `0x07` and `0x08`, for lighting, and `0x12` to find the places of keys it
-lights one by one. Everything else comes from the UI through `via_request`.
+The core itself sends only commands that read or that are not saved:
+
+- `0x07` and `0x08`, for lighting;
+- `0x12`, to find the places of keys it lights one by one;
+- `0x01`, `0x11`, `0x12` and `0x02 03`, to [show a layer](profiles.md#layers) while its key is held.
+
+Everything else comes from the UI through `via_request`.
+
+### Switch matrix
+
+```text
+protocol 12 on:  0x02 0x03 row    reply: 0x02 0x03 row bytes…
+before:          0x02 0x03        reply: 0x02 0x03 bytes…
+```
+
+Each row takes one byte for every eight columns, the highest columns first; bit n is column n. A reply has
+28 bytes at most, so from protocol 12 on a larger matrix is read in parts, from `row` on. The key tester
+and the layers on the screen use this.
 
 ### Protocol versions
 
@@ -91,6 +107,22 @@ save: 0x09 channel              writes the channel to EEPROM
 - **Ids:** vendor `0x342D`, product `0xE51A`.
 - **Matrix and layout:** 6 rows × 15 columns, one physical layout, no layout options.
 - **Definition:** built in, at `src/lib/definition/builtin/nut65.json`.
+
+### Layers
+
+From the manufacturer's [default keymap](https://github.com/hangshengkeji/qmk_firmware/blob/3164abd395cd9396c54d6a7df4a03af3db45b8e2/keyboards/leku/nut65/keymaps/default/keymap.c):
+
+| Layer | For        | Reached with                                           |
+| ----- | ---------- | ------------------------------------------------------ |
+| 0     | Windows    | The base layer, as it comes                            |
+| 1     | Windows Fn | `MO(1)` on layer 0                                     |
+| 2     | Mac        | The base layer, once the keyboard is switched to Mac   |
+| 3     | Mac Fn     | `MO(3)` on layer 2                                     |
+| 4     | Service    | `MO(4)` on both Fn layers; it has the key for flashing |
+
+Holding the _System mode switching_ key for three seconds switches between Windows and Mac. The firmware
+remembers it as the default layer, which VIA cannot read. The number of layers is asked of the keyboard, as
+other firmware may have fewer.
 
 Its lighting menu is QMK RGB matrix, channel 3:
 

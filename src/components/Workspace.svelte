@@ -96,7 +96,7 @@
 
 <div id="panel-{current}" role="tabpanel" aria-labelledby="tab-{current}" class="panel">
   {#if current === 'keymap'}
-    <KeymapTab {controller} />
+    <KeymapTab {controller} {profiles} {plugins} {toasts} {native} />
   {:else if current === 'lighting'}
     <LightingTab {controller} {plugins} {profiles} {toasts} />
   {:else if current === 'plugins'}

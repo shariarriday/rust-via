@@ -8,6 +8,7 @@ mod commands;
 mod device;
 mod engine;
 mod keys;
+mod layers;
 mod lighting;
 mod macros;
 mod overlay;
@@ -26,6 +27,7 @@ use tauri::{AppHandle, Emitter, Manager, RunEvent, WindowEvent};
 
 use background::Background;
 use device::{Connection, Model};
+use layers::Layers;
 use lighting::Lights;
 use plugins::{Context, Host};
 use typing::TypingStats;
@@ -47,6 +49,11 @@ pub fn show_main_window(app: &AppHandle) {
     }
 }
 
+fn main_window_in_front(app: &AppHandle) -> bool {
+    let window = app.get_webview_window("main");
+    window.is_some_and(|window| window.is_focused().unwrap_or(false))
+}
+
 /// Locks a mutex, carrying on after a panic elsewhere: no state here can be left half-changed.
 pub fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex
@@ -56,6 +63,8 @@ pub fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 
 /// Builds the core's parts and connects them. Each part knows only the ones it is given.
 fn start(app: &AppHandle, connection: Arc<Connection>) -> anyhow::Result<()> {
+    // First of all, as a hotkey may ask for it at once.
+    app.manage(overlay::Overlay::default());
     let path = |name| commands::settings_path(app, name);
     let (preferred, _) = store::load_or_default::<Option<Model>>(&path(commands::KEYBOARD_FILE)?);
     connection.prefer(preferred);
@@ -67,6 +76,7 @@ fn start(app: &AppHandle, connection: Arc<Connection>) -> anyhow::Result<()> {
 
     let lights = Lights::start(path("lights.json")?, connection.clone());
 
+    let for_layers = connection.clone();
     let presser = app.clone();
     let background = Background::start(
         app,
@@ -90,6 +100,14 @@ fn start(app: &AppHandle, connection: Arc<Connection>) -> anyhow::Result<()> {
         },
     );
 
+    let (front, window, screen) = (background.clone(), app.clone(), app.clone());
+    app.manage(Layers::start(
+        path("layers.json")?,
+        for_layers,
+        // Wayland does not always tell which app is in front, but the window knows.
+        move || front.status().resting || main_window_in_front(&window),
+        move |layer| overlay::show_layer(&screen, layer),
+    ));
     app.manage(TypingStats::start(
         path("typing.json")?,
         background.engine(),
@@ -162,6 +180,9 @@ fn main() {
             commands::clear_typing_stats,
             commands::fix_double_presses,
             commands::sound_outputs,
+            commands::layer_overlay,
+            commands::configure_layer_overlay,
+            commands::shown_layer,
             commands::quiet_lights,
             commands::configure_quiet_lights,
             commands::turn_lights_off,

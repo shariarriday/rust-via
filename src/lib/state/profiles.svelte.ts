@@ -1,5 +1,6 @@
 import type { ProfilesBackend } from '$lib/native';
 import type { References } from '$lib/profiles/actions';
+import { sameKeys } from '$lib/profiles/hotkeys';
 import {
   DEFAULT_SCREEN,
   type Binding,
@@ -14,6 +15,9 @@ import {
 } from '$lib/profiles/model';
 import { errorMessage } from '$lib/utils/async';
 
+const sameHotkey = (a: Binding, b: Binding) =>
+  a.when === b.when && sameKeys(a.trigger) === sameKeys(b.trigger);
+
 /** What a save hands to the engine, besides pausing and the scenes. */
 interface Edited {
   profiles: Profile[];
@@ -21,6 +25,22 @@ interface Edited {
   snippets: Snippet[];
   screen: ScreenSettings;
   tapTime: number;
+}
+
+/** The profile for every app; a new one when there is none. */
+function general(profiles: Profile[]): Profile {
+  const found = profiles.find(({ apps }) => apps.length === 0);
+  if (found) return found;
+  const name = profiles.some((profile) => profile.name === 'Default') ? 'Every app' : 'Default';
+  profiles.push({
+    name,
+    apps: [],
+    bindings: [],
+    lighting: [],
+    matchScreen: false,
+    hotkeyLight: null,
+  });
+  return profiles.at(-1)!;
 }
 
 /** Per-app profiles being edited, and what the background engine is doing. */
@@ -119,6 +139,32 @@ export class ProfilesStore {
 
   removeScene(scene: Scene): Promise<void> {
     return this.saveScenes(this.scenes.filter((other) => other !== scene));
+  }
+
+  /**
+   * Saves a hotkey for every app at once, in the place of one with the same keys, and
+   * leaves unsaved edits as they are. @throws the engine's explanation when it is invalid.
+   */
+  saveHotkey(hotkey: Binding): Promise<void> {
+    return this.saveScenes(this.scenes, (profiles) => {
+      const { bindings } = general(profiles);
+      const at = bindings.findIndex((other) => sameHotkey(other, hotkey));
+      bindings.splice(at < 0 ? bindings.length : at, 1, { ...hotkey });
+    });
+  }
+
+  /** Takes a hotkey for every app away again, also at once. */
+  removeHotkey(hotkey: Binding): Promise<void> {
+    return this.saveScenes(this.scenes, (profiles) => {
+      const profile = general(profiles);
+      profile.bindings = profile.bindings.filter((other) => !sameHotkey(other, hotkey));
+    });
+  }
+
+  /** The keys of every hotkey, as edited and as saved: neither is free for another. */
+  get triggers(): string[] {
+    const saved = this.saved ? (JSON.parse(this.saved) as Edited).profiles : [];
+    return [...saved, ...this.profiles].flatMap(({ bindings }) => bindings.map((b) => b.trigger));
   }
 
   /** Goes back to the lighting of the profile. */

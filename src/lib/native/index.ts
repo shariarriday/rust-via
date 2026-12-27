@@ -1,5 +1,6 @@
 import { invoke, isTauri } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
+import type { LayerBackend, LayerOverlayStatus, ShownLayer } from '$lib/layers/model';
 import type { QuietSettings } from '$lib/lighting/quiet';
 import type { LightsStatus, PluginBackend, PluginFolder, PluginStatus } from '$lib/plugins/model';
 import type { DisplayInfo, ProfilesConfig, ProfilesStatus, SoundOutput } from '$lib/profiles/model';
@@ -40,8 +41,8 @@ export interface ProfilesBackend {
   stayWithProfile(name: string | null): Promise<void>;
   /** Goes back to the profile's lighting. */
   endScene(): Promise<void>;
-  /** Called in the overlay's window each time it appears. */
-  onOverlayShown(listener: () => void): Promise<() => void>;
+  /** Called in the overlay's window each time it appears, with the layer it is to show or null. */
+  onOverlayShown(listener: (layer: ShownLayer | null) => void): Promise<() => void>;
   /** The displays the keyboard's colour can follow, the primary one first. */
   screenDisplays(): Promise<DisplayInfo[]>;
   /** The devices that can play sound. */
@@ -52,7 +53,8 @@ export interface ProfilesBackend {
  * What the desktop app's Rust core offers the UI. Absent when the UI runs in a
  * plain browser (development and demo), where only the simulated keyboard works.
  */
-export interface Native extends KeyboardBackend, ProfilesBackend, PluginBackend, TypingBackend {}
+export interface Native
+  extends KeyboardBackend, ProfilesBackend, PluginBackend, TypingBackend, LayerBackend {}
 
 /** Listens to an event of the core. */
 const on =
@@ -79,7 +81,10 @@ export function tauriNative(): Native | null {
     onProfilesStatus: on<ProfilesStatus>('profiles-status'),
     stayWithProfile: (name) => invoke('stay_with_profile', { name }),
     endScene: () => invoke('end_scene'),
-    onOverlayShown: on<void>('overlay-shown'),
+    onOverlayShown: on<ShownLayer | null>('overlay-shown'),
+    layerOverlay: () => invoke<LayerOverlayStatus>('layer_overlay'),
+    configureLayerOverlay: (settings) => invoke('configure_layer_overlay', { settings }),
+    shownLayer: () => invoke<ShownLayer | null>('shown_layer'),
     screenDisplays: () => invoke('screen_displays'),
     soundOutputs: () => invoke('sound_outputs'),
     plugins: () => invoke<PluginStatus[]>('plugins'),

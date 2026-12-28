@@ -65,17 +65,20 @@ impl Foreground {
 /// The app in front right now. In the old console that is the console, as it is what keys
 /// go to, and not the program that runs in it.
 pub fn app_in_front() -> Option<String> {
-    let mut class = [0u16; 32];
-    // SAFETY: plain queries; the buffer and its length match.
-    let (window, len) = unsafe {
-        let window = GetForegroundWindow();
-        let len = GetClassNameW(window, class.as_mut_ptr(), class.len() as i32);
-        (window, len.max(0) as usize)
-    };
-    match String::from_utf16_lossy(&class[..len]).as_str() {
-        "ConsoleWindowClass" => Some("conhost.exe".into()),
-        _ => program(window),
+    // SAFETY: a plain query.
+    let window = unsafe { GetForegroundWindow() };
+    match is_console(window) {
+        true => Some("conhost.exe".into()),
+        false => program(window),
     }
+}
+
+/// Whether it is a window of the old console.
+pub(super) fn is_console(window: HWND) -> bool {
+    let mut class = [0u16; 32];
+    // SAFETY: a plain query; the buffer and its length match.
+    let len = unsafe { GetClassNameW(window, class.as_mut_ptr(), class.len() as i32) };
+    String::from_utf16_lossy(&class[..len.max(0) as usize]) == "ConsoleWindowClass"
 }
 
 /// The program file name of a window. For a Store app that is the app itself.

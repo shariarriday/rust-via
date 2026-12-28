@@ -47,6 +47,7 @@ export class OverlayStore {
     profiles: [],
     scenes: [],
     outputs: [],
+    layouts: [],
   });
   board = $state.raw<Board | null>(null);
   /** Counts refreshes, as a slow one must not undo a later one. */
@@ -79,7 +80,7 @@ export class OverlayStore {
     if (turn !== this.turn) return;
     this.profile = status.profile ?? '';
     this.app = status.app ?? '';
-    this.references = { macros, plugins, profiles, scenes, outputs: [] };
+    this.references = { macros, plugins, profiles, scenes, outputs: [], layouts: [] };
     this.hotkeys = hotkeysNow(profiles, status.profile);
     this.board = board;
     this.loaded = true;

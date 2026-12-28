@@ -38,7 +38,7 @@
   const hotkeys = $derived(listHotkeys(store.profiles));
   const references = $derived(store.references(plugins.plugins));
 
-  onMount(() => void store.loadOutputs());
+  onMount(() => void store.loadComputer());
 
   /** A new one, without keys yet, always shows. */
   function shown({ profile, binding }: Hotkey): boolean {

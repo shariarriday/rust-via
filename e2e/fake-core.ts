@@ -92,6 +92,7 @@ export const ANSWERS = {
     { name: 'Speakers', current: true },
     { name: 'Headset', current: false },
   ],
+  keyboard_layouts: ['English (US)', 'Russian'],
 };
 
 /** Stands in for the core, with other answers if given. Its keyboard has keys, and no more than that. */

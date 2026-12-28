@@ -25,6 +25,8 @@ pub enum Action {
     Volume,
     /// Plays sound through another device: its name, or `next`.
     Output,
+    /// Has the app in front use another keyboard layout: its name, or `next`.
+    Language,
     /// Moves the window in front (`value` is a place in `PLACES`).
     Window,
     /// `lock`, `sleep` or `screen-off`.
@@ -67,6 +69,7 @@ pub enum Act {
     /// The same for the app in front.
     AppVolume(Volume),
     Output(String),
+    Language(String),
     Window(Move),
     System(Power),
     Text(Change),
@@ -105,6 +108,10 @@ impl Act {
             Action::Output => {
                 ensure!(!value.is_empty(), "choose where sound should play");
                 Self::Output(value.into())
+            }
+            Action::Language => {
+                ensure!(!value.is_empty(), "choose a keyboard layout");
+                Self::Language(value.into())
             }
             Action::System => Self::System(
                 Power::parse(value)
@@ -425,6 +432,7 @@ mod tests {
             "cannot change text to \"bold\""
         );
         assert_eq!(error(Action::Output, ""), "choose where sound should play");
+        assert_eq!(error(Action::Language, " "), "choose a keyboard layout");
         assert_eq!(
             error(Action::Scene, "Calm on"),
             "there is no lighting scene called \"Calm on\""

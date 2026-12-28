@@ -19,7 +19,7 @@ const binding = (trigger: string, change: Partial<Binding> = {}): Binding => ({
   enabled: true,
   ...change,
 });
-const references = { macros: [], plugins: [], profiles: [], scenes: [], outputs: [] };
+const references = { macros: [], plugins: [], profiles: [], scenes: [], outputs: [], layouts: [] };
 
 describe.each([10, 12])('keys for the computer, on VIA protocol %i', (protocolVersion) => {
   const codec = new KeycodeCodec({ protocolVersion });

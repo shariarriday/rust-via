@@ -14,6 +14,7 @@ use crate::lock;
 use crate::macros::Fill;
 use crate::platform::{self, Clipboard, Contents, Output};
 use crate::profiles::app_id;
+use crate::retype;
 use crate::text::Change;
 
 /// How long an app may take to copy, and how often to look whether it has.
@@ -385,7 +386,8 @@ impl Writer {
         self.write(&text.replace("\r\n", "\n"), failed)
     }
 
-    /// Changes the text that is selected in the app in front, or pastes without formatting.
+    /// Changes the text that is selected in the app in front, pastes without formatting, or
+    /// types the last word again.
     pub fn change(
         &mut self,
         change: Change,
@@ -395,6 +397,16 @@ impl Writer {
             Change::Plain => {
                 let text = self.clipboard.text()?;
                 self.paste(failed, |_| Ok(Some(text)))?
+            }
+            Change::Retype => {
+                self.output.check()?;
+                let (engine, output) = (self.engine.clone(), &mut self.output);
+                let press = |key, press| output.key(key, press);
+                retype::last_word(&retype::Computer, &engine, press)?
+                    || self.paste(failed, |here| {
+                        let text = selected(here)?;
+                        text.map_or(Ok(None), |text| retype::selected(&retype::Computer, &text))
+                    })?
             }
             _ => self.paste(failed, |here| {
                 let text = selected(here)?;

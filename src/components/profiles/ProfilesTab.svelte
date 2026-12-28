@@ -61,7 +61,7 @@
 
   onMount(() => {
     void store.loadDisplays();
-    void store.loadOutputs();
+    void store.loadComputer();
   });
 
   /** Copies the lighting of a scene: the profile keeps it when the scene changes. */

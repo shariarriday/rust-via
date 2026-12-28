@@ -189,6 +189,45 @@ describe('HotkeysTab', () => {
     expect(await within(value).findByRole('option', { name: 'Headset' })).toBeInTheDocument();
   });
 
+  it('has a key for each keyboard layout, and says when one is gone', async () => {
+    const { native, save } = await setup((native) => {
+      native.profiles.profiles[0]!.bindings[0] = {
+        ...{ trigger: 'F1', action: 'language', value: 'German' },
+        ...{ when: 'press', enabled: true },
+      };
+    });
+    const value = hotkeys().getAllByLabelText('Action value')[0]!;
+    expect(await within(value).findByRole('option', { name: 'Russian' })).toBeInTheDocument();
+    expect(value).toHaveDisplayValue('German (missing)');
+    await fireEvent.change(value, { target: { value: 'Russian' } });
+    expect(within(value).queryByRole('option', { name: /missing/ })).not.toBeInTheDocument();
+
+    // By itself, it has to be a certain one.
+    await fireEvent.click(automations().getByRole('button', { name: 'New automation' }));
+    await fireEvent.change(automations().getByLabelText('Action'), {
+      target: { value: 'language' },
+    });
+    const offered = within(automations().getByLabelText('Action value')).getAllByRole('option');
+    expect(offered.map(({ textContent }) => textContent)).toEqual(['English (US)', 'Russian']);
+    await save();
+    await waitFor(() => expect(native.profiles.rules).toHaveLength(1));
+    expect(native.profiles.rules[0]).toMatchObject({ action: 'language', value: 'English (US)' });
+    expect(native.profiles.profiles[0]?.bindings[0]?.value).toBe('Russian');
+  });
+
+  it('says what is remembered to type a word again', async () => {
+    await setup();
+    const hint = /keys of the last word are remembered, in memory only/;
+    expect(hotkeys().queryByText(hint)).not.toBeInTheDocument();
+    await fireEvent.change(hotkeys().getAllByLabelText('Action')[0]!, {
+      target: { value: 'text' },
+    });
+    await fireEvent.change(hotkeys().getAllByLabelText('Action value')[0]!, {
+      target: { value: 'retype' },
+    });
+    expect(hotkeys().getByText(hint)).toBeInTheDocument();
+  });
+
   it('gives one key a tap and a hold, and says when they cannot be told apart', async () => {
     const { native, save } = await setup();
     const how = () => hotkeys().getAllByLabelText('How it is pressed');

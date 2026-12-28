@@ -58,6 +58,8 @@ flowchart LR
 | `keys.rs`          | Keys as QMK basic keycodes, with evdev and Windows scan codes; modifiers                                                                                                                   |
 | `paste.rs`         | Puts text into the app in front: types it or, through the borrowed clipboard, pastes it; the shortcuts of terminals                                                                        |
 | `text.rs`          | What can be done to selected text: other cases, and lines made into one. Pure logic                                                                                                        |
+| `last_word.rs`     | The keys of the last word, while a hotkey needs them, and what ends it. Pure logic                                                                                                         |
+| `retype.rs`        | Types the last word, or what is selected, as in another keyboard layout                                                                                                                    |
 | `macros.rs`        | Parses macro text into steps, and the actions in it                                                                                                                                        |
 | `screen.rs`        | Screen colour: its settings, and turning screen samples into an eased keyboard colour                                                                                                      |
 | `color.rs`         | Colour conversions, and the difference between screens and LEDs                                                                                                                            |
@@ -239,6 +241,7 @@ The UI reaches the core through Tauri commands (`src/lib/native/index.ts`):
 | `stay_with_profile`                                         | Stays with a profile; `null` follows apps again                                                        |
 | `end_scene`                                                 | Goes back from a lighting scene to the profile's lighting                                              |
 | `sound_outputs`                                             | The devices that can play sound (`name`, `current`)                                                    |
+| `keyboard_layouts`                                          | What the user's keyboard layouts are called                                                            |
 | `layer_overlay`, `configure_layer_overlay`                  | Whether and how the connected keyboard shows its layers, and why it cannot                             |
 | `typing_stats`, `enable_typing_stats`, `clear_typing_stats` | Counts of key presses; turns counting on; forgets them                                                 |
 | `keep_restore_point`                                        | Keeps a copy of the whole setup, unless nothing changed since the last one                             |

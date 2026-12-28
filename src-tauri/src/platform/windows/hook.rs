@@ -16,7 +16,8 @@ use windows_sys::Win32::System::StationsAndDesktops::{
 };
 use windows_sys::Win32::System::Threading::GetCurrentThreadId;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
-    GetAsyncKeyState, MAPVK_VK_TO_VSC_EX, MapVirtualKeyW,
+    GetAsyncKeyState, MAPVK_VK_TO_VSC_EX, MapVirtualKeyW, VK_LBUTTON, VK_LSHIFT, VK_LWIN,
+    VK_MBUTTON, VK_MENU, VK_RBUTTON, VK_RMENU, VK_RWIN, VK_SHIFT,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     CallNextHookEx, EVENT_SYSTEM_DESKTOPSWITCH, GetMessageW, HC_ACTION, HHOOK, KBDLLHOOKSTRUCT,
@@ -26,8 +27,8 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 };
 use windows_sys::core::BOOL;
 
-use super::Output;
 use super::desktop::front_is_out_of_reach;
+use super::{OURS, Output};
 use crate::device::Connection;
 use crate::engine::{Engine, Press, Step};
 use crate::keys::Key;
@@ -165,6 +166,16 @@ fn is_down(key: Key) -> bool {
     vk.is_some_and(|&vk| unsafe { GetAsyncKeyState(vk) } < 0)
 }
 
+/// Whether the mouse was clicked since the last call. Windows tells one program only, so
+/// now and then another one may have heard of it instead.
+fn was_clicked() -> bool {
+    // SAFETY: a plain query. The high bit is set while the button is down, and the lowest
+    // one when it was meanwhile.
+    let asked = [VK_LBUTTON, VK_RBUTTON, VK_MBUTTON]
+        .map(|button| unsafe { GetAsyncKeyState(button.into()) } != 0);
+    asked.contains(&true)
+}
+
 /// Whether this app's desktop has the keyboard now, and not the lock screen or a question
 /// for the administrator. Elsewhere, letting go of keys has no effect.
 fn is_on_screen() -> bool {
@@ -291,6 +302,9 @@ fn handle(info: &KBDLLHOOKSTRUCT, down: bool) -> bool {
         if down && !is_typing() {
             engine.forget_released(is_down);
         }
+        if down && engine.follows_last_word() && was_clicked() {
+            engine.forget_last_word();
+        }
         let steps = engine.on_key(key, down, Instant::now());
         (steps, next_look(&engine), engine.talks())
     };
@@ -312,13 +326,26 @@ fn handle(info: &KBDLLHOOKSTRUCT, down: bool) -> bool {
     handled
 }
 
+/// Another program types. Some rewrite words, such as those for Vietnamese, or make another
+/// key a Backspace.
+fn meet_others(key: u16) {
+    let is_modifier = matches!(key, VK_SHIFT..=VK_MENU | VK_LSHIFT..=VK_RMENU | VK_LWIN | VK_RWIN);
+    if !is_modifier && let Some(hook) = HOOK.get() {
+        lock(&hook.engine).meet_others();
+    }
+}
+
 unsafe extern "system" fn on_key(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     if code == HC_ACTION as i32 {
         // SAFETY: for HC_ACTION, `lparam` points at a KBDLLHOOKSTRUCT.
         let info = unsafe { &*(lparam as *const KBDLLHOOKSTRUCT) };
         let down = matches!(wparam as u32, WM_KEYDOWN | WM_SYSKEYDOWN);
         // Typed by software, including this app: let it through untouched.
-        if info.flags & LLKHF_INJECTED == 0 && handle(info, down) {
+        if info.flags & LLKHF_INJECTED != 0 {
+            if down && info.dwExtraInfo != OURS {
+                meet_others(info.vkCode as u16);
+            }
+        } else if handle(info, down) {
             return 1;
         }
     }

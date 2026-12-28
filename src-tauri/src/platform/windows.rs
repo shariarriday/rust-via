@@ -41,7 +41,7 @@ pub use audio::Recording;
 pub use clipboard::{Clipboard, Contents};
 pub use desktop::{Foreground, app_in_front, place_window, raise, start};
 pub use hook::watch_keys;
-pub use language::{Languages, caps_lock, legends};
+pub use language::{Languages, caps_lock, composes, layouts, legends, use_layout, writing};
 pub use power::{Awake, power};
 pub use presence::{Presence, clock};
 pub use sensors::{CPU_TEMPERATURE_HELP, Sensors};
@@ -134,13 +134,16 @@ fn scan_input(code: u16, up: bool) -> INPUT {
     input(code & 0xFF, flags)
 }
 
+/// Marks what this app types, to tell it from what others do.
+const OURS: usize = 0x7275_7374;
+
 fn input(scan: u16, flags: u32) -> INPUT {
     let ki = KEYBDINPUT {
         wVk: 0,
         wScan: scan,
         dwFlags: flags,
         time: 0,
-        dwExtraInfo: 0,
+        dwExtraInfo: OURS,
     };
     INPUT {
         r#type: INPUT_KEYBOARD,

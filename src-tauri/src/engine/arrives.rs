@@ -5,6 +5,7 @@ use std::collections::BTreeSet;
 
 use super::*;
 use crate::actions::Action;
+use crate::last_word::Stroke;
 use crate::profiles::{Binding, Config, Profile, When};
 use crate::snippets::Snippet;
 
@@ -557,6 +558,146 @@ fn text_shortcuts_and_statistics_see_what_is_typed() {
     desk.play("SPC+ 60 J+ 60 SPC- J- 30 SPC+ 300 J+ 500 J+ J- SPC- SPC");
     let pressed = |name| desk.engine.typing.pressed(Key::parse(name).unwrap());
     assert_eq!((pressed("SPC"), pressed("J")), (3, 2));
+}
+
+const RETYPE: (&str, When, Action, &str) = ("F9", PRESS, Action::Text, "retype");
+
+impl Desk {
+    /// The keys that would be typed again now.
+    fn last_word(&self) -> String {
+        let word = self.engine.last_word(self.now);
+        let keys = word.map_or(Vec::new(), |word| word.keys);
+        let name = |stroke: &Stroke| match stroke.shift {
+            true => format!("Shift+{}", stroke.key.name()),
+            false => stroke.key.name().to_owned(),
+        };
+        keys.iter().map(name).collect::<Vec<_>>().join(" ")
+    }
+}
+
+#[test]
+fn the_last_word_is_what_the_app_got() {
+    let remap = |trigger, value| (trigger, PRESS, Action::Remap, value);
+    let mut desk = Desk::new(&[
+        RETYPE,
+        SPACE_J,
+        remap("Q", "W"),
+        remap("Ctrl+Q", "X"),
+        remap("CAPS", "LCTL"),
+        ("Ctrl+R", PRESS, Action::Text, "retype"),
+        ("F1", PRESS, Action::Run, "calc"),
+        ("F2", PRESS, Action::Macro, "hi"),
+        ("F3", PRESS, Action::Language, "Russian"),
+        ("F4", PRESS, Action::Macro, "{do text retype}{KC_ENT}"),
+        ("F5", PRESS, Action::Macro, "hi{do text retype}"),
+        ("F6", When::Hold, Action::Run, "calc"),
+    ]);
+    for (keys, word) in [
+        ("A B LSFT+ C LSFT-", "A B Shift+C"),
+        ("A+ 30 B+ 30 A- B-", "A B"),
+        // As another key, and without the modifiers of a shortcut.
+        ("A Q", "A W"),
+        ("A LCTL+ Q LCTL-", "A X"),
+        // Whether Space was held for J is clear only later.
+        ("A SPC+ 20 B+ 20 SPC- B-", "B"),
+        ("A SPC+ 300 J SPC-", ""),
+        // Nobody counts how often a key repeats.
+        ("A B+ 500 B+ B-", ""),
+        ("A Q+ 500 Q+ Q-", ""),
+        ("A LSFT+ 500 LSFT+ LSFT- B", "A B"),
+        // The hotkey itself, its modifiers, also a remapped one, and holding it.
+        ("A B F9", "A B"),
+        ("A B LCTL+ R LCTL-", "A B"),
+        ("A B CAPS+ R CAPS-", "A B"),
+        ("A B F9+ 500 F9+ F9-", "A B"),
+        // Changing the layout alone does not move the cursor.
+        ("A B F3", "A B"),
+        ("A B F4", "A B"),
+        ("A B F5", ""),
+        ("A B F1 C", "C"),
+        ("A B F2 C", "C"),
+        ("A B F6+ 300 F6- C", "C"),
+    ] {
+        desk.play("ENT");
+        desk.play(keys);
+        assert_eq!(desk.last_word(), word, "{keys}");
+        desk.todo.clear();
+    }
+}
+
+#[test]
+fn the_last_word_ends_when_anything_else_happens() {
+    let mut desk = Desk::new(&[RETYPE]);
+    let happens: [fn(&mut Desk); 10] = [
+        |desk| desk.wait(3100),
+        |desk| desk.engine.set_app(Some("other".into())),
+        |desk| desk.engine.set_resting(true),
+        |desk| desk.engine.forget_last_word(),
+        |desk| desk.engine.meet_others(),
+        |desk| desk.engine.forget_held(),
+        |desk| _ = desk.engine.let_go_of_all(desk.now),
+        |desk| desk.engine.hear_of(&Step::Text("hi".into())),
+        |desk| desk.engine.hear_of(&Step::Act(Act::Text(Change::Upper))),
+        |desk| {
+            let mut paused = config(&[RETYPE]);
+            paused.paused = true;
+            desk.engine.set_profiles(paused.compile().unwrap());
+            desk.engine
+                .set_profiles(config(&[RETYPE]).compile().unwrap());
+        },
+    ];
+    for (at, happens) in happens.into_iter().enumerate() {
+        desk.play("ENT A B");
+        assert_eq!(desk.last_word(), "A B");
+        happens(&mut desk);
+        assert_eq!(desk.last_word(), "", "{at}");
+        desk.engine.set_resting(false);
+    }
+    // What does not type leaves it, and so does typing it again.
+    desk.play("A B");
+    for step in [
+        Step::Act(Act::Text(Change::Retype)),
+        Step::Act(Act::Language("next".into())),
+        Step::Wait(Duration::from_millis(1)),
+    ] {
+        desk.engine.hear_of(&step);
+    }
+    assert_eq!(desk.last_word(), "A B");
+    desk.engine.set_resting(true);
+    desk.play("C D");
+    assert_eq!(desk.last_word(), "", "not in the app itself either");
+}
+
+#[test]
+fn no_word_is_kept_without_a_hotkey_for_it() {
+    let mut desk = Desk::new(&[("F9", PRESS, Action::Text, "upper")]);
+    desk.play("A B");
+    assert!(!desk.engine.follows_last_word() && desk.last_word().is_empty());
+
+    // Also when it is in a macro, or for a key that is held.
+    let macros = "{500}{do text retype}";
+    for hotkey in [
+        ("F9", PRESS, Action::Macro, macros),
+        ("F9", When::Double, Action::Text, "retype"),
+    ] {
+        let mut config = config(&[hotkey]);
+        let desk = Desk::with(&config);
+        assert!(desk.engine.follows_last_word());
+        config.profiles[0].bindings[0].enabled = false;
+        assert!(!Desk::with(&config).engine.follows_last_word());
+    }
+    // A text shortcut takes away what was typed.
+    let mut config = config(&[RETYPE]);
+    config.snippets = vec![Snippet {
+        typed: ";mail".into(),
+        text: "me@example.com".into(),
+        enabled: true,
+    }];
+    let mut desk = Desk::with(&config);
+    desk.play("SCLN M A I");
+    assert_eq!(desk.last_word(), "SCLN M A I");
+    desk.play("L");
+    assert_eq!(desk.last_word(), "");
 }
 
 #[test]

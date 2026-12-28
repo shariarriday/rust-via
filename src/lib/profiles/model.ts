@@ -17,6 +17,7 @@ export type Action =
   | 'open'
   | 'volume'
   | 'output'
+  | 'language'
   | 'window'
   | 'system'
   | 'text'

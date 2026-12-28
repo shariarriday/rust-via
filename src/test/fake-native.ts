@@ -117,6 +117,7 @@ export class FakeNative extends DemoPlugins implements Native {
     { name: 'Speakers', current: true },
     { name: 'Headset', current: false },
   ];
+  keyboardLayoutNames = ['English (US)', 'Russian'];
 
   refusal: KeyboardRefusal | null = null;
   /** Whether the keys show the keyboard's own lighting, and not a profile's. */
@@ -245,6 +246,10 @@ export class FakeNative extends DemoPlugins implements Native {
 
   async soundOutputs() {
     return this.outputs;
+  }
+
+  async keyboardLayouts(): Promise<string[]> {
+    return this.keyboardLayoutNames;
   }
 
   /** Shows the hotkeys or a layer, as holding their key does, or a label. */

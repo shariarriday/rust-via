@@ -10,6 +10,7 @@ mod engine;
 mod history;
 mod keys;
 mod label;
+mod last_word;
 mod layers;
 mod lighting;
 mod listening;
@@ -21,6 +22,7 @@ mod plugins;
 mod profiles;
 mod profiles_file;
 mod report;
+mod retype;
 mod rules;
 mod screen;
 mod snippets;
@@ -214,6 +216,7 @@ fn main() {
             commands::clear_typing_stats,
             commands::fix_double_presses,
             commands::sound_outputs,
+            commands::keyboard_layouts,
             commands::layer_overlay,
             commands::configure_layer_overlay,
             commands::overlay_view,

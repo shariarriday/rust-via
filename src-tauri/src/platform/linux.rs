@@ -19,10 +19,12 @@ use crate::engine::{Engine, Press, Watch};
 use crate::keys::{self, Key};
 use crate::lock;
 use crate::worker::Task;
+use clicks::Clicks;
 
 mod activity;
 mod alerts;
 mod audio;
+mod clicks;
 mod clipboard;
 mod desktop;
 mod ending;
@@ -39,7 +41,7 @@ pub use audio::Recording;
 pub use clipboard::{Clipboard, Contents};
 pub use desktop::{Foreground, app_in_front, place_window, raise, start};
 pub use ending::on_ending;
-pub use language::{Languages, caps_lock, legends};
+pub use language::{Languages, caps_lock, composes, layouts, legends, use_layout, writing};
 pub use power::{Awake, power};
 pub use presence::{Presence, clock};
 pub use screen::{Capture, monitors};
@@ -312,6 +314,7 @@ fn read_keys(
         events: libc::POLLIN,
         revents: 0,
     };
+    let mut clicks = None;
     while !stop.load(Ordering::Relaxed) {
         let deadline = lock(engine).deadline();
         let left = deadline.map(|at| at.saturating_duration_since(Instant::now()));
@@ -335,6 +338,11 @@ fn read_keys(
         for event in events {
             let key = Key::from_evdev(event.code());
             let down = event.value() != 0;
+            if !lock(engine).follows_last_word() {
+                clicks = None;
+            } else if down && clicks.get_or_insert_with(Clicks::new).any() {
+                lock(engine).forget_last_word();
+            }
             match key.and_then(|key| lock(engine).on_key(key, down, Instant::now())) {
                 None => passed.push(event),
                 Some(steps) => {

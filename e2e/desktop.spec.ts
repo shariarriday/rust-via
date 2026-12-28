@@ -369,6 +369,51 @@ test('sets up a call: push to talk, the volume of the app and an automation', as
   ]);
 });
 
+test('switches keyboard layouts with keys, for an app and for a mistyped word', async ({
+  page,
+}) => {
+  await withCore(page);
+  await page.goto('/');
+  await page.getByRole('tab', { name: 'Hotkeys' }).click();
+  const hotkeys = page.getByRole('region', { name: 'Hotkeys', exact: true });
+  const add = async (key: string, action: string, value: string) => {
+    await hotkeys.getByRole('button', { name: 'Add hotkey' }).click();
+    await hotkeys.getByLabel('Key or shortcut').last().fill(key);
+    await hotkeys.getByLabel('Action', { exact: true }).last().selectOption(action);
+    await hotkeys.getByLabel('Action value').last().selectOption(value);
+  };
+  await add('F14', 'Switch keyboard layout', 'Russian');
+  await add('F15', 'Switch keyboard layout', 'The next one');
+  await add('F16', 'Change the selected text', 'Retype in the next layout');
+  await expect(hotkeys).toContainText('the word just before the cursor, or else the selected text');
+
+  const automations = page.getByRole('region', { name: 'Automations' });
+  await automations.getByRole('button', { name: 'New automation' }).click();
+  await automations.getByLabel('When').selectOption('App comes to the front');
+  await automations.getByLabel('App').fill('Code.exe');
+  await automations.getByLabel('Action', { exact: true }).selectOption('Switch keyboard layout');
+  await expect(automations.getByLabel('Action value')).toHaveValue('English (US)');
+  await page.getByRole('button', { name: 'Save hotkeys' }).click();
+  await expect(page.getByText('Hotkeys saved.')).toBeVisible();
+  const saved = await page.evaluate(
+    () => (window as unknown as { saved: (typeof ANSWERS.get_profiles)[] }).saved,
+  );
+  const common = { when: 'press', enabled: true };
+  expect(saved[0]?.profiles[0]?.bindings.slice(-3)).toEqual([
+    { trigger: 'F14', action: 'language', value: 'Russian', ...common },
+    { trigger: 'F15', action: 'language', value: 'next', ...common },
+    { trigger: 'F16', action: 'text', value: 'retype', ...common },
+  ]);
+  expect(saved[0]?.rules).toEqual([
+    {
+      trigger: { on: 'appFront', app: 'Code.exe' },
+      action: 'language',
+      value: 'English (US)',
+      enabled: true,
+    },
+  ]);
+});
+
 test('makes a profile for one website', async ({ page }) => {
   await withCore(page);
   await page.setViewportSize({ width: 720, height: 900 });

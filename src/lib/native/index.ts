@@ -65,6 +65,8 @@ export interface ProfilesBackend {
   screenDisplays(): Promise<DisplayInfo[]>;
   /** The devices that can play sound. */
   soundOutputs(): Promise<SoundOutput[]>;
+  /** What the computer's keyboard layouts are called; rejects where nobody can tell. */
+  keyboardLayouts(): Promise<string[]>;
 }
 
 /**
@@ -115,6 +117,7 @@ export function tauriNative(): Native | null {
     overlayView: () => invoke<OverlayView | null>('overlay_view'),
     screenDisplays: () => invoke('screen_displays'),
     soundOutputs: () => invoke('sound_outputs'),
+    keyboardLayouts: () => invoke('keyboard_layouts'),
     plugins: () => invoke<PluginStatus[]>('plugins'),
     configurePlugin: (id, settings) => invoke('configure_plugin', { id, settings }),
     enablePlugin: (id, enabled) => invoke('enable_plugin', { id, enabled }),

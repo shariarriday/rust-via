@@ -22,7 +22,7 @@ use crate::lighting::{Lights, Look, Marks};
 use crate::listening::{Heard, Listening};
 use crate::lock;
 use crate::paste::{Lender, Writer};
-use crate::platform::{self, Capture, Foreground, Presence, Problem, Title};
+use crate::platform::{self, Capture, Foreground, Languages, Presence, Problem, Title};
 use crate::profiles::{Config, Setting, app_id, overlay};
 use crate::profiles_file::ProfilesFile;
 use crate::rules::{Needs, Seen, Watcher};
@@ -110,8 +110,10 @@ impl Background {
         let mut writer = Writer::new(output, engine.clone());
         let found_no_text = writer.found_none.clone();
         let clipboard = writer.clipboard.clone();
-        let perform = move |step, report: Report| {
+        let typist = engine.clone();
+        let perform = move |step: Step, report: Report| {
             let late = move |error: &Error| report.failed(error);
+            lock(&typist).hear_of(&step);
             match step {
                 Step::Act(Act::Text(change)) => writer.change(change, late)?,
                 Step::Act(wanted) => {
@@ -289,6 +291,7 @@ impl Background {
         };
         let mut watcher = Watcher::default();
         let mut screen = Screen::default();
+        let mut languages = None;
         loop {
             let now = foreground.app();
             let resting = match &now {
@@ -299,6 +302,13 @@ impl Background {
                 front = now;
                 let title = || foreground.title();
                 self.follow(front.as_deref(), &mut titles, title, Instant::now());
+            }
+
+            if lock(&self.engine).follows_last_word() {
+                let layout = languages.get_or_insert_with(Languages::new).layout();
+                lock(&self.engine).look_at_layout(layout, Instant::now());
+            } else {
+                languages = None;
             }
 
             // Nobody sees the keys of a keyboard come up that is gone.

@@ -3,25 +3,26 @@
 Profiles change what keys do and how the keyboard lights up, depending on the app in front. They
 run in the Rust core, in the background, while the window is closed.
 
-| Part                               | Code                                                                                                           |
-| ---------------------------------- | -------------------------------------------------------------------------------------------------------------- |
-| Settings file and checking         | `src-tauri/src/profiles.rs`, `src-tauri/src/profiles_file.rs`                                                  |
-| Titles of windows                  | `src-tauri/src/titles.rs`                                                                                      |
-| Key logic                          | `src-tauri/src/engine.rs`; whole sequences of keys are tested in `src-tauri/src/engine/arrives.rs`             |
-| What hotkeys can do                | `src-tauri/src/actions.rs`                                                                                     |
-| Overlay                            | `src-tauri/src/overlay.rs`, `src-tauri/src/layers.rs`, `src/components/overlay/`                               |
-| Labels                             | `src-tauri/src/label.rs`, `src-tauri/src/overlay.rs`                                                           |
-| Key names                          | `src-tauri/src/keys.rs`                                                                                        |
-| Macro text                         | `src-tauri/src/macros.rs`                                                                                      |
-| Typing, pasting, changing text     | `src-tauri/src/paste.rs`, `src-tauri/src/text.rs`, `src-tauri/src/platform/*/clipboard*`                       |
-| Automations                        | `src-tauri/src/rules.rs`                                                                                       |
-| The microphone while a key is held | `src-tauri/src/talk.rs`                                                                                        |
-| The volume of an app               | `src-tauri/src/platform/app_sound.rs`                                                                          |
-| What takes time, and what failed   | `src-tauri/src/worker.rs`                                                                                      |
-| Lighting                           | `src-tauri/src/lighting/`                                                                                      |
-| Background service                 | `src-tauri/src/background.rs`                                                                                  |
-| Platform input and app tracking    | `src-tauri/src/platform/`                                                                                      |
-| UI                                 | `src/components/profiles/`, `src/components/hotkeys/`, `src/lib/profiles/`, `src/lib/state/profiles.svelte.ts` |
+| Part                                             | Code                                                                                                                                 |
+| ------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------ |
+| Settings file and checking                       | `src-tauri/src/profiles.rs`, `src-tauri/src/profiles_file.rs`                                                                        |
+| Titles of windows                                | `src-tauri/src/titles.rs`                                                                                                            |
+| Key logic                                        | `src-tauri/src/engine.rs`; whole sequences of keys are tested in `src-tauri/src/engine/arrives.rs`                                   |
+| What hotkeys can do                              | `src-tauri/src/actions.rs`                                                                                                           |
+| Overlay                                          | `src-tauri/src/overlay.rs`, `src-tauri/src/layers.rs`, `src/components/overlay/`                                                     |
+| Labels                                           | `src-tauri/src/label.rs`, `src-tauri/src/overlay.rs`                                                                                 |
+| Key names                                        | `src-tauri/src/keys.rs`                                                                                                              |
+| Macro text                                       | `src-tauri/src/macros.rs`                                                                                                            |
+| Typing, pasting, changing text                   | `src-tauri/src/paste.rs`, `src-tauri/src/text.rs`, `src-tauri/src/platform/*/clipboard*`                                             |
+| Keyboard layouts, and typing the last word again | `src-tauri/src/platform/layouts.rs`, `src-tauri/src/platform/*/language.rs`, `src-tauri/src/last_word.rs`, `src-tauri/src/retype.rs` |
+| Automations                                      | `src-tauri/src/rules.rs`                                                                                                             |
+| The microphone while a key is held               | `src-tauri/src/talk.rs`                                                                                                              |
+| The volume of an app                             | `src-tauri/src/platform/app_sound.rs`                                                                                                |
+| What takes time, and what failed                 | `src-tauri/src/worker.rs`                                                                                                            |
+| Lighting                                         | `src-tauri/src/lighting/`                                                                                                            |
+| Background service                               | `src-tauri/src/background.rs`                                                                                                        |
+| Platform input and app tracking                  | `src-tauri/src/platform/`                                                                                                            |
+| UI                                               | `src/components/profiles/`, `src/components/hotkeys/`, `src/lib/profiles/`, `src/lib/state/profiles.svelte.ts`                       |
 
 ## Settings file
 
@@ -277,23 +278,24 @@ A trigger is a key, optionally with modifiers: `CAPS`, `F13`, `Ctrl+Shift+F1`, `
 
 ### Actions
 
-| Action    | Value                                                                                                                                                           | Effect                                                                                                                                                                           |
-| --------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `remap`   | A key name                                                                                                                                                      | The key acts as that key: down, repeat and up follow the physical key. It comes [without the shortcut's modifiers](#how-keys-are-handled)                                        |
-| `macro`   | Macro text                                                                                                                                                      | Plays the macro once per press; the key itself is swallowed                                                                                                                      |
-| `run`     | A command line                                                                                                                                                  | Starts it without waiting: `cmd /C` with no console window on Windows, `sh -c` on Linux                                                                                          |
-| `play`    | The name of a macro in the library                                                                                                                              | Plays that macro, as `macro` does                                                                                                                                                |
-| `open`    | A program's name or path, or a link                                                                                                                             | Brings the last used window of that program to the front, or else starts it                                                                                                      |
-| `volume`  | `30`, `+5`, `-5`, `mute`, `mute on` or `mute off`                                                                                                               | Sets, raises or lowers the computer's volume in percent, or mutes it and back. With `app` before it, as in `app +5`, that of [the app in front](#the-volume-of-the-app-in-front) |
-| `output`  | A device's name, or `next`                                                                                                                                      | Plays sound through that device, or the next one. Calls keep the device chosen for them                                                                                          |
-| `system`  | `lock`, `sleep` or `screen-off`                                                                                                                                 | Locks the computer, sends it to sleep, or turns the screen off until a key or the mouse is used                                                                                  |
-| `text`    | `plain`, `upper`, `lower`, `words`, `sentence` or `join`                                                                                                        | [Changes the selected text](#changing-the-selected-text); `plain` pastes without formatting                                                                                      |
-| `window`  | `left`, `right`, `top`, `bottom`, `top-left`, `top-right`, `bottom-left`, `bottom-right`, `maximize`, `maximize on`, `maximize off`, `minimize`, `next-display` | Moves the window in front. A half or quarter leaves room for the taskbar; `maximize` again puts it back                                                                          |
-| `toggle`  | `rgb`, `microphone`, `awake` or `plugin:<id>`, and [which way](#on-off-or-the-other-way)                                                                        | Turns [every light](architecture.md#lights), the computer's microphone, staying awake or a [plugin](plugins.md) off or back on                                                   |
-| `scene`   | The name of a scene and [which way](#on-off-or-the-other-way), `next` or `none`                                                                                 | Shows a [lighting scene](#lighting-scenes) until pressed again                                                                                                                   |
-| `profile` | The name of a profile and [which way](#on-off-or-the-other-way), or `none`                                                                                      | Stays with that profile until pressed again                                                                                                                                      |
-| `overlay` | None                                                                                                                                                            | Shows the [overlay](#overlay) while the key is held                                                                                                                              |
-| `talk`    | `push` or `mute`                                                                                                                                                | Turns the microphone on, or mutes it, [while the key is held](#push-to-talk)                                                                                                     |
+| Action     | Value                                                                                                                                                           | Effect                                                                                                                                                                           |
+| ---------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `remap`    | A key name                                                                                                                                                      | The key acts as that key: down, repeat and up follow the physical key. It comes [without the shortcut's modifiers](#how-keys-are-handled)                                        |
+| `macro`    | Macro text                                                                                                                                                      | Plays the macro once per press; the key itself is swallowed                                                                                                                      |
+| `run`      | A command line                                                                                                                                                  | Starts it without waiting: `cmd /C` with no console window on Windows, `sh -c` on Linux                                                                                          |
+| `play`     | The name of a macro in the library                                                                                                                              | Plays that macro, as `macro` does                                                                                                                                                |
+| `open`     | A program's name or path, or a link                                                                                                                             | Brings the last used window of that program to the front, or else starts it                                                                                                      |
+| `volume`   | `30`, `+5`, `-5`, `mute`, `mute on` or `mute off`                                                                                                               | Sets, raises or lowers the computer's volume in percent, or mutes it and back. With `app` before it, as in `app +5`, that of [the app in front](#the-volume-of-the-app-in-front) |
+| `output`   | A device's name, or `next`                                                                                                                                      | Plays sound through that device, or the next one. Calls keep the device chosen for them                                                                                          |
+| `language` | A layout's name, or `next`                                                                                                                                      | Has the app in front use that [keyboard layout](#keyboard-layouts), or the next one                                                                                              |
+| `system`   | `lock`, `sleep` or `screen-off`                                                                                                                                 | Locks the computer, sends it to sleep, or turns the screen off until a key or the mouse is used                                                                                  |
+| `text`     | `plain`, `upper`, `lower`, `words`, `sentence`, `join` or `retype`                                                                                              | [Changes the selected text](#changing-the-selected-text); `plain` pastes without formatting                                                                                      |
+| `window`   | `left`, `right`, `top`, `bottom`, `top-left`, `top-right`, `bottom-left`, `bottom-right`, `maximize`, `maximize on`, `maximize off`, `minimize`, `next-display` | Moves the window in front. A half or quarter leaves room for the taskbar; `maximize` again puts it back                                                                          |
+| `toggle`   | `rgb`, `microphone`, `awake` or `plugin:<id>`, and [which way](#on-off-or-the-other-way)                                                                        | Turns [every light](architecture.md#lights), the computer's microphone, staying awake or a [plugin](plugins.md) off or back on                                                   |
+| `scene`    | The name of a scene and [which way](#on-off-or-the-other-way), `next` or `none`                                                                                 | Shows a [lighting scene](#lighting-scenes) until pressed again                                                                                                                   |
+| `profile`  | The name of a profile and [which way](#on-off-or-the-other-way), or `none`                                                                                      | Stays with that profile until pressed again                                                                                                                                      |
+| `overlay`  | None                                                                                                                                                            | Shows the [overlay](#overlay) while the key is held                                                                                                                              |
+| `talk`     | `push` or `mute`                                                                                                                                                | Turns the microphone on, or mutes it, [while the key is held](#push-to-talk)                                                                                                     |
 
 An action that fails, such as a program that does not exist, is reported in the Profiles tab until the
 next one works, and for a moment [on the screen](#labels).
@@ -446,14 +448,15 @@ How text is typed depends on the platform:
 
 The action `text` does something to what is selected in the app in front, and puts it in its place:
 
-| Value      | Shown as                 | Effect                                                                                                                           |
-| ---------- | ------------------------ | -------------------------------------------------------------------------------------------------------------------------------- |
-| `plain`    | Paste without formatting | Pastes the text in the clipboard as plain text. Nothing has to be selected                                                       |
-| `upper`    | UPPER CASE               | All capitals; `ß` becomes `SS`                                                                                                   |
-| `lower`    | lower case               | No capitals; a Greek sigma at the end of a word becomes `ς`                                                                      |
-| `words`    | Capitalise Words         | Each word begins with a capital, also after a hyphen but not after an apostrophe; the rest is lower case                         |
-| `sentence` | Sentence case            | The text, each line and each sentence begin with a capital; the rest is lower case: names, German nouns and the English `I`, too |
-| `join`     | Trim and join lines      | One line: every line without the spaces around it, empty ones left out. A line break at the very end stays                       |
+| Value      | Shown as                  | Effect                                                                                                                                   |
+| ---------- | ------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| `plain`    | Paste without formatting  | Pastes the text in the clipboard as plain text. Nothing has to be selected                                                               |
+| `upper`    | UPPER CASE                | All capitals; `ß` becomes `SS`                                                                                                           |
+| `lower`    | lower case                | No capitals; a Greek sigma at the end of a word becomes `ς`                                                                              |
+| `words`    | Capitalise Words          | Each word begins with a capital, also after a hyphen but not after an apostrophe; the rest is lower case                                 |
+| `sentence` | Sentence case             | The text, each line and each sentence begin with a capital; the rest is lower case: names, German nouns and the English `I`, too         |
+| `join`     | Trim and join lines       | One line: every line without the spaces around it, empty ones left out. A line break at the very end stays                               |
+| `retype`   | Retype in the next layout | [Types the last word again](#typed-in-the-wrong-layout), or else changes what is selected, as if another keyboard layout had been in use |
 
 - **How it works:** the app is told to copy and, once the changed text is in the clipboard, to paste. So it
   works wherever Ctrl+C and Ctrl+V do, and the text loses its formatting. The modifiers of the shortcut are let
@@ -499,6 +502,93 @@ Whatever is pasted goes through the clipboard, which afterwards holds what it he
   the background only through X11.
 - **The place of keys:** on Linux, C and V are pressed where a US layout has them. On a layout that has them
   elsewhere, such as Dvorak, pasting does not work. Windows finds them on any.
+
+## Keyboard layouts
+
+The action `language` changes the keyboard layout to a certain one of those the user has set up, or to the
+`next`. The Hotkeys tab lists them by the names the system shows, on Windows the English ones. When one is gone,
+the list shows it as missing, and the hotkey says that it _is not one of your keyboard layouts_.
+
+- **Checked afterwards:** a layout counts as changed once the system says so, for which there are 0.4 s. Then
+  the [label](#labels) names the one in use; otherwise the action fails and says that it did not change.
+- **Windows** keeps a layout for each window, or one for all, as the user has set it up. The window that has the
+  keys is asked to change (`WM_INPUTLANGCHANGEREQUEST`), as the taskbar does, and then the one around it.
+  - The page in a browser may belong to another program than its window, and a Store app's is inside one of
+    Windows. So the window that has the keys is looked for, not only the one in front.
+  - The old console says it belongs to the program that runs in it. The window for its input methods tells its
+    layout.
+  - An app that runs as administrator takes no messages from others, so there the action says so.
+  - Several layouts of one language have the name of their keys as well: _English (United States), US_.
+- **KDE Plasma** is asked over the session bus (`org.kde.keyboard`), on X11 and Wayland.
+- **X11** changes the XKB group, for all apps. The names come from `evdev.lst`, where the desktops have theirs from.
+- **Elsewhere on Wayland,** programs cannot do that, and the action says so.
+- **Automations** can choose a layout, as in "when Code comes to the front, English", but not the `next` one:
+  nobody looks which that would be.
+
+### Typed in the wrong layout
+
+`text` with `retype` is for what was typed before one noticed: it takes the last word away, changes to the next
+layout and presses the same keys again. `ghbdtn` becomes `привет`. Pressed again, it goes on to the next one, so
+with two layouts it goes back, and with more it comes round. When the user has changed the layout already, the word
+is typed again in that one.
+
+**What the word is:** the keys that write something, alone or with Shift, since anything else. So these end it:
+
+- Space, Enter, Tab, the arrow keys, the keypad and any other key that writes nothing;
+- shortcuts, AltGr, and a key that is held until it repeats, as nobody counts how often;
+- a hotkey, a macro or a text shortcut, except those that change the layout;
+- another app in front, a pause of three seconds, and a click;
+- a change of the layout: what is typed after it is a new word.
+
+Backspace takes the last character away again, so a letter goes together with its accent. Keys that a hotkey
+swallowed are not in it, and a remapped key is there as what it became. A letter typed with Caps Lock stays a
+capital.
+
+**Not followed** is a word that its keys do not write, since nobody could tell how long it is:
+
+- after Ctrl, Alt or Win was tapped by itself, which is Compose for some and makes one letter of the next keys;
+- on Windows, once another program types into it, such as those that rewrite Vietnamese or make another key a
+  Backspace;
+- a word of more than 64 keys.
+
+The next word counts again. Until then the hotkey does what it does without a word.
+
+**What can be known is asked before anything is taken away:** the word stays, and the action says why, when there is only one
+layout, when the app does not change to the other, when an input method is on, or when a key writes nothing there. The number of times
+Backspace is pressed is that of the letters, not of the keys, as an accent has a key of its own. Where an
+accent is not on a letter that usually takes it, the number is uncertain, and the user has to select the word.
+When the user types on while the layout changes, nothing is taken away.
+
+**Without a word,** what is selected is changed, in the way the [other changes](#changing-the-selected-text)
+are. The layout it was typed in is the one that has keys for most of it, the one in use first. Characters without a
+key stay. Afterwards nothing is selected, so pressing it again does not go back. A selection that ends with a line
+break is left alone, since many editors copy the whole line when nothing is selected.
+
+**Private:** the keys of a word are as private as the word.
+
+- They are kept in memory only, for one word of at most 64 keys, and only while a hotkey that is on needs them.
+- They are forgotten as soon as anything above ends the word, and within a quarter of a second after a pause. Pausing,
+  resting and turning the hotkey off forget them, too.
+- They are never saved, logged, sent to the UI or part of an error. The types that hold them cannot be printed.
+- **Password fields:** neither Windows nor Linux can be asked reliably whether the keys go to one. So the last
+  word can be a password, for as long as any other word. The app that gets it has it as well, nothing is
+  shown, and pressing the hotkey there types it again into the same field.
+
+**Limits:**
+
+- **Never tried for real:** on Windows it was only compiled, and on KDE Plasma and GNOME not run at all. Changing the
+  layout and hearing of clicks were tried on X11 in a container.
+- **Apps that change what you type** as you type it, such as `(c)` to ©, an emoji for `:)` or the rest of a word,
+  tell nobody. In such a word too much or too little would be taken away; Ctrl+Z in the app brings it back.
+- **Linux:** only the keys of the VIA keyboard are known. X11 tells of clicks, wherever they are. When Caps Lock is
+  the Compose key, a word with it counts one letter too many.
+- **Wayland** does not tell what the keys write, so typing again is not possible there, also on Plasma. The action
+  says so.
+- **Windows** tells one program only that the mouse was clicked. When another one asks as well, a click can go
+  unseen.
+- **Input methods,** as for Chinese, Japanese, Korean, Vietnamese and the languages of India: a word can be typed
+  again in one, but not taken away from one, as nobody can tell how many characters it became. Windows does not
+  tell whether one is on, so there it goes by the language. On Linux, Fcitx and IBus are asked.
 
 ## Text shortcuts
 
@@ -564,6 +654,7 @@ like a hotkey; for several things at once it plays a macro.
   them type does not get mixed up. When one waits for more than five seconds, and holds no key down, the
   others go on meanwhile. They never hold up hotkeys, scripts and text shortcuts.
 - **No selected text:** the action `text` is refused, as nobody selects anything for an automation.
+- **No next layout:** `language next` is refused, as nobody looks [which one that would be](#keyboard-layouts).
 - **Which way:** an automation has to say [on or off](#on-off-or-the-other-way), also in a macro it
   plays. Doing the opposite would be wrong half of the time.
 - **Not locked out:** locking the computer and sending it to sleep are refused when the trigger is
@@ -609,7 +700,8 @@ comes up. The key is then:
   when a key is let go, and a Ctrl that stays down for good is worse.
 - When a shortcut with Win or Alt is swallowed, a harmless key is tapped first: virtual key `0xE8`
   on Windows, a Ctrl that is not held on Linux. This stops the system treating the lone Win or Alt
-  release as a request to open the Start menu, the overview or a menu bar.
+  release as a request to open the Start menu, the overview or a menu bar. On Windows the same goes for Ctrl
+  with Shift, which change the keyboard layout for some.
 
 **Timing:**
 
@@ -681,13 +773,13 @@ is at most 2000 ms and `base` at most 31. Entries that make no sense are ignored
 
 Many actions give no sign: which sound output is the next one, or whether the microphone is muted now. After
 those, the overlay's window shows a few words for a second and a half, near the bottom of the display the
-mouse is on: _Sound: Headset_, _Volume 40%_, _Firefox 40%_, _Microphone muted_, _Keyboard lights off_, _Scene: Film night_,
+mouse is on: _Sound: Headset_, _Keyboard: Russian_, _Volume 40%_, _Firefox 40%_, _Microphone muted_, _Keyboard lights off_, _Scene: Film night_,
 _Profile: Work_, _Staying awake_, _Plugin Music light: on_.
 
 - **It tells what came of it,** not what was asked for: the core looks at the volume, the output in use and
   so on after the action.
 - **Nothing for what shows itself,** such as opening an app, moving a window or typing. Changing the selected
-  text has one only when no text is selected.
+  text has one only when no text is selected, except that typing in another keyboard layout names it.
 - **Failures always show,** in the words of the Profiles tab, and for five seconds, as they are sentences.
   When a macro does several things, a failure is not covered by what comes after it.
 - **One at a time:** a later label takes the place of the one before at once, so five steps of the volume
@@ -926,7 +1018,9 @@ Errors name the place at fault, so they can be shown as they are:
 | `profile "Code": "F1" has to be held for the microphone; …`                   | `talk` on a key that is tapped               |
 | `profile "Code": binding "F1": a macro cannot play another one`               | `{do play …}` in a macro                     |
 | `profile "Code": binding "F1": cannot change text to "bold"`                  | A `text` that means nothing                  |
+| `profile "Code": binding "F1": choose a keyboard layout`                      | `language` without a value                   |
 | `automation "at 09:00": choose at least one day`                              | A time without days                          |
+| `automation "when code comes to the front": choose a keyboard layout: …`      | `language next` in an automation             |
 | `automation "when the computer is locked": say which way to turn it, …`       | A value that does the opposite when repeated |
 | `text shortcut ";mails" cannot be typed, because ";mail" comes first`         | One text shortcut inside another             |
 | `profile "Code": lighting needs a [channel, id] command and 1-29 value bytes` | Malformed lighting entry                     |

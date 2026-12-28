@@ -118,7 +118,7 @@ Lock is on. On Linux it reads the keyboard's own indicator light in `/sys/class/
 low in the list, because it always has something to show. The card names the language in use and offers
 to give it a colour; languages without one leave the lights alone.
 
-- **Windows:** the keyboard language of the window in front.
+- **Windows:** the keyboard language of the window that has the keys.
 - **Linux:** the layout in use on X11 and on KDE Plasma. Other Wayland desktops do not tell, and the card
   says so.
 

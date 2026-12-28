@@ -161,6 +161,25 @@ pub enum Bound {
     Talk(Talk),
 }
 
+impl Bound {
+    /// Whether it types the last word again, for which that has to be known.
+    fn retypes(&self) -> bool {
+        matches!(self, Self::Macro(steps) if steps.iter().any(Step::retypes))
+    }
+
+    /// Whether the last word still is just before the cursor when it does its work.
+    pub fn leaves_last_word(&self) -> bool {
+        match self {
+            Self::Act(act) => matches!(act, Act::Language(_)),
+            Self::Macro(steps) => steps
+                .iter()
+                .find(|step| step.types())
+                .is_some_and(Step::retypes),
+            _ => false,
+        }
+    }
+}
+
 /// What a trigger does, by how it is pressed.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Gestures {
@@ -591,6 +610,13 @@ impl Compiled {
     pub fn changes_keys(&self) -> bool {
         let bound = self.profiles.iter().any(|p| !p.bindings.is_empty());
         !self.paused && (bound || !self.snippets.is_empty() || self.rules.press_keys())
+    }
+
+    /// Whether any hotkey types the last word again.
+    pub fn retype(&self) -> bool {
+        let gestures = self.profiles.iter().flat_map(|p| p.bindings.values());
+        let mut all = gestures.flat_map(|g| [&g.press, &g.tap, &g.hold, &g.double]);
+        !self.paused && all.any(|bound| bound.as_ref().is_some_and(Bound::retypes))
     }
 
     /// Whether any profile, or an automation, is for some apps only.

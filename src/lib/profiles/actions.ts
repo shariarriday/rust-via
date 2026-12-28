@@ -13,6 +13,8 @@ export interface References {
   readonly scenes: readonly Scene[];
   /** The names of devices that play sound. */
   readonly outputs: readonly string[];
+  /** What the computer's keyboard layouts are called. */
+  readonly layouts: readonly string[];
   readonly plugins: readonly {
     readonly id: string;
     readonly name: string;
@@ -34,6 +36,7 @@ export const ACTIONS: readonly {
   { value: 'run', label: 'Run command', placeholder: 'Command line, e.g. calc' },
   { value: 'volume', label: 'Set the volume' },
   { value: 'output', label: 'Switch sound output' },
+  { value: 'language', label: 'Switch keyboard layout' },
   { value: 'window', label: 'Move the window' },
   { value: 'system', label: 'Lock, sleep, screen off' },
   { value: 'text', label: 'Change the selected text' },
@@ -118,6 +121,7 @@ const TEXTS: readonly Choice[] = [
   { value: 'words', label: 'Capitalise Words' },
   { value: 'sentence', label: 'Sentence case' },
   { value: 'join', label: 'Trim and join lines' },
+  { value: 'retype', label: 'Retype in the next layout' },
 ];
 
 const TALK: readonly Choice[] = [
@@ -135,9 +139,14 @@ const withNone = (names: readonly Choice[], label: string): readonly Choice[] =>
 
 /**
  * The values to choose from for an action, or null when any text will do. What can be
- * turned on and off is listed once: see `turns`.
+ * turned on and off is listed once: see `turns`. With `explicit`, those are left out that
+ * depend on how things are.
  */
-export function choicesOf(action: Action, to: References): readonly Choice[] | null {
+export function choicesOf(
+  action: Action,
+  to: References,
+  explicit = false,
+): readonly Choice[] | null {
   switch (action) {
     case 'play':
       return to.macros.map(byName);
@@ -147,8 +156,10 @@ export function choicesOf(action: Action, to: References): readonly Choice[] | n
       return withNone([NEXT, ...to.scenes.map(byName)], 'None, end the scene');
     case 'output':
       return [NEXT, ...to.outputs.map((name) => byName({ name }))];
+    case 'language':
+      return [...(explicit ? [] : [NEXT]), ...to.layouts.map((name) => byName({ name }))];
     case 'window':
-      return PLACES;
+      return explicit ? PLACES.filter(({ value }) => value !== 'maximize') : PLACES;
     case 'system':
       return SYSTEM;
     case 'text':
@@ -173,7 +184,7 @@ export function choicesOf(action: Action, to: References): readonly Choice[] | n
  */
 export function firstValue(action: Action, to: References, explicit = false): string {
   if (action === 'volume') return '+5';
-  const first = choicesOf(action, to)?.[0]?.value ?? '';
+  const first = choicesOf(action, to, explicit)?.[0]?.value ?? '';
   return first && explicit && turns(action, first) ? `${first} on` : first;
 }
 
@@ -202,6 +213,8 @@ export function describeBinding({ action, value }: Binding, to: References): str
     }
     case 'output':
       return value === 'next' ? 'Next sound output' : `Sound to ${value}`;
+    case 'language':
+      return value === 'next' ? 'Next keyboard layout' : `Keyboard layout ${value}`;
     case 'toggle':
       return chosen + (turn || ' on or off');
     case 'profile':

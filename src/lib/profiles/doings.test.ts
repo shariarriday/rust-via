@@ -17,7 +17,7 @@ const plugins = [
   { id: 'timer', name: 'Focus timer', program: null },
   { id: 'clock', name: 'Clock', program: 'clock.exe' },
 ];
-const to = { macros, plugins, profiles: [], scenes: [], outputs: [] };
+const to = { macros, plugins, profiles: [], scenes: [], outputs: [], layouts: [] };
 
 describe('what a hotkey does to the computer', () => {
   it('is named in full, also from inside a macro', () => {
@@ -33,6 +33,10 @@ describe('what a hotkey does to the computer', () => {
     expect(doingsOf(hotkey('macro', '{do open zoom}{800}{do window left}'), to)).toEqual([
       { verb: 'Opens', what: 'zoom' },
       { verb: '', what: 'Left half' },
+    ]);
+    expect(doingsOf(hotkey('macro', '{do language German}{do text retype}'), to)).toEqual([
+      { verb: '', what: 'Keyboard layout German' },
+      { verb: '', what: 'Retype in the next layout' },
     ]);
     expect(doingsOf(hotkey('remap', 'KC_ESC'), to)).toEqual([{ verb: '', what: 'Acts as ESC' }]);
     expect(doingsOf(hotkey('play', 'Gone'), to)).toEqual([{ verb: '', what: 'Nothing' }]);
@@ -80,6 +84,8 @@ describe('what a hotkey does to the computer', () => {
     ['open', 'https://example.com/a?b=c'],
     ['remap', 'KC_ESC'],
     ['volume', '+5'],
+    ['language', 'German'],
+    ['text', 'retype'],
     ['text', 'plain'],
     ['macro', '{do text upper}!'],
     ['toggle', 'plugin:timer on'],

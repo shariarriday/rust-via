@@ -37,6 +37,8 @@ pub enum Now {
     App(String, Loudness),
     /// The device that plays sound.
     Output(String),
+    /// The keyboard layout in use.
+    Layout(String),
     Microphone {
         muted: bool,
     },
@@ -49,6 +51,8 @@ pub enum Now {
     Profile(Option<String>),
     /// None was selected, so none was changed.
     NoText,
+    /// Nor is there a word to type again.
+    NoWord,
 }
 
 impl fmt::Display for Now {
@@ -60,6 +64,7 @@ impl fmt::Display for Now {
             Self::App(app, now) if now.muted => write!(f, "{} muted", app_name(app)),
             Self::App(app, now) => write!(f, "{} {}%", app_name(app), now.percent),
             Self::Output(name) => write!(f, "Sound: {name}"),
+            Self::Layout(name) => write!(f, "Keyboard: {name}"),
             Self::Microphone { muted: true } => write!(f, "Microphone muted"),
             Self::Microphone { muted: false } => write!(f, "Microphone on"),
             Self::Lights(on) => write!(f, "Keyboard lights {}", word(on)),
@@ -71,6 +76,7 @@ impl fmt::Display for Now {
             Self::Profile(Some(name)) => write!(f, "Profile: {name}"),
             Self::Profile(None) => write!(f, "Profile: follows the app in front"),
             Self::NoText => write!(f, "No text is selected"),
+            Self::NoWord => write!(f, "No word was just typed, and no text is selected"),
         }
     }
 }
@@ -242,6 +248,7 @@ mod tests {
             (app("firefox.exe", false), "Firefox 40%"),
             (app("Zoom", true), "Zoom muted"),
             (Now::Output("Headset".into()), "Sound: Headset"),
+            (Now::Layout("Russian".into()), "Keyboard: Russian"),
             (Now::Microphone { muted: true }, "Microphone muted"),
             (Now::Lights(false), "Keyboard lights off"),
             (Now::Awake(true), "Staying awake"),

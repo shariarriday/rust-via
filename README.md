@@ -38,6 +38,8 @@ definition. It is not affiliated with the VIA project.
   `YouTube`. Titles are compared and forgotten.
 - **Keys as you know them:** the keymap shows what each key writes in your computer's layout, and names the US
   key beside it.
+- **Keyboard layouts:** switch to one with a key, or automatically for an app. Typed in the wrong one? Another key
+  types the last word again in the right one: `ghbdtn` becomes `привет`. The word is kept in memory only.
 - **Push to talk:** hold a key to talk, or to mute yourself for a cough. Automations can act when a call begins
   or ends, such as keeping the computer awake.
 - **Volume of one app:** a hotkey can turn just the app in front up or down.
@@ -101,6 +103,7 @@ _double-tapped_: Caps Lock can be Esc when tapped and Ctrl when held. The action
 | Open or focus app       | A program or a link: brings its window to the front, or starts it  | `firefox`           |
 | Set the volume          | Louder, quieter, an exact value, or mute                           | `Louder by 5%`      |
 | Switch sound output     | A device, or the next one. Calls keep theirs                       | `Headset`           |
+| Switch the layout       | One of your keyboard layouts, or the next one                      | `Greek`             |
 | Lock, sleep, screen off | One of them                                                        | `Lock the computer` |
 | Move the window         | A half or quarter of the display, maximise, minimise, next display | `Left half`         |
 | Turn on or off          | Every light, the microphone, staying awake, or a plugin            | `All lights`        |

@@ -23,6 +23,7 @@ use crate::lighting::{self, Lights, Quiet};
 use crate::platform::{self, Awake, Display, Legends, SoundOutput};
 use crate::plugins::{self, Host};
 use crate::profiles::Config;
+use crate::text::Change;
 use crate::typing::{Counts, TypingStats};
 use crate::{lock, overlay, report, store, tray};
 
@@ -137,6 +138,13 @@ pub fn end_scene(background: State<Arc<Background>>) {
 #[tauri::command(async)]
 pub fn sound_outputs() -> Answer<Vec<SoundOutput>> {
     answer(platform::sound_outputs())
+}
+
+/// What the user's keyboard layouts are called.
+#[tauri::command(async)]
+pub fn keyboard_layouts() -> Answer<Vec<String>> {
+    let names = |layouts: platform::Layouts| layouts.all.into_iter().map(|layout| layout.name);
+    answer(platform::layouts().map(|layouts| names(layouts).collect()))
 }
 
 // Layers on the screen
@@ -453,6 +461,12 @@ pub fn act(app: &AppHandle, act: Act) -> anyhow::Result<()> {
     }
 }
 
+/// Consoles do not always tell.
+fn layout_in_use() -> anyhow::Result<Option<Now>> {
+    let layouts = platform::layouts()?;
+    Ok(layouts.current().map(|name| Now::Layout(name.to_owned())))
+}
+
 /// PipeWire takes a moment to use another output.
 const OUTPUT_SETTLES: Duration = Duration::from_millis(150);
 
@@ -486,10 +500,16 @@ pub fn came_of(app: &AppHandle, act: &Act) -> anyhow::Result<Option<Now>> {
         }
         Act::Scene(_) => Some(Now::Scene(lock(&engine()).scene().map(str::to_owned))),
         Act::Profile(_) => Some(Now::Profile(lock(&engine()).pinned().map(str::to_owned))),
-        // What changed shows itself.
-        Act::Text(_) => {
+        Act::Language(_) => layout_in_use()?,
+        // What changed shows itself, but not the layout.
+        Act::Text(change) => {
             let found_none = app.state::<Arc<Background>>().found_no_text();
-            found_none.then_some(Now::NoText)
+            match (change, found_none) {
+                (Change::Retype, true) => Some(Now::NoWord),
+                (Change::Retype, false) => layout_in_use()?,
+                (_, true) => Some(Now::NoText),
+                (_, false) => None,
+            }
         }
         // Whoever moves a window or opens an app sees that.
         _ => None,

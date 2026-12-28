@@ -19,6 +19,7 @@ const to: References = {
   profiles: [],
   scenes: [{ name: 'Film night', lighting: [] }],
   outputs: ['Headset'],
+  layouts: ['English (US)', 'Russian'],
 };
 
 const binding = (action: Action, value: string): Binding => ({
@@ -43,11 +44,17 @@ describe('hotkey actions', () => {
       'none',
     ]);
     expect(choicesOf('output', to)?.map(({ value }) => value)).toEqual(['next', 'Headset']);
+    expect(choicesOf('language', to)?.map(({ value }) => value)).toEqual([
+      'next',
+      'English (US)',
+      'Russian',
+    ]);
     expect(choicesOf('talk', to)?.map(({ value }) => value)).toEqual(['push', 'mute']);
     expect(choicesOf('run', to)).toBeNull();
     expect(ACTIONS.map(({ value }) => firstValue(value, to)).filter(Boolean)).toEqual([
       'Greeting',
       '+5',
+      'next',
       'next',
       'left',
       'lock',
@@ -61,7 +68,21 @@ describe('hotkey actions', () => {
 
   it('says which way to turn things when nobody looks', () => {
     const first = RULE_ACTIONS.map(({ value }) => firstValue(value, to, true)).filter(Boolean);
-    expect(first).toEqual(['Greeting', '+5', 'next', 'left', 'lock', 'rgb on', 'none', 'next']);
+    expect(first).toEqual([
+      'Greeting',
+      '+5',
+      'next',
+      'English (US)',
+      'left',
+      'lock',
+      'rgb on',
+      'none',
+      'next',
+    ]);
+    const values = (action: Action) => choicesOf(action, to, true)?.map(({ value }) => value);
+    expect(values('language')).toEqual(['English (US)', 'Russian']);
+    expect(values('window')).not.toContain('maximize');
+    expect(values('window')).toContain('maximize on');
     const profiles = [{ ...newProfile('Games') }];
     expect(firstValue('profile', { ...to, profiles }, true)).toBe('Games on');
     expect(turns('scene', 'Film night')).toBe(true);
@@ -110,11 +131,14 @@ describe('hotkey actions', () => {
     ['talk', 'mute', 'Mute while held'],
     ['output', 'next', 'Next sound output'],
     ['output', 'Headset', 'Sound to Headset'],
+    ['language', 'next', 'Next keyboard layout'],
+    ['language', 'German', 'Keyboard layout German'],
     ['window', 'left', 'Left half'],
     ['window', 'maximize on', 'Maximise'],
     ['system', 'lock', 'Lock the computer'],
     ['text', 'plain', 'Paste without formatting'],
     ['text', 'words', 'Capitalise Words'],
+    ['text', 'retype', 'Retype in the next layout'],
     ['toggle', 'plugin:timer', 'Focus timer on or off'],
     ['profile', 'Games', 'Stay with Games'],
     ['toggle', 'plugin:timer on', 'Focus timer on'],

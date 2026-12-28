@@ -42,6 +42,8 @@ impl Key {
     pub const C: Key = Key(0x06);
     pub const V: Key = Key(0x19);
     pub const INSERT: Key = Key(0x49);
+    pub const SPACE: Key = Key(0x2C);
+    pub const CAPS: Key = Key(0x39);
     pub const LCTRL: Key = Key(0xE0);
     pub const LSHIFT: Key = Key(0xE1);
     #[cfg(target_os = "linux")]
@@ -82,7 +84,7 @@ impl Key {
     }
 
     /// Whether it writes something that depends on the layout. The keypad's do not count.
-    fn writes(self) -> bool {
+    pub fn writes(self) -> bool {
         matches!(self.0, 0x04..=0x27 | 0x2D..=0x38 | 0x64 | 0x87 | 0x89)
     }
 
@@ -308,9 +310,17 @@ mod tests {
         assert_eq!(Key::parse(" enter "), Some(Key(0x28)));
         assert_eq!(Key::parse("kc_a"), Some(Key(0x04)));
         assert_eq!(Key::parse("NOPE"), None);
-        let named = ["C", "V", "INS", "LCTL", "LSFT"].map(|name| Key::parse(name).unwrap());
-        let known = [Key::C, Key::V, Key::INSERT, Key::LCTRL, Key::LSHIFT];
-        assert_eq!(named, known);
+        let named = ["C", "V", "INS", "SPC", "CAPS", "LCTL", "LSFT"];
+        let known = [
+            Key::C,
+            Key::V,
+            Key::INSERT,
+            Key::SPACE,
+            Key::CAPS,
+            Key::LCTRL,
+            Key::LSHIFT,
+        ];
+        assert_eq!(named.map(|name| Key::parse(name).unwrap()), known);
     }
 
     #[test]

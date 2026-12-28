@@ -241,6 +241,10 @@ fn check(trigger: &Trigger, steps: &[Step]) -> Result<()> {
             !act.flips(),
             "say which way to turn it, on or off: nobody looks how it is then"
         );
+        ensure!(
+            !matches!(act, Act::Language(name) if name == "next"),
+            "choose a keyboard layout: nobody looks which one would be the next"
+        );
         let leaves = matches!(act, Act::System(Power::Lock | Power::Sleep));
         ensure!(
             !(leaves && trigger.greets()),
@@ -881,6 +885,11 @@ mod tests {
         let flip = error(rule(Trigger::Locked, "{do toggle rgb}"));
         assert!(flip.starts_with("automation \"when the computer is locked\": say which way"));
         assert!(compile(&[rule(Trigger::Locked, "{do toggle rgb off}")]).is_ok());
+
+        let code = |text: &str| rule(Trigger::AppFront { app: "code".into() }, text);
+        assert!(error(code("{do language next}")).contains("nobody looks which one"));
+        assert!(compile(&[code("{do language English (US)}")]).is_ok());
+        assert!(error(code("{do text retype}")).contains("only a hotkey"));
 
         // Nobody could use the computer any more.
         for greeting in [

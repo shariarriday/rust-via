@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 use crate::actions::Act;
 use crate::color::Rgb;
 use crate::keys::{Key, Mods};
+use crate::last_word::{LastWord, Word};
 use crate::macros::Fill;
 use crate::platform;
 use crate::profiles::{Bound, Combo, Compiled, Front, Gestures, Setting};
@@ -17,6 +18,7 @@ use crate::rules::Rules;
 use crate::screen::ScreenSettings;
 use crate::snippets::Typed;
 use crate::talk::{Button, Talk};
+use crate::text::Change;
 use crate::typing::Typing;
 
 /// A held key repeats at least this often, until another key is pressed. It never
@@ -57,6 +59,11 @@ impl Step {
             Self::Act(act) => act.types(),
             _ => false,
         }
+    }
+
+    /// Whether it types the last word again.
+    pub fn retypes(&self) -> bool {
+        matches!(self, Self::Act(Act::Text(Change::Retype)))
     }
 
     /// Whether it is for the worker.
@@ -169,11 +176,13 @@ pub struct Engine {
     pub microphone: Arc<Button>,
     pub typing: Typing,
     typed: Typed,
+    last_word: LastWord,
 }
 
 impl Engine {
     pub fn set_profiles(&mut self, profiles: Compiled) {
         self.profiles = profiles;
+        self.last_word.need(self.profiles.retype());
         if self.profiles.paused {
             self.stop_talking();
         }
@@ -187,7 +196,7 @@ impl Engine {
             self.held.retain(|_, held| !matches!(held, Held::Lifted(_)));
         }
         self.front.app = app;
-        self.typed.forget();
+        self.forget_typed();
     }
 
     /// The app in front, unless it is this one or nobody can tell.
@@ -203,8 +212,53 @@ impl Engine {
     pub fn set_resting(&mut self, resting: bool) {
         self.resting = resting;
         if resting {
-            self.typed.forget();
+            self.forget_typed();
         }
+    }
+
+    /// The cursor may be somewhere else now.
+    fn forget_typed(&mut self) {
+        self.typed.forget();
+        self.last_word.forget();
+    }
+
+    /// Whether a hotkey types the last word again, so that it has to be followed.
+    pub fn follows_last_word(&self) -> bool {
+        self.last_word.is_needed()
+    }
+
+    /// The word just before the cursor, if there is one.
+    pub fn last_word(&self, now: Instant) -> Option<Word> {
+        self.last_word.get(now)
+    }
+
+    /// The user clicked somewhere.
+    pub fn forget_last_word(&mut self) {
+        self.last_word.forget();
+    }
+
+    /// Another program typed something.
+    #[cfg(any(windows, test))]
+    pub fn meet_others(&mut self) {
+        self.last_word.meet_others();
+    }
+
+    /// Hears of a step that the worker is about to do. Whatever it types comes after the
+    /// last word.
+    pub fn hear_of(&mut self, step: &Step) {
+        if step.types() && !step.retypes() {
+            self.last_word.forget();
+        }
+    }
+
+    /// Notes which keyboard layout is in use, by its id.
+    pub fn look_at_layout(&mut self, layout: Option<u64>, now: Instant) {
+        self.last_word.look(layout, now);
+    }
+
+    /// The last word is there in this layout now: see `LastWord::retyped`.
+    pub fn retyped(&mut self, kept: &[usize], of: usize, layout: u64, now: Instant) {
+        self.last_word.retyped(kept, of, layout, now);
     }
 
     /// Stays with a profile, whatever app is in front; `None` follows apps again.
@@ -317,6 +371,7 @@ impl Engine {
         self.held.clear();
         self.waiting = None;
         self.leaders.clear();
+        self.last_word.forget();
         self.tell_microphone();
     }
 
@@ -328,6 +383,7 @@ impl Engine {
         while self.waiting.is_some() {
             steps.extend(self.decide(true, now));
         }
+        self.last_word.forget();
         let mut keys: Vec<Key> = self.held.keys().copied().collect();
         // Modifiers first, or they would come back after what they were lifted for.
         let is_modifier = |key: &Key| {
@@ -649,14 +705,16 @@ impl Engine {
             if let Held::Talk { repeats, .. } = held {
                 *repeats = true;
             }
-            return match *held {
-                Held::Passed => {
-                    // Nobody counts how often it repeats.
-                    if key.modifier().is_none() {
-                        self.typed.forget();
-                    }
-                    self.with_lifted(key, Press::Repeat)
-                }
+            let held = *held;
+            // Nobody counts how often it repeats.
+            if held
+                .seen_as(key)
+                .is_some_and(|key| key.modifier().is_none())
+            {
+                self.forget_typed();
+            }
+            return match held {
+                Held::Passed => self.with_lifted(key, Press::Repeat),
                 Held::Remapped(target) | Held::Alone(target) => {
                     Some(vec![Step::Key(target, Press::Repeat)])
                 }
@@ -760,6 +818,9 @@ impl Engine {
         if active && let Some(steps) = self.typed.press(key, mods, now, &self.profiles.snippets) {
             return Some(self.begin(key, Some(&Bound::Macro(steps)), now));
         }
+        if active {
+            self.last_word.press(key, mods, now);
+        }
         self.held.insert(key, Held::Passed);
         self.with_lifted(key, Press::Down)
     }
@@ -772,6 +833,15 @@ impl Engine {
             return self.pass(key, now).unwrap_or_else(itself);
         };
         self.typed.forget();
+        if self.mods(Some(key)) != Mods::default() {
+            self.last_word.leave_modifiers();
+        }
+        match bound {
+            // It comes without the modifiers.
+            Bound::Remap(target) => self.last_word.press(*target, Mods::default(), now),
+            bound if bound.leaves_last_word() => {}
+            _ => self.last_word.forget(),
+        }
         let mut steps = match bound {
             Bound::Remap(_) => self.lift(),
             Bound::Macro(steps) if steps.iter().any(Step::types) => self.lift(),
@@ -866,7 +936,12 @@ impl Engine {
     /// Taps nothing in particular when Win or Alt could be let go alone.
     fn mask(&self) -> Option<Step> {
         let down = total(&self.modifiers(Held::seen_as));
-        (down.0 & (Mods::WIN.0 | Mods::ALT.0) != 0).then_some(Step::Mask)
+        // Some switch between keyboard layouts with these two. Linux does so when they go
+        // down, so there it is too late, and one more Ctrl would do it again.
+        let both = Mods::CTRL.with(Mods::SHIFT);
+        let switches = cfg!(any(windows, test)) && down.0 & both.0 == both.0;
+        let alone = down.0 & (Mods::WIN.0 | Mods::ALT.0) != 0 || switches;
+        alone.then_some(Step::Mask)
     }
 
     /// Modifiers that are held, as `which` tells: the key they stand for, and the one
@@ -1283,6 +1358,23 @@ mod tests {
                 Step::Mask,
             ])
         );
+    }
+
+    /// Without another key in between, they would change the keyboard layout for some.
+    #[test]
+    fn masks_ctrl_and_shift_together() {
+        let mut engine = engine(
+            &[
+                ("Ctrl+Shift+F1", Action::Run, "a"),
+                ("Ctrl+F2", Action::Run, "b"),
+            ],
+            &[],
+        );
+        engine.on_key(k("LCTL"), true, now());
+        assert_eq!(engine.on_key(k("F2"), true, now()), Some(vec![run("b")]));
+        engine.on_key(k("LSFT"), true, now());
+        let steps = engine.on_key(k("F1"), true, now());
+        assert_eq!(steps, Some(vec![Step::Mask, run("a")]));
     }
 
     #[test]

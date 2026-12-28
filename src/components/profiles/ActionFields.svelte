@@ -33,9 +33,7 @@
     explicit = false,
   }: Props = $props();
 
-  const choices = $derived(
-    choicesOf(action, references)?.filter((choice) => !explicit || choice.value !== 'maximize'),
-  );
+  const choices = $derived(choicesOf(action, references, explicit));
   const turned = $derived(turns(action, value));
   const [name, turn] = $derived(
     turned ? splitTurn(value, choices?.map((choice) => choice.value) ?? []) : [value, '' as const],
@@ -99,7 +97,13 @@
   />
 {/if}
 
-{#if action === 'talk' && value === 'push'}
+{#if action === 'text' && value === 'retype'}
+  <p class="hint muted">
+    For what you typed with the wrong keyboard layout: the word just before the cursor, or else the
+    selected text. Press it again to go back. For this, the keys of the last word are remembered, in
+    memory only.
+  </p>
+{:else if action === 'talk' && value === 'push'}
   <p class="hint muted">
     You are heard until you press this key for the first time. After that the microphone is only on
     while you hold it, and stays off when the app has quit.

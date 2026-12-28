@@ -11,16 +11,20 @@ pub enum Change {
     Words,
     Sentence,
     Join,
+    /// Typed again with the same keys in another keyboard layout, or the last word when
+    /// nothing is selected: see `retype`.
+    Retype,
 }
 
 /// The changes, as the settings file names them.
-const CHANGES: [(&str, Change); 6] = [
+const CHANGES: [(&str, Change); 7] = [
     ("plain", Change::Plain),
     ("upper", Change::Upper),
     ("lower", Change::Lower),
     ("words", Change::Words),
     ("sentence", Change::Sentence),
     ("join", Change::Join),
+    ("retype", Change::Retype),
 ];
 
 impl Change {
@@ -31,7 +35,8 @@ impl Change {
 
     pub fn apply(self, text: &str) -> String {
         match self {
-            Self::Plain => text.to_owned(),
+            // That takes more than the text.
+            Self::Plain | Self::Retype => text.to_owned(),
             Self::Upper => text.to_uppercase(),
             Self::Lower => text.to_lowercase(),
             Self::Words => words(text),

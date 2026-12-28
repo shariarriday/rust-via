@@ -67,6 +67,8 @@ export class ProfilesStore {
   scenes = $state.raw<readonly Scene[]>([]);
   /** The names of devices that play sound. */
   outputs = $state.raw<readonly string[]>([]);
+  /** What the computer's keyboard layouts are called. */
+  layouts = $state.raw<readonly string[]>([]);
   /** How profiles that match the screen follow it. */
   screen = $state<ScreenSettings>(structuredClone(DEFAULT_SCREEN));
   tapTime = $state(200);
@@ -125,16 +127,23 @@ export class ProfilesStore {
     }
   }
 
-  /** Lists the devices that play sound again. Hotkeys can do without the list. */
-  async loadOutputs(): Promise<void> {
-    const outputs = await this.native.soundOutputs().catch(() => []);
+  /**
+   * Lists what the computer has for hotkeys to choose from again: devices that play sound,
+   * and keyboard layouts. They can do without the lists.
+   */
+  async loadComputer(): Promise<void> {
+    const [outputs, layouts] = await Promise.all([
+      this.native.soundOutputs().catch(() => []),
+      this.native.keyboardLayouts().catch(() => []),
+    ]);
     this.outputs = outputs.map(({ name }) => name);
+    this.layouts = layouts;
   }
 
   /** What hotkeys can refer to. */
   references(plugins: References['plugins']): References {
-    const { macros, profiles, scenes, outputs } = this;
-    return { macros, profiles, scenes, outputs, plugins };
+    const { macros, profiles, scenes, outputs, layouts } = this;
+    return { macros, profiles, scenes, outputs, layouts, plugins };
   }
 
   /** Saves the edited profiles. @throws the engine's explanation when one is invalid. */

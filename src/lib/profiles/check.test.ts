@@ -20,6 +20,7 @@ const world: World = {
     profiles: [],
     scenes: [],
     outputs: [],
+    layouts: [],
   },
   keyboard: { name: 'NUT65', keys: new Set(['a', 'caps', 'l', 'c', 'f1', 'e', 'del', 'f4']) },
 };

@@ -51,7 +51,7 @@
   }
 
   function edit() {
-    void store.loadOutputs();
+    void store.loadComputer();
     const [now] = hotkeys;
     const fresh = { action: 'open', value: '', when: 'press' } as const;
     draft = { ...(now ? $state.snapshot(now) : fresh), trigger: trigger ?? '', enabled: true };

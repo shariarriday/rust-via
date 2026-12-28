@@ -1,3 +1,4 @@
+import type { AppList } from './apps';
 import type { Action, Binding, Macro, Profile, Scene, When } from './model';
 
 /** Something to choose from a list. */
@@ -21,6 +22,8 @@ export interface References {
     /** What a plugin that is not built in runs. */
     readonly program?: string | null;
   }[];
+  /** The apps to choose from. Without them, one can be typed. */
+  readonly apps?: AppList;
 }
 
 /** What a hotkey can do. The placeholder is for what is typed. */
@@ -32,7 +35,7 @@ export const ACTIONS: readonly {
   { value: 'remap', label: 'Act as key', placeholder: 'Key name, e.g. ESC' },
   { value: 'macro', label: 'Type macro', placeholder: 'Text and keys, e.g. Hi{KC_ENT}' },
   { value: 'play', label: 'Play saved macro' },
-  { value: 'open', label: 'Open or focus app', placeholder: 'Program or link, e.g. firefox' },
+  { value: 'open', label: 'Open or focus app', placeholder: 'App, path or link, e.g. Firefox' },
   { value: 'run', label: 'Run command', placeholder: 'Command line, e.g. calc' },
   { value: 'volume', label: 'Set the volume' },
   { value: 'output', label: 'Switch sound output' },

@@ -1,6 +1,7 @@
 //! Store apps on Windows. Each shows in a frame: a window of one and the same program
 //! for all of them, with the app's own window inside.
 
+use super::apps::file_name;
 use crate::profiles::app_id;
 
 const FRAME: &str = "applicationframehost";
@@ -8,12 +9,13 @@ const FRAME: &str = "applicationframehost";
 /// A window, as far as it tells whose it is.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Owned {
+    /// Its file name or whole path.
     pub program: String,
     pub title: String,
 }
 
 pub fn is_frame(program: &str) -> bool {
-    app_id(program) == FRAME
+    app_id(file_name(program)) == FRAME
 }
 
 /// The program shown in a frame with this title: the one whose window is `inside`. A
@@ -41,6 +43,7 @@ mod tests {
     #[test]
     fn tells_store_apps_apart() {
         assert!(is_frame("ApplicationFrameHost.exe") && !is_frame("CalculatorApp.exe"));
+        assert!(is_frame(r"C:\Windows\System32\ApplicationFrameHost.exe"));
         let frame = window("ApplicationFrameHost.exe", "Calculator");
         let calculator = window("CalculatorApp.exe", "Calculator");
         let settings = window("SystemSettings.exe", "Settings");

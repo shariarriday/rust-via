@@ -175,6 +175,43 @@ describe('ProfilesTab', () => {
     expect(saveButton()).toBeDisabled();
   });
 
+  it('makes a profile for an app that is chosen by its name', async () => {
+    const { native, toast } = await setup();
+    await fireEvent.click(screen.getByRole('button', { name: 'New profile' }));
+    expect(native.appsRead).toBe(0);
+    const field = screen.getByLabelText('App to add');
+    await fireEvent.focus(field);
+    await fireEvent.input(field, { target: { value: 'word' } });
+    await fireEvent.mouseDown(await screen.findByRole('option', { name: /^Word/ }));
+    await fireEvent.submit(field.closest('form')!);
+    expect(field).toHaveValue('');
+    expect(screen.getByRole('button', { name: 'Remove WINWORD.EXE' })).toBeInTheDocument();
+    await fireEvent.click(saveButton());
+    await waitFor(() => expect(toast()).toBe('Profiles saved.'));
+    expect(native.profiles.profiles[1]?.apps).toEqual(['WINWORD.EXE']);
+    expect(native.appsRead).toBe(1);
+  });
+
+  it('finds the program of an app that was added before the list came', async () => {
+    let arrive = () => {};
+    await setup((native) => {
+      native.installedApps = () => new Promise((done) => (arrive = () => done(native.apps)));
+    });
+    await fireEvent.click(screen.getByRole('button', { name: 'New profile' }));
+    const field = screen.getByLabelText('App to add');
+    for (const name of ['word', 'vim', 'WINWORD.EXE', 'calculator']) {
+      await fireEvent.input(field, { target: { value: name } });
+      await fireEvent.submit(field.closest('form')!);
+    }
+    const added = () =>
+      screen.getAllByRole('button', { name: /^Remove / }).map((one) => one.ariaLabel);
+    expect(added()).toContain('Remove word');
+    arrive();
+    await waitFor(() =>
+      expect(added()).toEqual(['Remove vim', 'Remove WINWORD.EXE', 'Remove CalculatorApp.exe']),
+    );
+  });
+
   it('has a profile for one website', async () => {
     const { native, toast } = await setup((native) => {
       native.profiles.profiles.push(newProfile('Web', { apps: ['firefox'] }));
@@ -362,6 +399,23 @@ describe('ProfilesTab', () => {
       const microphone = dialog.getByRole('list', { name: 'Turns the microphone on' });
       expect(within(microphone).getByRole('checkbox')).not.toBeChecked();
       expect(dialog.getByLabelText(/^F2/)).toBeChecked();
+    });
+
+    it('leaves names alone that are not in the list of apps', async () => {
+      await setup();
+      const bindings = [
+        hotkey('F1', { value: 'logoff' }),
+        hotkey('F2', { value: 'Word' }),
+        hotkey('F3', { value: 'https://example.com' }),
+      ];
+      const profile = newProfile('Work', { apps: ['vim'], bindings });
+      await choose(JSON.stringify(shareProfile({ profile, macros: [], scenes: [] })));
+      const dialog = within(await screen.findByRole('dialog'));
+      const commands = dialog.getByRole('list', { name: 'Can run commands' });
+      expect(within(commands).getByRole('checkbox', { name: /^F1/ })).not.toBeChecked();
+      expect(within(commands).getAllByRole('checkbox')).toHaveLength(1);
+      expect(dialog.getByLabelText(/^F2/)).toBeChecked();
+      expect(dialog.getByLabelText(/^F3/)).toBeChecked();
     });
 
     const choose = (text: string) =>

@@ -6,6 +6,7 @@ import type { LayerOverlaySettings, LayerOverlayStatus, OverlayView } from '$lib
 import type { KeyboardRefusal, Native, NativeKeyboardInfo } from '$lib/native';
 import { DemoPlugins } from '$lib/plugins/demo';
 import type { LightsStatus, PluginFolder } from '$lib/plugins/model';
+import type { InstalledApp } from '$lib/profiles/apps';
 import type { TypingCounts } from '$lib/typing/stats';
 import {
   DEFAULT_SCREEN,
@@ -119,6 +120,13 @@ export class FakeNative extends DemoPlugins implements Native {
   ];
   keyboardLayoutNames = ['English (US)', 'Russian'];
 
+  apps: InstalledApp[] = [
+    { name: 'Calculator', program: 'CalculatorApp.exe', switches: true },
+    { name: 'Control Panel', program: null, switches: false },
+    { name: 'Word', program: 'WINWORD.EXE', switches: true },
+  ];
+  /** How often the apps were read. */
+  appsRead = 0;
   refusal: KeyboardRefusal | null = null;
   /** Whether the keys show the keyboard's own lighting, and not a profile's. */
   ownLighting = true;
@@ -250,6 +258,12 @@ export class FakeNative extends DemoPlugins implements Native {
 
   async keyboardLayouts(): Promise<string[]> {
     return this.keyboardLayoutNames;
+  }
+
+  async installedApps(): Promise<InstalledApp[]> {
+    this.appsRead += 1;
+    this.failIfAsked();
+    return this.apps;
   }
 
   /** Shows the hotkeys or a layer, as holding their key does, or a label. */

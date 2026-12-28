@@ -57,7 +57,7 @@
     margin-top: 0.5rem;
   }
 
-  .off > :global(:not([type='checkbox'])) {
+  .off > :global(:not([type='checkbox'], :focus-within)) {
     opacity: 0.6;
   }
 

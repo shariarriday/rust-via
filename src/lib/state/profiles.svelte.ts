@@ -1,6 +1,7 @@
 import type { ProfilesBackend } from '$lib/native';
 import type { References } from '$lib/profiles/actions';
 import type { Here } from '$lib/profiles/adopt';
+import { programOf } from '$lib/profiles/apps';
 import { sameKeys } from '$lib/profiles/hotkeys';
 import { renameEverywhere } from '$lib/profiles/rename';
 import { newRule } from '$lib/profiles/rules';
@@ -22,6 +23,7 @@ import {
   type Snippet,
 } from '$lib/profiles/model';
 import { errorMessage } from '$lib/utils/async';
+import { InstalledApps } from './apps.svelte';
 
 const sameHotkey = (a: Binding, b: Binding) =>
   a.when === b.when && sameKeys(a.trigger) === sameKeys(b.trigger);
@@ -96,8 +98,11 @@ export class ProfilesStore {
     };
   });
   readonly current = $derived(this.profiles[this.selected] ?? null);
+  readonly apps: InstalledApps;
 
-  constructor(private readonly native: ProfilesBackend) {}
+  constructor(private readonly native: ProfilesBackend) {
+    this.apps = new InstalledApps(native);
+  }
 
   /** Loads the profiles and follows the engine's status. Resolves to a stop function. */
   async load(): Promise<() => void> {
@@ -142,8 +147,8 @@ export class ProfilesStore {
 
   /** What hotkeys can refer to. */
   references(plugins: References['plugins']): References {
-    const { macros, profiles, scenes, outputs, layouts } = this;
-    return { macros, profiles, scenes, outputs, layouts, plugins };
+    const { macros, profiles, scenes, outputs, layouts, apps } = this;
+    return { macros, profiles, scenes, outputs, layouts, plugins, apps };
   }
 
   /** Saves the edited profiles. @throws the engine's explanation when one is invalid. */
@@ -304,9 +309,19 @@ export class ProfilesStore {
     profile.name = name;
   }
 
+  /** Adds an app to the selected profile, by its program once the list of apps is there. */
   addApp(app: string): void {
     const name = app.trim();
-    if (name && this.current && !this.current.apps.includes(name)) this.current.apps.push(name);
+    const apps = this.current?.apps;
+    if (!name || !apps || apps.includes(name)) return;
+    apps.push(name);
+    void this.apps.refresh().then(() => {
+      const program = programOf(this.apps.all, name);
+      const at = apps.indexOf(name);
+      if (at < 0 || program === name) return;
+      if (apps.includes(program)) apps.splice(at, 1);
+      else apps[at] = program;
+    });
   }
 
   /** Has the selected profile ask for words in the title of the window. */

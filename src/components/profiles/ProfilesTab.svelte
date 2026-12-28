@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte';
+  import AppField from './AppField.svelte';
   import BindingEditor from './BindingEditor.svelte';
   import ImportProfile from './ImportProfile.svelte';
   import Problems from './Problems.svelte';
@@ -93,7 +94,7 @@
     downloadJson(backupFilename(profile.name), shareProfile({ profile, macros, scenes }));
     toasts.push(
       'info',
-      'The file holds what these hotkeys type and run, word for word. Look it over before you pass it on.',
+      'The file holds what these hotkeys type, run and open, word for word. Look it over before you pass it on.',
       7000,
     );
   }
@@ -240,19 +241,16 @@
           </p>
         {/if}
         <form class="row" onsubmit={addApp}>
-          <input
-            type="text"
-            class="grow"
-            list="recent-apps"
-            placeholder="Program, e.g. code.exe"
-            aria-label="App to add"
+          <AppField
             bind:value={newApp}
+            apps={store.apps}
+            fills="program"
+            recent={store.status?.recentApps}
+            aria-label="App to add"
+            placeholder="App or program, e.g. Word or code.exe"
           />
           <button class="btn btn-sm" type="submit" disabled={!newApp.trim()}>Add app</button>
         </form>
-        <datalist id="recent-apps">
-          {#each store.status?.recentApps ?? [] as app (app)}<option value={app}></option>{/each}
-        </datalist>
 
         {#if profile.apps.length || profile.titleWords.length}
           <h3>Title of the window</h3>

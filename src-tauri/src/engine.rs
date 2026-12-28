@@ -866,7 +866,7 @@ impl Engine {
                 repeats: false,
             },
             Bound::Act(act) => {
-                steps.push(Step::Later(vec![Step::Act(act.clone())]));
+                steps.push(Step::Later(vec![Step::Act(act.clone().by_key())]));
                 Held::Swallowed
             }
             Bound::Macro(all) if all.iter().any(Step::takes_time) => {
@@ -1383,6 +1383,19 @@ mod tests {
         let toggle = vec![later(Act::Toggle(Switch::Rgb, Turn::Flip))];
         assert_eq!(engine.on_key(k("F1"), true, now()), Some(toggle));
         assert_eq!(engine.on_key(k("F1"), true, now()), Some(vec![]));
+    }
+
+    #[test]
+    fn only_a_key_goes_on_to_the_next_window() {
+        let bindings = [
+            ("F1", Action::Open, "zoom"),
+            ("F2", Action::Macro, "{do open zoom}"),
+        ];
+        let mut engine = engine(&bindings, &[]);
+        let next = vec![later(Act::OpenNext("zoom".into()))];
+        assert_eq!(engine.on_key(k("F1"), true, now()), Some(next));
+        let open = vec![later(Act::Open("zoom".into()))];
+        assert_eq!(engine.on_key(k("F2"), true, now()), Some(open));
     }
 
     #[test]

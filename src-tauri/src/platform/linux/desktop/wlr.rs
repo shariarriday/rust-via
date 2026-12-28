@@ -14,7 +14,8 @@ use wayland_protocols_wlr::foreign_toplevel::v1::client::zwlr_foreign_toplevel_m
 use super::{Desktop, program};
 use crate::actions::Move;
 use crate::platform::Title;
-use crate::profiles::app_id;
+use crate::platform::apps::Program;
+use crate::platform::round::{Go, Windows as Own};
 
 struct Window {
     handle: Handle,
@@ -22,6 +23,13 @@ struct Window {
     title: String,
     active: bool,
     maximized: bool,
+    /// The window that a dialogue belongs to.
+    owner: Option<Handle>,
+}
+
+/// Numbers are given anew for whoever asks anew, but in the same order.
+fn number(handle: &Handle) -> u64 {
+    handle.id().protocol_id().into()
 }
 
 /// The windows, as the desktop told so far.
@@ -88,7 +96,7 @@ impl Desktop for Wlr {
         }
         let front = self.active();
         Some(Title {
-            window: front.map_or(0, |window| window.handle.id().protocol_id().into()),
+            window: front.map_or(0, |window| number(&window.handle)),
             text: front.map_or_else(String::new, |window| window.title.clone()),
         })
     }
@@ -100,14 +108,29 @@ impl Desktop for Wlr {
         }
     }
 
-    fn raise(&mut self, app: &str) -> Result<bool> {
-        let ours = |window: &&Window| app_id(program(&window.app)) == app;
-        let Some(window) = self.windows.all.iter().find(ours) else {
-            return Ok(false);
-        };
-        window.handle.activate(&self.seat);
-        self.sync()?;
-        Ok(true)
+    /// Not the last used first, as the desktop does not tell.
+    fn windows(&mut self, app: &Program) -> Result<Own> {
+        let ours = |window: &&Window| app.is(program(&window.app)) && window.owner.is_none();
+        let all = self.windows.all.iter().filter(ours);
+        let all: Vec<u64> = all.map(|window| number(&window.handle)).collect();
+        let front = self.active();
+        let front = front.map(|front| number(front.owner.as_ref().unwrap_or(&front.handle)));
+        Ok(Own {
+            front: front.filter(|front| all.contains(front)),
+            all,
+        })
+    }
+
+    fn go(&mut self, to: Go) -> Result<()> {
+        let (Go::Show(wanted) | Go::Minimize(wanted)) = to;
+        let mut all = self.windows.all.iter();
+        if let Some(window) = all.find(|window| number(&window.handle) == wanted) {
+            match to {
+                Go::Show(_) => window.handle.activate(&self.seat),
+                Go::Minimize(_) => window.handle.set_minimized(),
+            }
+        }
+        self.sync()
     }
 
     fn place(&mut self, to: Move) -> Result<()> {
@@ -138,6 +161,7 @@ impl Dispatch<Manager, ()> for Windows {
                 title: String::new(),
                 active: false,
                 maximized: false,
+                owner: None,
             });
         }
     }
@@ -175,6 +199,7 @@ impl Dispatch<Handle, ()> for Windows {
                 window.active = is(handle::State::Activated);
                 window.maximized = is(handle::State::Maximized);
             }
+            handle::Event::Parent { parent } => window.owner = parent,
             handle::Event::Closed => {
                 windows.all.remove(at).handle.destroy();
             }

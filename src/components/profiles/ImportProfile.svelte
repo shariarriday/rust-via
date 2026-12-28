@@ -29,6 +29,8 @@
     try {
       if (file.size > LARGEST) throw new Error('it is too large to be a profile.');
       const shared = readShared(await readJsonFile(file));
+      // Whether what a hotkey opens is one of them matters from the start.
+      await store.apps.refresh();
       problem = '';
       offer = adopt(shared, store.known);
     } catch (error) {

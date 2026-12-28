@@ -20,7 +20,7 @@ use crate::history::{Cause, History, Point};
 use crate::label::{self, Labels, Now};
 use crate::layers::{self, Layers};
 use crate::lighting::{self, Lights, Quiet};
-use crate::platform::{self, Awake, Display, Legends, SoundOutput};
+use crate::platform::{self, App, Awake, Display, Legends, SoundOutput};
 use crate::plugins::{self, Host};
 use crate::profiles::Config;
 use crate::text::Change;
@@ -145,6 +145,12 @@ pub fn sound_outputs() -> Answer<Vec<SoundOutput>> {
 pub fn keyboard_layouts() -> Answer<Vec<String>> {
     let names = |layouts: platform::Layouts| layouts.all.into_iter().map(|layout| layout.name);
     answer(platform::layouts().map(|layouts| names(layouts).collect()))
+}
+
+/// The apps there are to open. Reads them anew, which takes a moment.
+#[tauri::command(async)]
+pub fn installed_apps() -> Answer<Vec<App>> {
+    answer(platform::installed_apps())
 }
 
 // Layers on the screen

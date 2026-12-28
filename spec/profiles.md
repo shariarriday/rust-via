@@ -3,26 +3,29 @@
 Profiles change what keys do and how the keyboard lights up, depending on the app in front. They
 run in the Rust core, in the background, while the window is closed.
 
-| Part                                             | Code                                                                                                                                 |
-| ------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------ |
-| Settings file and checking                       | `src-tauri/src/profiles.rs`, `src-tauri/src/profiles_file.rs`                                                                        |
-| Titles of windows                                | `src-tauri/src/titles.rs`                                                                                                            |
-| Key logic                                        | `src-tauri/src/engine.rs`; whole sequences of keys are tested in `src-tauri/src/engine/arrives.rs`                                   |
-| What hotkeys can do                              | `src-tauri/src/actions.rs`                                                                                                           |
-| Overlay                                          | `src-tauri/src/overlay.rs`, `src-tauri/src/layers.rs`, `src/components/overlay/`                                                     |
-| Labels                                           | `src-tauri/src/label.rs`, `src-tauri/src/overlay.rs`                                                                                 |
-| Key names                                        | `src-tauri/src/keys.rs`                                                                                                              |
-| Macro text                                       | `src-tauri/src/macros.rs`                                                                                                            |
-| Typing, pasting, changing text                   | `src-tauri/src/paste.rs`, `src-tauri/src/text.rs`, `src-tauri/src/platform/*/clipboard*`                                             |
-| Keyboard layouts, and typing the last word again | `src-tauri/src/platform/layouts.rs`, `src-tauri/src/platform/*/language.rs`, `src-tauri/src/last_word.rs`, `src-tauri/src/retype.rs` |
-| Automations                                      | `src-tauri/src/rules.rs`                                                                                                             |
-| The microphone while a key is held               | `src-tauri/src/talk.rs`                                                                                                              |
-| The volume of an app                             | `src-tauri/src/platform/app_sound.rs`                                                                                                |
-| What takes time, and what failed                 | `src-tauri/src/worker.rs`                                                                                                            |
-| Lighting                                         | `src-tauri/src/lighting/`                                                                                                            |
-| Background service                               | `src-tauri/src/background.rs`                                                                                                        |
-| Platform input and app tracking                  | `src-tauri/src/platform/`                                                                                                            |
-| UI                                               | `src/components/profiles/`, `src/components/hotkeys/`, `src/lib/profiles/`, `src/lib/state/profiles.svelte.ts`                       |
+| Part                                             | Code                                                                                                                                     |
+| ------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| Settings file and checking                       | `src-tauri/src/profiles.rs`, `src-tauri/src/profiles_file.rs`                                                                            |
+| Titles of windows                                | `src-tauri/src/titles.rs`                                                                                                                |
+| Key logic                                        | `src-tauri/src/engine.rs`; whole sequences of keys are tested in `src-tauri/src/engine/arrives.rs`                                       |
+| What hotkeys can do                              | `src-tauri/src/actions.rs`                                                                                                               |
+| Overlay                                          | `src-tauri/src/overlay.rs`, `src-tauri/src/layers.rs`, `src/components/overlay/`                                                         |
+| Labels                                           | `src-tauri/src/label.rs`, `src-tauri/src/overlay.rs`                                                                                     |
+| Key names                                        | `src-tauri/src/keys.rs`                                                                                                                  |
+| Macro text                                       | `src-tauri/src/macros.rs`                                                                                                                |
+| Typing, pasting, changing text                   | `src-tauri/src/paste.rs`, `src-tauri/src/text.rs`, `src-tauri/src/platform/*/clipboard*`                                                 |
+| Keyboard layouts, and typing the last word again | `src-tauri/src/platform/layouts.rs`, `src-tauri/src/platform/*/language.rs`, `src-tauri/src/last_word.rs`, `src-tauri/src/retype.rs`     |
+| Automations                                      | `src-tauri/src/rules.rs`                                                                                                                 |
+| The microphone while a key is held               | `src-tauri/src/talk.rs`                                                                                                                  |
+| The volume of an app                             | `src-tauri/src/platform/app_sound.rs`                                                                                                    |
+| Apps to open                                     | `src-tauri/src/platform/apps.rs`, `src-tauri/src/platform/*/apps.rs`, `src-tauri/src/platform/start_menu.rs`, `src/lib/profiles/apps.ts` |
+| Opening them                                     | `src-tauri/src/platform/opening.rs`                                                                                                      |
+| Going through windows                            | `src-tauri/src/platform/round.rs`                                                                                                        |
+| What takes time, and what failed                 | `src-tauri/src/worker.rs`                                                                                                                |
+| Lighting                                         | `src-tauri/src/lighting/`                                                                                                                |
+| Background service                               | `src-tauri/src/background.rs`                                                                                                            |
+| Platform input and app tracking                  | `src-tauri/src/platform/`                                                                                                                |
+| UI                                               | `src/components/profiles/`, `src/components/hotkeys/`, `src/lib/profiles/`, `src/lib/state/profiles.svelte.ts`                           |
 
 ## Settings file
 
@@ -89,7 +92,7 @@ run in the Rust core, in the background, while the window is closed.
 | ------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `paused`                 | Turns every profile off without forgetting them. Changed only by _Pause_, never by a save.                                                                                  |
 | `profiles[].name`        | Shown in the UI and in the status                                                                                                                                           |
-| `profiles[].apps`        | Program names it is for. Empty means the default profile                                                                                                                    |
+| `profiles[].apps`        | Program names it is for. An app [chosen by its name](#opening-apps) is kept as its program. Empty means the default profile                                                 |
 | `profiles[].titleWords`  | Only for windows of these apps with one of these texts [in the title](#windows-with-some-title-only). Empty means every window                                              |
 | `profiles[].bindings`    | Key bindings; see below                                                                                                                                                     |
 | `profiles[].lighting`    | VIA custom values to set while the profile is in use: `command` is `[channel, id]`, `value` is 1–29 bytes                                                                   |
@@ -284,7 +287,7 @@ A trigger is a key, optionally with modifiers: `CAPS`, `F13`, `Ctrl+Shift+F1`, `
 | `macro`    | Macro text                                                                                                                                                      | Plays the macro once per press; the key itself is swallowed                                                                                                                      |
 | `run`      | A command line                                                                                                                                                  | Starts it without waiting: `cmd /C` with no console window on Windows, `sh -c` on Linux                                                                                          |
 | `play`     | The name of a macro in the library                                                                                                                              | Plays that macro, as `macro` does                                                                                                                                                |
-| `open`     | A program's name or path, or a link                                                                                                                             | Brings the last used window of that program to the front, or else starts it                                                                                                      |
+| `open`     | The name of an app, such as `Word`, a program's name or path, or a link                                                                                         | [Brings the last used window](#opening-apps) of that app to the front, or else starts it. [Pressed again](#pressing-the-key-again), it goes on to the next window                |
 | `volume`   | `30`, `+5`, `-5`, `mute`, `mute on` or `mute off`                                                                                                               | Sets, raises or lowers the computer's volume in percent, or mutes it and back. With `app` before it, as in `app +5`, that of [the app in front](#the-volume-of-the-app-in-front) |
 | `output`   | A device's name, or `next`                                                                                                                                      | Plays sound through that device, or the next one. Calls keep the device chosen for them                                                                                          |
 | `language` | A layout's name, or `next`                                                                                                                                      | Has the app in front use that [keyboard layout](#keyboard-layouts), or the next one                                                                                              |
@@ -356,6 +359,75 @@ counts as let go, and has to be pressed again:
 - **What it cannot catch:** a release that goes unseen while other keys are used, or before the key began to
   repeat. That takes Windows not telling about it just then, or another keyboard that is unplugged while its
   key is held. Pressing the key once more ends it.
+
+### Opening apps
+
+`open` takes the name of an app as the Start menu or the desktop's menu shows it, such as `Word`, although its
+program is `winword.exe`. A program's name or path and a link work as well:
+
+- **An app the computer lists** under that name comes to the front or, without a window, is started as its menu
+  would, with the arguments and the folder it has there.
+- **Anything else** comes to the front by its program's name, or is started or opened.
+- **When there is nothing of that name** or in that place (`platform/opening.rs`), the list is read again, once: for
+  an app that is new, whose shortcut was moved, or that is only known by its program, such as `CalculatorApp.exe`.
+  Any other failure is told as it is. Whoever says no to Windows' question about an administrator is not asked twice.
+- **A program's own name always means that program,** as it did before there was a list. So no app in the list has the
+  name of another one's program: with both Outlooks there, `outlook` is `OUTLOOK.EXE`, and the new one is called
+  `Outlook (olk.exe)`. One whose program is not known is left out then.
+
+**The list** (`platform/apps.rs`) is read when a field for an app gets the focus, at most once a minute, or when
+`open` first needs it, so that a name means the same before and after. It takes a moment, off the threads of the
+window and the keys, so the first press of a key may, too. Without it anything can still be typed.
+
+- **On Windows** it holds the shortcuts in the Start menu, the user's and everybody's, and the apps from the
+  Store, which the shell tells and whose manifest names their program. Shortcuts to manuals, folders and
+  uninstallers are left out, and so is everything for Windows' installer (`msiexec`). Links to web pages and to
+  games of Steam, which are `.url` files, are not in it.
+- **On Linux** it holds the `.desktop` files that a menu would show, in the user's language, also those of Flatpak
+  and Snap. Left out are those that are hidden, for another desktop, or whose program is missing (`TryExec`), and
+  programs for a terminal, which have no window of their own.
+- **Which program** an app's windows belong to is a guess where it is started by a script or another program.
+  The core knows the usual ones: updaters as Discord has, the scripts of Chrome and its relatives, `env` and
+  Flatpak. On wlroots' desktops it is the id of the app, as that is what they tell. What only runs something else,
+  such as `javaw` or `python`, is not taken for the app: on Linux never, on Windows not when it has arguments, as
+  `cmd` without any is the Command Prompt. Such an app is opened anew each time.
+- **Several apps with one program,** such as Steam and its games: only the one without arguments counts as that
+  program. The others can be opened, always anew, but no profile can be for them.
+- **Programs of the same file name in different places,** such as Firefox and Firefox Nightly: a window belongs to
+  the app whose program has the window's whole path. Windows tells that, and so do X11 and KDE. Where it is not known
+  which file an app runs, as with a script, a Flatpak or on wlroots' desktops, none is brought to the front: the
+  app is started, as it could be the other one. Profiles only know file names, so one is for both.
+- **Two of the same name** are told apart by their program: `Outlook` and `Outlook (olk.exe)`.
+
+**What is saved** is the name for `open`, and the program for profiles and automations, as that is what the
+system tells about the app in front. So the file and the list of hotkeys stay readable. Neither a path nor an id
+is saved: they change with updates, and a path can hold the user's name, which an exported profile would pass on.
+A path that the user typed stays as it is, also in an exported profile. The name depends on the computer: where an
+app has another one, as in another language, it has to be chosen again.
+
+**Choosing one** is the same field everywhere (`AppField.svelte`): for `open`, the apps of a profile, automations
+about an app, and an imported profile. It suggests what fits while the user types, by name or program, those seen
+lately first. The arrow keys move, Enter takes one, Esc closes the list, and Tab goes on to what comes after the
+field. Where a program is needed, a name typed in full becomes its program, also when the list only arrives after
+that. The browser's own `datalist` is no help: whether that shows `Word` beside the `WINWORD.EXE` it fills in is up
+to the browser, and there are two of them, WebView2 and WebKitGTK.
+
+#### Pressing the key again
+
+With the app in front already, its key goes on to the program's next window. With only one, it minimises that, and
+the next press brings it back.
+
+- **Every window has its turn** (`platform/round.rs`): the order is that of the first press, the last used first,
+  as each press changes which was used last. New windows come at the end. It begins anew once the user went to
+  another window by themselves, or the key has brought the app back from behind another.
+- **What counts as a window:** what the taskbar shows, also when minimised. A dialogue in front stands for the
+  window it belongs to.
+- **Only for hotkeys.** Macros, automations and `rust-via --do` bring the app to the front and leave it there, as
+  nobody looks.
+- **Where:** Windows, X11, KDE Plasma, and wlroots' desktops, which list windows by age and decide themselves
+  whether one can be minimised: Sway cannot. On GNOME with Wayland programs may do neither, so there
+  `open` starts the app each time, as ever. The core tells for each app of the list whether its key goes on
+  (`switches`), and the editor only says so where it does.
 
 ### The volume of the app in front
 
@@ -854,11 +926,11 @@ lighting of whatever profile is in use, until it is pressed again; `next` goes t
 Wayland leaves it to each desktop what programs may know and do. The core tries these in order
 (`platform/linux/desktop/`):
 
-| Desktop                          | Through                                                               | App in front, and its title | Focus an app | Move windows                                       |
-| -------------------------------- | --------------------------------------------------------------------- | --------------------------- | ------------ | -------------------------------------------------- |
-| Sway, Hyprland, labwc and others | `zwlr_foreign_toplevel_management_v1`, wlroots' protocol for taskbars | Yes                         | Yes          | Maximise and minimise, where the desktop allows it |
-| KDE Plasma                       | Small KWin scripts, which answer over the session bus                 | Yes                         | Yes          | Yes                                                |
-| GNOME                            | The extension "Focused Window D-Bus"                                  | With it                     | No           | No                                                 |
+| Desktop                          | Through                                                               | App in front, and its title | Focus an app and go through its windows | Move windows                                       |
+| -------------------------------- | --------------------------------------------------------------------- | --------------------------- | --------------------------------------- | -------------------------------------------------- |
+| Sway, Hyprland, labwc and others | `zwlr_foreign_toplevel_management_v1`, wlroots' protocol for taskbars | Yes                         | Yes                                     | Maximise and minimise, where the desktop allows it |
+| KDE Plasma                       | Small KWin scripts, which answer over the session bus                 | Yes                         | Yes                                     | Yes                                                |
+| GNOME                            | The extension "Focused Window D-Bus"                                  | With it                     | No                                      | No                                                 |
 
 - Wayland names apps like `org.gnome.Nautilus`. The last part counts as the program's name, unless
   the desktop also tells the process.
@@ -922,7 +994,7 @@ unsaved edits.
   adds one, and chips for recent apps that have no profile for all their windows create one for that app.
 - **Editor:**
   - name;
-  - apps, added from recent apps or typed;
+  - apps, chosen from those [seen lately and installed](#opening-apps) or typed;
   - words for the title of the window, once there is an app;
   - key rows, each with an on/off box, a trigger, how it is pressed, an action and its value;
   - _Light the keys that have hotkeys_, where the firmware can;
@@ -972,8 +1044,10 @@ that the user has not seen and agreed to:
   than 20,000 characters is refused, as nobody would look through it.
 - **Commands come in switched off,** unless the user ticks them. Some things count as commands that do not say so
   (`src/lib/profiles/doings.ts`), and rather too many than too few:
-  - opening anything but a program by its bare name or a web page, since a path can lead to another computer. A
-    page with other letters in its address than plain ones counts as well, as it can look like another page;
+  - opening anything but a web page or an app that this computer lists, by its name or its program's. A path can lead
+    to another computer, and another name can be any program, such as `logoff`. The list is read before the dialog
+    opens; without it no name is known. A page with other letters in its address than plain ones counts as well, as
+    it can look like another page;
   - pressing any key in the same macro that opens something, or typing in one that presses keys which do not
     write. `Win+R`, a name and Enter run a command, too;
   - switching a plugin that is a program of its own.

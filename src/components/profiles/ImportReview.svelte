@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount, untrack } from 'svelte';
+  import AppField from './AppField.svelte';
   import { WHENS, type References } from '$lib/profiles/actions';
   import { chooseApps, outranked, ownersOf, type Adopted } from '$lib/profiles/adopt';
   import { canRun, doingsOf, listens, type Doing } from '$lib/profiles/doings';
@@ -47,7 +48,7 @@
     {
       kind: 'runs',
       title: 'Can run commands',
-      hint: 'These run a command, open a file, or press shortcuts and type, which can do anything on this computer. They are off unless you tick them.',
+      hint: "These run a command, open a file or something that is not in this computer's list of apps, or press shortcuts and type, which can do anything on this computer. They are off unless you tick them.",
     },
     {
       kind: 'listens',
@@ -151,13 +152,17 @@
     </p>
   {/if}
   {#if choice.needsApp}
-    <label class="named">
-      App it is for
-      <input type="text" list="apps-here" placeholder="Program, e.g. code.exe" bind:value={named} />
-    </label>
-    <datalist id="apps-here">
-      {#each recentApps as app (app)}<option value={app}></option>{/each}
-    </datalist>
+    <div class="named">
+      <label for="named-app">App it is for</label>
+      <AppField
+        id="named-app"
+        bind:value={named}
+        apps={references.apps}
+        fills="program"
+        recent={recentApps}
+        placeholder="App or program, e.g. Word or code.exe"
+      />
+    </div>
   {/if}
 
   {#each GROUPS as { kind, title, hint } (kind)}

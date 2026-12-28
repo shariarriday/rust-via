@@ -17,7 +17,15 @@ const plugins = [
   { id: 'timer', name: 'Focus timer', program: null },
   { id: 'clock', name: 'Clock', program: 'clock.exe' },
 ];
-const to = { macros, plugins, profiles: [], scenes: [], outputs: [], layouts: [] };
+const apps = {
+  all: [
+    { name: 'Outlook (olk.exe)', program: 'olk.exe', switches: true },
+    { name: 'Visual Studio Code', program: 'Code.exe', switches: true },
+    { name: 'Zoom', program: null, switches: false },
+  ],
+  refresh: async () => {},
+};
+const to = { macros, plugins, profiles: [], scenes: [], outputs: [], layouts: [], apps };
 
 describe('what a hotkey does to the computer', () => {
   it('is named in full, also from inside a macro', () => {
@@ -53,6 +61,10 @@ describe('what a hotkey does to the computer', () => {
     ['open', 'file://server/tool.exe'],
     ['open', 'ms-msdt:/id'],
     ['open', '%COMSPEC%'],
+    // Programs that no menu shows.
+    ['open', 'logoff'],
+    ['open', 'Uninstall Node.js'],
+    ['macro', '{do open logoff}'],
     ['macro', '{do open \\\\server\\tool.exe}'],
     // Win+R or the Start menu, and a name.
     ['macro', '{KC_LGUI,KC_R}{500}calc{KC_ENT}'],
@@ -81,6 +93,8 @@ describe('what a hotkey does to the computer', () => {
     ['macro', '{KC_LCTL,KC_C}'],
     ['macro', '{do open zoom}{800}{do window left}'],
     ['open', 'Visual Studio Code'],
+    ['open', 'code'],
+    ['open', 'outlook (olk.exe)'],
     ['open', 'https://example.com/a?b=c'],
     ['remap', 'KC_ESC'],
     ['volume', '+5'],
@@ -92,6 +106,12 @@ describe('what a hotkey does to the computer', () => {
     ['toggle', 'rgb'],
   ] as const)('is no command: %s %s', (action, value) => {
     expect(canRun(hotkey(action, value), to)).toBe(false);
+  });
+
+  it('could be anything while nobody knows the apps there are', () => {
+    const { apps: _, ...others } = to;
+    expect(canRun(hotkey('open', 'zoom'), others)).toBe(true);
+    expect(canRun(hotkey('open', 'https://example.com'), others)).toBe(false);
   });
 
   it('is told as the desktop app reads it, without blanks around', () => {

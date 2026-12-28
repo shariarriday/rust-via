@@ -17,18 +17,21 @@ use windows_sys::Win32::System::Threading::{
 };
 use windows_sys::Win32::UI::Shell::ShellExecuteW;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    EnumWindows, FindWindowExW, GW_OWNER, GetClassNameW, GetForegroundWindow, GetWindow,
-    GetWindowRect, GetWindowTextLengthW, GetWindowTextW, GetWindowThreadProcessId, IsIconic,
-    IsWindowVisible, IsZoomed, SW_MAXIMIZE, SW_MINIMIZE, SW_RESTORE, SW_SHOWNORMAL, SWP_NOACTIVATE,
-    SWP_NOZORDER, SetForegroundWindow, SetWindowPos, ShowWindow,
+    EnumWindows, FindWindowExW, GA_ROOTOWNER, GW_OWNER, GWL_EXSTYLE, GetAncestor, GetClassNameW,
+    GetForegroundWindow, GetShellWindow, GetWindow, GetWindowLongW, GetWindowRect,
+    GetWindowTextLengthW, GetWindowTextW, GetWindowThreadProcessId, IsIconic, IsWindowVisible,
+    IsZoomed, SW_MAXIMIZE, SW_MINIMIZE, SW_RESTORE, SW_SHOWNORMAL, SWP_NOACTIVATE, SWP_NOZORDER,
+    SetForegroundWindow, SetWindowPos, ShowWindow, WS_EX_TOOLWINDOW,
 };
 use windows_sys::w;
 
 use super::{Output, screens};
 use crate::actions::Move;
+use crate::platform::apps::{Program, file_name};
+use crate::platform::round::{Go, Windows};
+use crate::platform::start_menu::started;
 use crate::platform::store_apps::{self, Owned};
 use crate::platform::{Area, Title, destination};
-use crate::profiles::app_id;
 
 pub struct Foreground;
 
@@ -83,6 +86,11 @@ pub(super) fn is_console(window: HWND) -> bool {
 
 /// The program file name of a window. For a Store app that is the app itself.
 pub(super) fn program(window: HWND) -> Option<String> {
+    program_file(window).map(|path| file_name(&path).to_owned())
+}
+
+/// The same with its whole path.
+fn program_file(window: HWND) -> Option<String> {
     let owner = owner(window)?;
     if !store_apps::is_frame(&owner) {
         return Some(owner);
@@ -115,7 +123,7 @@ fn title(window: HWND) -> String {
     String::from_utf16_lossy(&text[..len.max(0) as usize])
 }
 
-/// The program file name of the process that made a window.
+/// The program of the process that made a window, with its whole path.
 fn owner(window: HWND) -> Option<String> {
     if window.is_null() {
         return None;
@@ -133,7 +141,7 @@ fn owner(window: HWND) -> Option<String> {
         let found = QueryFullProcessImageNameW(process, 0, path.as_mut_ptr(), &mut len) != 0;
         CloseHandle(process);
         let path = String::from_utf16_lossy(&path[..len as usize]);
-        found.then(|| path.rsplit('\\').next().unwrap_or_default().to_owned())
+        found.then_some(path)
     }
 }
 
@@ -188,12 +196,32 @@ fn rights(process: u32) -> Option<u32> {
     }
 }
 
-/// Brings the last used window of a program to the front. `false` when it has none.
-pub fn raise(app: &str) -> Result<bool> {
-    let ours = |&window: &HWND| program(window).is_some_and(|name| app_id(&name) == app);
-    let Some(window) = windows().into_iter().find(ours) else {
-        return Ok(false);
-    };
+/// Whether `raise` can do anything here.
+pub fn can_raise() -> bool {
+    true
+}
+
+/// Has `choose` pick one of a program's windows, and shows or minimises it. `false` when
+/// there is none.
+pub fn raise(app: &Program, choose: impl FnOnce(&Windows) -> Option<Go>) -> Result<bool> {
+    let ours = |&window: &HWND| program_file(window).is_some_and(|file| app.is(&file));
+    let number = |window: HWND| window as usize as u64;
+    let all: Vec<u64> = windows().into_iter().filter(ours).map(number).collect();
+    // SAFETY: plain queries. A dialogue in front stands for the window it belongs to.
+    let front = number(unsafe { GetAncestor(GetForegroundWindow(), GA_ROOTOWNER) });
+    let front = Some(front).filter(|front| all.contains(front));
+    match choose(&Windows { all, front }) {
+        None => return Ok(false),
+        // SAFETY: a plain call; it does nothing to a window that is gone.
+        Some(Go::Minimize(window)) => {
+            _ = unsafe { ShowWindow(window as usize as HWND, SW_MINIMIZE) }
+        }
+        Some(Go::Show(window)) => show(window as usize as HWND, &app.id)?,
+    }
+    Ok(true)
+}
+
+fn show(window: HWND, app: &str) -> Result<()> {
     // Windows only lets the program that had the last input choose the window in front.
     Output.mask();
     // SAFETY: plain calls; they do nothing to a window that is gone.
@@ -204,7 +232,7 @@ pub fn raise(app: &str) -> Result<bool> {
         SetForegroundWindow(window) != 0
     };
     ensure!(raised, "Windows did not let \"{app}\" come to the front");
-    Ok(true)
+    Ok(())
 }
 
 /// The windows a user would switch between, the last used first.
@@ -214,11 +242,15 @@ fn windows() -> Vec<HWND> {
         // whole call; the rest are plain queries.
         unsafe {
             let mut cloaked = 0u32;
+            let style = GetWindowLongW(window, GWL_EXSTYLE) as u32;
             DwmGetWindowAttribute(window, DWMWA_CLOAKED as u32, (&raw mut cloaked).cast(), 4);
             if IsWindowVisible(window) != 0
                 && GetWindow(window, GW_OWNER).is_null()
                 && GetWindowTextLengthW(window) > 0
                 && cloaked == 0
+                && style & WS_EX_TOOLWINDOW == 0
+                // The desktop, which belongs to the program that shows folders.
+                && window != GetShellWindow()
             {
                 (*(list as *mut Vec<HWND>)).push(window);
             }
@@ -245,9 +277,7 @@ pub fn start(program: &str) -> Result<()> {
             SW_SHOWNORMAL,
         )
     };
-    // Up to 32 is an error.
-    ensure!(answer as usize > 32, "Windows cannot find it");
-    Ok(())
+    started(answer as usize)
 }
 
 /// Moves the window in front.

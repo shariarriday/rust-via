@@ -65,6 +65,8 @@ pub struct Names<'a> {
 pub enum Act {
     Run(String),
     Open(String),
+    /// The same for a key. With the app in front already, it goes on to its next window.
+    OpenNext(String),
     Volume(Volume),
     /// The same for the app in front.
     AppVolume(Volume),
@@ -142,6 +144,14 @@ impl Act {
         }))
     }
 
+    /// What it is when a key is pressed for it, and so somebody looks.
+    pub fn by_key(self) -> Self {
+        match self {
+            Self::Open(app) => Self::OpenNext(app),
+            act => act,
+        }
+    }
+
     /// Whether doing it again undoes it, so it needs somebody who sees how it is now.
     pub fn flips(&self) -> bool {
         matches!(
@@ -164,7 +174,7 @@ impl Act {
     pub fn switches_apps(&self) -> bool {
         matches!(
             self,
-            Self::Run(_) | Self::Open(_) | Self::Window(_) | Self::System(_)
+            Self::Run(_) | Self::Open(_) | Self::OpenNext(_) | Self::Window(_) | Self::System(_)
         )
     }
 }

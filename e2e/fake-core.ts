@@ -88,6 +88,11 @@ export const ANSWERS = {
   key_legends: null,
   problem_report: 'rust-via 1.2.3\nSystem: Fedora Linux 43 (x86_64)\nProblems: none',
   screen_displays: [],
+  installed_apps: [
+    { name: 'Calculator', program: 'CalculatorApp.exe', switches: true },
+    { name: 'Control Panel', program: null, switches: false },
+    { name: 'Word', program: 'WINWORD.EXE', switches: true },
+  ],
   sound_outputs: [
     { name: 'Speakers', current: true },
     { name: 'Headset', current: false },

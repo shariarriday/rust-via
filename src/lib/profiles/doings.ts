@@ -1,5 +1,6 @@
 import { actsIn, typedIn } from '$lib/macros/routine';
 import { describeBinding, splitTurn, type References } from './actions';
+import { isListed } from './apps';
 import type { Action, Binding, Macro } from './model';
 
 /*
@@ -45,11 +46,8 @@ export function doingsOf(binding: Binding, to: References): Doing[] {
   return doings.length ? doings : [{ verb: '', what: 'Nothing' }];
 }
 
-/**
- * A program's name or a web page. Anything else `open` takes can be a file from anywhere, and
- * a page whose address has other letters than these can be another than it seems.
- */
-const KNOWN_PLACE = /^(https?:\/\/[\x21-\x7e]+|[\p{L}\p{N}][\p{L}\p{N} ._+-]*)$/iu;
+/** One whose address has other letters than these can be another page than it seems. */
+const WEB_PAGE = /^https?:\/\/[\x21-\x7e]+$/i;
 const TOKEN = /\\[\\{]|\{([^{}]*)\}/g;
 const WAIT = /^\d+$/;
 /** What only writes, or moves the cursor. */
@@ -83,15 +81,20 @@ export function listens(binding: Binding, { macros }: Pick<References, 'macros'>
 }
 
 /**
- * Whether a hotkey could run a command: it says so, opens a file from somewhere, or presses
- * keys in what it has opened. Shortcuts open things too: Win+R, a name and Enter are a command.
+ * Whether a hotkey could run a command: it says so, opens what is neither an app in the list
+ * nor a web page, or presses keys in what it has opened. A name that is not in the list can be
+ * any program, such as `logoff`. Shortcuts open things too: Win+R, a name and Enter are a command.
  */
-export function canRun(binding: Binding, to: Pick<References, 'macros' | 'plugins'>): boolean {
+export function canRun(
+  binding: Binding,
+  to: Pick<References, 'macros' | 'plugins' | 'apps'>,
+): boolean {
   const { macros } = to;
+  const isKnown = (place: string) => WEB_PAGE.test(place) || isListed(to.apps?.all ?? [], place);
   const acts = actsOf(binding, macros);
   const opened = acts.filter(({ action }) => action === 'open');
   if (acts.some((act) => act.action === 'run' || startsPlugin(act, to))) return true;
-  if (opened.some(({ value }) => !KNOWN_PLACE.test(value))) return true;
+  if (opened.some(({ value }) => !isKnown(value))) return true;
   const typed = keysIn(typedIn(macroText(binding, macros) ?? ''));
   const { presses } = typed;
   // Changing text pastes it, or what was on the clipboard.

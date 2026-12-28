@@ -10,10 +10,12 @@ use std::time::Duration;
 use anyhow::{Context, Result, ensure};
 use zbus::blocking::{Connection, connection};
 
-use super::{Desktop, program, program_of};
+use super::{Desktop, file_of, program};
 use crate::actions::{Move, Turn};
 use crate::lock;
 use crate::platform::Title;
+use crate::platform::apps::{Program, file_name};
+use crate::platform::round::{Go, Windows};
 
 const KWIN: &str = "org.kde.KWin";
 const PATH: &str = "/io/github/rustvia";
@@ -45,8 +47,23 @@ const answer = (text, number) =>
   callDBus('BUS', '/io/github/rustvia', 'io.github.rustvia.Windows', 'Answer', text, number);
 const front = () => workspace.activeWindow || workspace.activeClient;
 const windows = () => workspace.stackingOrder || workspace.clientList();
+const number = (w) => String(w.internalId).replace(/[^0-9a-f]/gi, '').slice(0, 16);
 const usable = (w) => workspace.clientArea(KWin.MaximizeArea, w);
 const move = (w, x, y, width, height) => { w.frameGeometry = { x, y, width, height }; };
+";
+
+/// Tells every window that a user would switch between, the one on top last: its number,
+/// whether it is in front, and its class. A dialogue in front stands for its window.
+const LIST: &str = "
+let top = front();
+while (top && top.transientFor) top = top.transientFor;
+windows()
+  .filter((w) => !w.skipTaskbar && !w.transientFor)
+  .forEach((w) => {
+    const isTop = Boolean(top) && number(w) === number(top);
+    answer([number(w), isTop, w.resourceClass].join('\\n'), w.pid);
+  });
+answer('', 0);
 ";
 
 /// Receives what scripts answer: a text and a number.
@@ -138,7 +155,7 @@ impl Front {
         let mut parts = text.splitn(3, '\n');
         let mut part = || parts.next().unwrap_or_default().to_owned();
         Self {
-            app: name((part(), pid)),
+            app: name((part(), pid)).map(|name| file_name(&name).to_owned()),
             count: part().parse().unwrap_or_default(),
             title: part(),
         }
@@ -168,11 +185,31 @@ impl KWin {
     }
 }
 
-/// The program of a window, by its process or else its class.
+/// The program of a window: its whole path by the process, or else a name by the class.
 fn name((class, pid): (String, i32)) -> Option<String> {
     let known = u32::try_from(pid).ok().filter(|&pid| pid > 0);
     let by_class = Some(program(&class).to_owned()).filter(|class| !class.is_empty());
-    known.and_then(program_of).or(by_class)
+    known.and_then(file_of).or(by_class)
+}
+
+/// What `LIST` tells about a window.
+struct Listed {
+    number: u64,
+    in_front: bool,
+    app: Option<String>,
+}
+
+impl Listed {
+    /// `None` after the last one.
+    fn read((text, pid): (String, i32)) -> Option<Self> {
+        let mut parts = text.splitn(3, '\n');
+        let number = u64::from_str_radix(parts.next()?, 16).ok()?;
+        Some(Self {
+            number,
+            in_front: parts.next() == Some("true"),
+            app: name((parts.next().unwrap_or_default().to_owned(), pid)),
+        })
+    }
 }
 
 impl Desktop for KWin {
@@ -202,30 +239,38 @@ impl Desktop for KWin {
         }
     }
 
-    fn raise(&mut self, app: &str) -> Result<bool> {
-        // Scripts cannot see a process's program, so ask for every window's.
-        let list =
-            "windows().forEach((w) => answer(String(w.resourceClass), w.pid)); answer('', -1);";
-        let script = Script::run(list)?;
-        let mut found = None;
-        loop {
-            let (class, pid) = script.answer()?;
-            if pid == -1 {
-                break;
+    fn windows(&mut self, app: &Program) -> Result<Windows> {
+        let script = Script::run(LIST)?;
+        let mut windows = Windows::default();
+        // Scripts cannot see a process's program, so this asks about every window.
+        while let Some(window) = Listed::read(script.answer()?) {
+            if window.app.is_none_or(|name| !app.is(&name)) {
+                continue;
             }
             // The last one is on top.
-            if name((class, pid)).is_some_and(|name| crate::profiles::app_id(&name) == app) {
-                found = Some(pid);
+            windows.all.insert(0, window.number);
+            if window.in_front {
+                windows.front = Some(window.number);
             }
         }
-        let Some(pid) = found else { return Ok(false) };
-        let raise = format!(
-            "const w = windows().filter((w) => w.pid === {pid}).pop();
-            if (w) {{ w.minimized = false; workspace.activeWindow = w; workspace.activeClient = w; }}
+        Ok(windows)
+    }
+
+    fn go(&mut self, to: Go) -> Result<()> {
+        let (window, script) = match to {
+            Go::Minimize(window) => (window, "w.minimized = true;"),
+            Go::Show(window) => (
+                window,
+                "w.minimized = false; workspace.activeWindow = w; workspace.activeClient = w;",
+            ),
+        };
+        let script = format!(
+            "const w = windows().find((w) => number(w) === '{window:016x}');
+            if (w) {{ {script} }}
             answer('', 0);"
         );
-        Script::run(&raise)?.answer()?;
-        Ok(true)
+        Script::run(&script)?.answer()?;
+        Ok(())
     }
 
     fn place(&mut self, to: Move) -> Result<()> {
@@ -268,5 +313,14 @@ mod tests {
         assert_eq!((front.count, front.title.as_str()), (3, "notes\nand more"));
         let nothing = Front::read((String::new(), 0));
         assert_eq!((nothing.app, nothing.title.as_str()), (None, ""));
+    }
+
+    #[test]
+    fn reads_the_list_of_windows() {
+        let listed = Listed::read(("6b4e2c8e00a14f7d\ntrue\norg.kde.kate".into(), 0)).unwrap();
+        assert_eq!(format!("{:016x}", listed.number), "6b4e2c8e00a14f7d");
+        assert!(listed.in_front);
+        assert_eq!(listed.app.as_deref(), Some("kate"));
+        assert!(Listed::read((String::new(), 0)).is_none(), "the end");
     }
 }

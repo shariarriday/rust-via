@@ -1,15 +1,18 @@
 //! X11, through the hints every window manager follows (EWMH).
 
+use std::iter;
+
 use anyhow::{Context, Result, ensure};
 use x11rb::connection::Connection as _;
 use x11rb::protocol::xproto::{AtomEnum, ClientMessageEvent, ConnectionExt, EventMask, Window};
 use x11rb::rust_connection::RustConnection;
 
-use super::{Desktop, program_of};
+use super::{Desktop, file_of};
 use crate::actions::{Move, Turn};
+use crate::platform::apps::{Program, file_name};
 use crate::platform::linux::screen::x11::monitors;
+use crate::platform::round::{Go, Windows};
 use crate::platform::{Area, Title, destination};
-use crate::profiles::app_id;
 
 x11rb::atom_manager! {
     Atoms: AtomsCookie {
@@ -24,6 +27,7 @@ x11rb::atom_manager! {
         _NET_WORKAREA,
         _NET_FRAME_EXTENTS,
         _GTK_FRAME_EXTENTS,
+        _NET_WM_STATE_SKIP_TASKBAR,
         WM_CHANGE_STATE,
     }
 }
@@ -76,9 +80,21 @@ impl X11 {
         active.first().copied().filter(|&window| window != 0)
     }
 
+    /// Its program, with the whole path.
     fn program(&self, window: Window) -> Option<String> {
         let pid = *self.numbers(window, self.atoms._NET_WM_PID).first()?;
-        program_of(pid)
+        file_of(pid)
+    }
+
+    /// The window that a dialogue belongs to.
+    fn owner(&self, window: Window) -> Option<Window> {
+        let owner = self.numbers(window, AtomEnum::WM_TRANSIENT_FOR.into());
+        owner.first().copied().filter(|&owner| owner != window)
+    }
+
+    fn minimize(&self, window: Window) -> Result<()> {
+        const ICONIC: u32 = 3;
+        self.ask(window, self.atoms.WM_CHANGE_STATE, [ICONIC, 0, 0, 0, 0])
     }
 
     /// Asks the window manager to do something with a window.
@@ -156,7 +172,8 @@ impl X11 {
 
 impl Desktop for X11 {
     fn app(&mut self) -> Option<String> {
-        self.program(self.active()?)
+        let program = self.program(self.active()?)?;
+        Some(file_name(&program).to_owned())
     }
 
     fn title(&mut self) -> Option<Title> {
@@ -171,28 +188,44 @@ impl Desktop for X11 {
         })
     }
 
-    fn raise(&mut self, app: &str) -> Result<bool> {
-        let windows = self.numbers(self.root, self.atoms._NET_CLIENT_LIST_STACKING);
-        let ours = |&window: &Window| self.program(window).is_some_and(|p| app_id(&p) == app);
-        // The last one is on top.
-        let Some(window) = windows.into_iter().rev().find(ours) else {
-            return Ok(false);
+    fn windows(&mut self, app: &Program) -> Result<Windows> {
+        /// Dialogues can have dialogues, but should not go round in circles.
+        const DEEPEST: usize = 8;
+        let every = self.numbers(self.root, self.atoms._NET_CLIENT_LIST_STACKING);
+        // Some windows belong to one that nobody sees.
+        let owner = |&window: &Window| self.owner(window).filter(|owner| every.contains(owner));
+        let is_listed = |&window: &Window| {
+            let state = self.numbers(window, self.atoms._NET_WM_STATE);
+            !state.contains(&self.atoms._NET_WM_STATE_SKIP_TASKBAR)
         };
-        self.ask(
-            window,
-            self.atoms._NET_ACTIVE_WINDOW,
-            [FROM_USER, 0, 0, 0, 0],
-        )?;
-        Ok(true)
+        let ours = |&window: &Window| self.program(window).is_some_and(|file| app.is(&file));
+        // The last one is on top.
+        let all = every.iter().rev().copied().filter(ours);
+        let all: Vec<Window> = all
+            .filter(|window| owner(window).is_none() && is_listed(window))
+            .collect();
+        let front = iter::successors(self.active(), owner).take(DEEPEST).last();
+        Ok(Windows {
+            front: front.filter(|front| all.contains(front)).map(u64::from),
+            all: all.into_iter().map(u64::from).collect(),
+        })
+    }
+
+    fn go(&mut self, to: Go) -> Result<()> {
+        match to {
+            Go::Minimize(window) => self.minimize(window as Window),
+            Go::Show(window) => self.ask(
+                window as Window,
+                self.atoms._NET_ACTIVE_WINDOW,
+                [FROM_USER, 0, 0, 0, 0],
+            ),
+        }
     }
 
     fn place(&mut self, to: Move) -> Result<()> {
-        const ICONIC: u32 = 3;
         let window = self.active().context("no window is in front")?;
         match to {
-            Move::Minimize => {
-                return self.ask(window, self.atoms.WM_CHANGE_STATE, [ICONIC, 0, 0, 0, 0]);
-            }
+            Move::Minimize => return self.minimize(window),
             Move::Maximize(turn) => {
                 let how = match turn {
                     Turn::Off => 0,

@@ -25,6 +25,8 @@ if (typeof HTMLDialogElement !== 'undefined' && !HTMLDialogElement.prototype.sho
   };
 }
 
+if (typeof Element !== 'undefined') Element.prototype.scrollIntoView ??= () => {};
+
 // Keep tests independent: user definitions are persisted in localStorage.
 afterEach(() => {
   localStorage.clear();

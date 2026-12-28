@@ -2,7 +2,9 @@
 //!
 //! - keys: `watch_keys` and `Output`, which presses them for the user; `untypable`, for
 //!   what it cannot type; and the `Clipboard`, with all its `Contents`;
-//! - windows: `Foreground`, `app_in_front`, `raise`, `start` and `place_window`;
+//! - windows: `Foreground`, `app_in_front`, `raise`, and `can_raise` where that does
+//!   anything; `start` and `place_window`;
+//! - apps: `listed_apps`, and `launch`, which takes their `Start`;
 //! - the screen: `monitors` and `Capture`;
 //! - sound: `Recording`, `set_volume`, `loudness`, `VolumeWatcher`, `sound_outputs`,
 //!   `use_sound_output`, and `streams` for what each program plays;
@@ -26,9 +28,11 @@ use serde::Serialize;
 
 use crate::actions::{self, Act, Move, Part};
 use crate::engine::Step;
+use crate::lock;
 use crate::macros::Fill;
 use crate::profiles::app_id;
 use crate::worker::{Asker, Task};
+use round::Round;
 
 #[cfg(target_os = "linux")]
 mod linux;
@@ -41,6 +45,9 @@ mod windows;
 pub use windows::*;
 
 pub mod about;
+mod apps;
+use apps::Program;
+pub use apps::{App, installed_apps};
 mod layouts;
 use layouts::switch_layout;
 pub use layouts::{Layout, Layouts, Legends, Letter, Writing};
@@ -54,6 +61,11 @@ pub use audio::Audio;
 mod hardware_monitor;
 #[cfg(any(windows, test))]
 mod line;
+mod opening;
+use opening::Computer;
+mod round;
+#[cfg(any(windows, test))]
+mod start_menu;
 #[cfg(any(windows, test))]
 mod store_apps;
 
@@ -320,7 +332,8 @@ fn dispatch(steps: Vec<Step>, output: &mut Output, later: &Sender<Task>) {
 pub fn act(act: Act, report: impl FnOnce(&Error) + Send + 'static) -> Result<Option<Act>> {
     match act {
         Act::Run(command) => run(command, report)?,
-        Act::Open(program) => open(&program)?,
+        Act::Open(app) => opening::open(&app, &Opener { by_key: false })?,
+        Act::OpenNext(app) => opening::open(&app, &Opener { by_key: true })?,
         Act::Volume(volume) => set_volume(volume)?,
         Act::Output(name) => switch_sound_output(&name)?,
         Act::Language(name) => switch_layout(&name)?,
@@ -341,13 +354,37 @@ fn switch_sound_output(wanted: &str) -> Result<()> {
     use_sound_output(output.with_context(|| format!("\"{wanted}\" is not connected"))?)
 }
 
-/// Brings a program's window to the front, or starts it. Also opens links.
-fn open(program: &str) -> Result<()> {
-    let file = program.rsplit(['/', '\\']).next().unwrap_or(program);
-    if !program.contains("://") && raise(&app_id(file))? {
-        return Ok(());
+/// This computer, to open things on.
+struct Opener {
+    /// A key goes on to the next window with each press. Nobody looks at what others do, so
+    /// they bring up the one used last.
+    by_key: bool,
+}
+
+impl Computer for Opener {
+    fn named(&self, name: &str) -> Option<App> {
+        apps::named(name)
     }
-    start(program).with_context(|| format!("could not open \"{program}\""))
+
+    fn look_again(&self, wanted: &str) -> Option<App> {
+        apps::look_again(wanted)
+    }
+
+    fn bring(&self, program: &Program) -> Result<bool> {
+        static ROUND: Mutex<Round> = Mutex::new(Round::new());
+        raise(program, |windows| match self.by_key {
+            true => lock(&ROUND).press(windows),
+            false => windows.last_used(),
+        })
+    }
+
+    fn start(&self, wanted: &str) -> Result<()> {
+        start(wanted)
+    }
+
+    fn launch(&self, app: &App) -> Result<()> {
+        launch(app)
+    }
 }
 
 /// Runs a command line without waiting for it. The shell starts even when there is

@@ -217,6 +217,7 @@ fn main() {
             commands::fix_double_presses,
             commands::sound_outputs,
             commands::keyboard_layouts,
+            commands::installed_apps,
             commands::layer_overlay,
             commands::configure_layer_overlay,
             commands::overlay_view,

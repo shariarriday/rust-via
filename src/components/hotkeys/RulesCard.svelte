@@ -1,5 +1,6 @@
 <script lang="ts">
   import ActionFields from '../profiles/ActionFields.svelte';
+  import AppField from '../profiles/AppField.svelte';
   import Icon from '../common/Icon.svelte';
   import { RULE_ACTIONS, type References } from '$lib/profiles/actions';
   import type { RuleTrigger } from '$lib/profiles/model';
@@ -52,14 +53,16 @@
           {/each}
         </div>
       {:else if trigger.on === 'appFront' || trigger.on === 'appLeft'}
-        <input
-          type="text"
-          class="app"
-          list="apps-seen"
-          aria-label="App"
-          placeholder="Program, e.g. zoom.exe"
-          bind:value={trigger.app}
-        />
+        <div class="app">
+          <AppField
+            bind:value={trigger.app}
+            apps={references.apps}
+            fills="program"
+            recent={store.status?.recentApps}
+            aria-label="App"
+            placeholder="App, e.g. Zoom"
+          />
+        </div>
       {/if}
       <span class="muted">then</span>
       <ActionFields
@@ -80,9 +83,6 @@
   {:else}
     <p class="muted">No automations yet.</p>
   {/each}
-  <datalist id="apps-seen">
-    {#each store.status?.recentApps ?? [] as app (app)}<option value={app}></option>{/each}
-  </datalist>
   <button class="btn btn-sm add" onclick={() => store.addRule()}>New automation</button>
   <p class="muted small">
     For several things at once, play a macro from the library below. This window does not count as
@@ -100,7 +100,7 @@
     border-bottom: 1px solid var(--border);
   }
 
-  .off > :not([type='checkbox']) {
+  .off > :not([type='checkbox'], :focus-within) {
     opacity: 0.6;
   }
 

@@ -33,41 +33,41 @@ flowchart LR
 
 ## Rust core (`src-tauri/src`)
 
-| Module             | Responsibility                                                                                                                                                                             |
-| ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `main.rs`          | `start` builds the parts and connects them; each part knows only the ones it is given. Also the window, and putting lights back on exit                                                    |
-| `commands.rs`      | What the UI, the tray and hotkeys can ask for, in one place, so all of them stay in step                                                                                                   |
-| `device/`          | Finding, opening and talking to keyboards (`Connection`, the `Via` trait); `keymap.rs` reads keycodes and switches; `driver.rs` and one file per model that needs its own `Driver`         |
-| `lighting/`        | `Lights`: who gets the lights. `painter.rs` shows it on one keyboard; `overrides.rs` and `notes.rs` keep and restore its own values; `quiet.rs` turns the lights off or down by themselves |
-| `plugins/`         | The `Plugin` and `Effect` interfaces, the host, the built-in plugins and external ones. See [plugins.md](plugins.md)                                                                       |
-| `background.rs`    | Follows the app in front, rests in its own window, sets automations off, asks for profile lighting and screen colour, reports status                                                       |
-| `actions.rs`       | What hotkeys can do besides pressing keys: `Act`, carried out by `platform` and `commands`                                                                                                 |
-| `titles.rs`        | Which words of a profile the title of the window in front has. Titles are compared and dropped here                                                                                        |
-| `overlay.rs`       | The window that shows the hotkeys or a layer while a key is held, or a label for a moment                                                                                                  |
-| `label.rs`         | A word on the screen about what a hotkey did or why it failed: what it says, for how long, and whether the user wants it                                                                   |
-| `layers.rs`        | Works out which layer's key is held, and has the overlay show that layer                                                                                                                   |
-| `typing.rs`        | Typing statistics: counts per key, and keys that fire twice, whose second press it can hold back                                                                                           |
-| `snippets.rs`      | Text shortcuts: the last characters typed, and what takes their place                                                                                                                      |
-| `rules.rs`         | Automations: pure logic that is told how things are, and says what to do about changes                                                                                                     |
-| `talk.rs`          | Push to talk and its opposite: turns the microphone on and off while a key is held, and makes sure that it goes back                                                                       |
-| `listening.rs`     | Whether a program listens to the microphone, for the plugin and for automations, while either wants to know                                                                                |
-| `profiles.rs`      | The profiles file (`Config`), checked (`compile`) into lookup-ready `Compiled` profiles                                                                                                    |
-| `profiles_file.rs` | The profiles on disk: sets a damaged file aside, and lets the app run when nothing can be written                                                                                          |
-| `engine.rs`        | Pure logic: given the app in front and a key event, pass the key or return the steps to perform                                                                                            |
-| `worker.rs`        | Carries out what takes time, for keys and scripts on one thread and for automations on another, and remembers what failed                                                                  |
-| `keys.rs`          | Keys as QMK basic keycodes, with evdev and Windows scan codes; modifiers                                                                                                                   |
-| `paste.rs`         | Puts text into the app in front: types it or, through the borrowed clipboard, pastes it; the shortcuts of terminals                                                                        |
-| `text.rs`          | What can be done to selected text: other cases, and lines made into one. Pure logic                                                                                                        |
-| `last_word.rs`     | The keys of the last word, while a hotkey needs them, and what ends it. Pure logic                                                                                                         |
-| `retype.rs`        | Types the last word, or what is selected, as in another keyboard layout                                                                                                                    |
-| `macros.rs`        | Parses macro text into steps, and the actions in it                                                                                                                                        |
-| `screen.rs`        | Screen colour: its settings, and turning screen samples into an eased keyboard colour                                                                                                      |
-| `color.rs`         | Colour conversions, and the difference between screens and LEDs                                                                                                                            |
-| `history.rs`       | Restore points: the last 20 copies of the setup, which the UI collects and puts back                                                                                                       |
-| `report.rs`        | The problem report: what it says, and what it leaves out                                                                                                                                   |
-| `store.rs`         | Reads and atomically writes the settings files                                                                                                                                             |
-| `platform/`        | The same small API for Windows and Linux: key watching and typing, what keys write, the clipboard, the app in front, screen sampling, sound, sensors, what is under way                    |
-| `tray.rs`          | Tray icon and menu                                                                                                                                                                         |
+| Module             | Responsibility                                                                                                                                                                              |
+| ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `main.rs`          | `start` builds the parts and connects them; each part knows only the ones it is given. Also the window, and putting lights back on exit                                                     |
+| `commands.rs`      | What the UI, the tray and hotkeys can ask for, in one place, so all of them stay in step                                                                                                    |
+| `device/`          | Finding, opening and talking to keyboards (`Connection`, the `Via` trait); `keymap.rs` reads keycodes and switches; `driver.rs` and one file per model that needs its own `Driver`          |
+| `lighting/`        | `Lights`: who gets the lights. `painter.rs` shows it on one keyboard; `overrides.rs` and `notes.rs` keep and restore its own values; `quiet.rs` turns the lights off or down by themselves  |
+| `plugins/`         | The `Plugin` and `Effect` interfaces, the host, the built-in plugins and external ones. See [plugins.md](plugins.md)                                                                        |
+| `background.rs`    | Follows the app in front, rests in its own window, sets automations off, asks for profile lighting and screen colour, reports status                                                        |
+| `actions.rs`       | What hotkeys can do besides pressing keys: `Act`, carried out by `platform` and `commands`                                                                                                  |
+| `titles.rs`        | Which words of a profile the title of the window in front has. Titles are compared and dropped here                                                                                         |
+| `overlay.rs`       | The window that shows the hotkeys or a layer while a key is held, or a label for a moment                                                                                                   |
+| `label.rs`         | A word on the screen about what a hotkey did or why it failed: what it says, for how long, and whether the user wants it                                                                    |
+| `layers.rs`        | Works out which layer's key is held, and has the overlay show that layer                                                                                                                    |
+| `typing.rs`        | Typing statistics: counts per key, and keys that fire twice, whose second press it can hold back                                                                                            |
+| `snippets.rs`      | Text shortcuts: the last characters typed, and what takes their place                                                                                                                       |
+| `rules.rs`         | Automations: pure logic that is told how things are, and says what to do about changes                                                                                                      |
+| `talk.rs`          | Push to talk and its opposite: turns the microphone on and off while a key is held, and makes sure that it goes back                                                                        |
+| `listening.rs`     | Whether a program listens to the microphone, for the plugin and for automations, while either wants to know                                                                                 |
+| `profiles.rs`      | The profiles file (`Config`), checked (`compile`) into lookup-ready `Compiled` profiles                                                                                                     |
+| `profiles_file.rs` | The profiles on disk: sets a damaged file aside, and lets the app run when nothing can be written                                                                                           |
+| `engine.rs`        | Pure logic: given the app in front and a key event, pass the key or return the steps to perform                                                                                             |
+| `worker.rs`        | Carries out what takes time, for keys and scripts on one thread and for automations on another, and remembers what failed                                                                   |
+| `keys.rs`          | Keys as QMK basic keycodes, with evdev and Windows scan codes; modifiers                                                                                                                    |
+| `paste.rs`         | Puts text into the app in front: types it or, through the borrowed clipboard, pastes it; the shortcuts of terminals                                                                         |
+| `text.rs`          | What can be done to selected text: other cases, and lines made into one. Pure logic                                                                                                         |
+| `last_word.rs`     | The keys of the last word, while a hotkey needs them, and what ends it. Pure logic                                                                                                          |
+| `retype.rs`        | Types the last word, or what is selected, as in another keyboard layout                                                                                                                     |
+| `macros.rs`        | Parses macro text into steps, and the actions in it                                                                                                                                         |
+| `screen.rs`        | Screen colour: its settings, and turning screen samples into an eased keyboard colour                                                                                                       |
+| `color.rs`         | Colour conversions, and the difference between screens and LEDs                                                                                                                             |
+| `history.rs`       | Restore points: the last 20 copies of the setup, which the UI collects and puts back                                                                                                        |
+| `report.rs`        | The problem report: what it says, and what it leaves out                                                                                                                                    |
+| `store.rs`         | Reads and atomically writes the settings files                                                                                                                                              |
+| `platform/`        | The same small API for Windows and Linux: key watching and typing, what keys write, the clipboard, the app in front, the apps there are, screen sampling, sound, sensors, what is under way |
+| `tray.rs`          | Tray icon and menu                                                                                                                                                                          |
 
 ### Interfaces
 
@@ -242,6 +242,7 @@ The UI reaches the core through Tauri commands (`src/lib/native/index.ts`):
 | `end_scene`                                                 | Goes back from a lighting scene to the profile's lighting                                              |
 | `sound_outputs`                                             | The devices that can play sound (`name`, `current`)                                                    |
 | `keyboard_layouts`                                          | What the user's keyboard layouts are called                                                            |
+| `installed_apps`                                            | The [apps to open](profiles.md#opening-apps) (`name`, `program` or `null`, `switches`), read anew      |
 | `layer_overlay`, `configure_layer_overlay`                  | Whether and how the connected keyboard shows its layers, and why it cannot                             |
 | `typing_stats`, `enable_typing_stats`, `clear_typing_stats` | Counts of key presses; turns counting on; forgets them                                                 |
 | `keep_restore_point`                                        | Keeps a copy of the whole setup, unless nothing changed since the last one                             |
@@ -314,7 +315,7 @@ The UI is layered so everything above the device can run against a simulated key
 ```text
 components/          tabs and widgets
 lib/state            KeyboardController, LiveLighting, ProfilesStore, PluginsStore, RestorePointsStore,
-                     LegendsStore, AppStore, toasts, confirmations
+                     LegendsStore, AppStore, InstalledApps, toasts, confirmations
 lib/backup           backup files: what they hold, collecting it, and what restoring one would do
 lib/lighting         what each LED shows: QMK's effects, the preview, the light bar
 lib/device           KeyboardModel: what is special about a model; SimulatedKeyboard

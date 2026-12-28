@@ -401,6 +401,45 @@ describe('HotkeysTab', () => {
     expect(warn).not.toHaveBeenCalled();
   });
 
+  it('opens an app by its name, and says what pressing the key again does', async () => {
+    const { native, save } = await setup();
+    const choose = async (all: ReturnType<typeof hotkeys>) => {
+      await fireEvent.change(all.getAllByLabelText('Action')[0]!, { target: { value: 'open' } });
+      const field = all.getAllByLabelText('Action value')[0]!;
+      await fireEvent.focus(field);
+      await waitFor(() => expect(native.appsRead).toBe(1));
+      const again = all.queryByText(/^Pressed again/) !== null;
+      // Nobody knows which windows are its own.
+      await fireEvent.input(field, { target: { value: 'Control Panel' } });
+      expect(field).not.toHaveAttribute('title');
+      await fireEvent.input(field, { target: { value: 'winword' } });
+      expect(field.hasAttribute('title')).toBe(again);
+      await fireEvent.mouseDown(
+        within(await all.findByRole('listbox', { name: 'Apps' })).getByRole('option'),
+      );
+      return again;
+    };
+    expect(await choose(hotkeys())).toBe(true);
+    await fireEvent.click(automations().getByRole('button', { name: 'New automation' }));
+    expect(await choose(automations())).toBe(false);
+    await save();
+    await waitFor(() => expect(native.profiles.rules[0]).toMatchObject({ value: 'Word' }));
+    expect(native.profiles.profiles[0]?.bindings[0]).toMatchObject({ value: 'Word' });
+    expect(native.appsRead).toBe(1);
+  });
+
+  it('promises nothing about pressing a key again where the desktop does not let it', async () => {
+    const { native } = await setup();
+    native.apps = native.apps.map((app) => ({ ...app, switches: false }));
+    const all = hotkeys();
+    await fireEvent.change(all.getAllByLabelText('Action')[0]!, { target: { value: 'open' } });
+    const field = all.getAllByLabelText('Action value')[0]!;
+    await fireEvent.focus(field);
+    await fireEvent.click(field);
+    expect(await all.findByRole('listbox', { name: 'Apps' })).toBeInTheDocument();
+    expect(all.queryByText(/^Pressed again/)).not.toBeInTheDocument();
+  });
+
   it('adds actions to a macro, where the cursor is', async () => {
     const { native, save } = await setup();
     const text = () => macros().getByLabelText<HTMLTextAreaElement>('What Greeting types');

@@ -469,3 +469,67 @@ test('draws the keys with the layout in use', async ({ page }) => {
   await page.reload();
   await expect(y).toHaveText('Y');
 });
+
+test('has a long list of apps that Tab passes by and the mouse can scroll', async ({ page }) => {
+  const apps = Array.from({ length: 60 }, (_, index) => ({
+    name: `App ${index}`,
+    program: `app${index}`,
+    switches: true,
+  }));
+  await withCore(page, { installed_apps: apps });
+  await page.goto('/');
+  await page.getByRole('tab', { name: 'Profiles' }).click();
+  await page.getByRole('button', { name: 'New profile', exact: true }).click();
+  const field = page.getByLabel('App to add');
+  const list = page.getByRole('listbox', { name: 'Apps' });
+  await field.pressSequentially('app');
+  await expect(list).toBeVisible();
+  // Scrollbars are hidden here, but the edge around the apps is no app either.
+  await list.click({ position: { x: 2, y: 60 } });
+  await expect(list).toBeVisible();
+  await expect(field).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(list).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Add app' })).toBeFocused();
+});
+
+test('picks apps by the names people know', async ({ page }) => {
+  await withCore(page);
+  await page.goto('/');
+  await page.getByRole('tab', { name: 'Hotkeys' }).click();
+  const hotkeys = page.getByRole('region', { name: 'Hotkeys', exact: true });
+  await hotkeys.getByRole('button', { name: 'Add hotkey' }).click();
+  await hotkeys.getByLabel('Key or shortcut').last().fill('F14');
+  await hotkeys.getByLabel('Action', { exact: true }).last().selectOption('Open or focus app');
+  const app = hotkeys.getByRole('combobox', { name: 'Action value' }).last();
+  await app.focus();
+  await expect(hotkeys.getByText(/^Pressed again, the key goes on/)).toBeVisible();
+  await app.pressSequentially('wo');
+  const list = page.getByRole('listbox', { name: 'Apps' });
+  await expect(list.getByRole('option')).toHaveText(/Word\s+WINWORD.EXE/);
+  await app.press('ArrowDown');
+  await app.press('Enter');
+  await expect(app).toHaveValue('Word');
+  await expect(list).toHaveCount(0);
+
+  await page.getByRole('tab', { name: 'Profiles' }).click();
+  await page.getByRole('button', { name: 'New profile', exact: true }).click();
+  const added = page.getByLabel('App to add');
+  await added.click();
+  // Those seen lately go first, and every option can be reached.
+  await expect(list.getByRole('option').first()).toHaveText('Code.exe');
+  await list.getByRole('option', { name: 'Calculator' }).click();
+  await expect(added).toHaveValue('CalculatorApp.exe');
+  await expect(added).toBeFocused();
+  await added.press('Enter');
+  await added.fill('word');
+  await added.press('Enter');
+  await expect(list).toHaveCount(0);
+  await page.getByRole('button', { name: 'Save profiles' }).click();
+  await expect(page.getByText('Profiles saved.')).toBeVisible();
+  const saved = await page.evaluate(
+    () => (window as unknown as { saved: (typeof ANSWERS.get_profiles)[] }).saved,
+  );
+  expect(saved[0]?.profiles[0]?.bindings.at(-1)).toMatchObject({ action: 'open', value: 'Word' });
+  expect(saved[0]?.profiles[1]?.apps).toEqual(['CalculatorApp.exe', 'WINWORD.EXE']);
+});

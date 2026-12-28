@@ -1,4 +1,5 @@
 <script lang="ts">
+  import AppField from './AppField.svelte';
   import VolumeField from './VolumeField.svelte';
   import {
     ACTIONS,
@@ -9,6 +10,7 @@
     turns,
     type References,
   } from '$lib/profiles/actions';
+  import { goesOn } from '$lib/profiles/apps';
   import type { Action } from '$lib/profiles/model';
 
   // What to do, and with what: for hotkeys, automations and macros.
@@ -32,6 +34,16 @@
     actions = ACTIONS,
     explicit = false,
   }: Props = $props();
+
+  const placeholder = $derived(ACTIONS.find((known) => known.value === action)?.placeholder);
+  /** Only a hotkey has them all. Nothing else can be pressed again. */
+  const ofKey = $derived(actions === ACTIONS);
+  const AGAIN =
+    "Pressed again, the key goes on to the app's next window, or minimises the only one.";
+  /** Not every desktop lets it, and not every app's windows are known. */
+  const tellsAgain = $derived(
+    action === 'open' && ofKey && goesOn(references.apps?.all ?? [], value),
+  );
 
   const choices = $derived(choicesOf(action, references, explicit));
   const turned = $derived(turns(action, value));
@@ -87,14 +99,21 @@
   <VolumeField bind:value {explicit} />
 {:else if action === 'overlay'}
   <span class="grow muted">On screen, for as long as the key is held.</span>
-{:else}
-  <input
-    type="text"
-    class="grow"
-    aria-label="Action value"
-    placeholder={ACTIONS.find((known) => known.value === action)?.placeholder}
+{:else if action === 'open'}
+  <AppField
     bind:value
+    apps={references.apps}
+    fills="name"
+    aria-label="Action value"
+    {placeholder}
+    title={tellsAgain ? AGAIN : undefined}
   />
+{:else}
+  <input type="text" class="grow" aria-label="Action value" {placeholder} bind:value />
+{/if}
+
+{#if tellsAgain && !value}
+  <p class="hint muted">{AGAIN}</p>
 {/if}
 
 {#if action === 'text' && value === 'retype'}

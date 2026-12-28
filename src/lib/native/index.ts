@@ -6,6 +6,7 @@ import type { Legends } from '$lib/keycodes/legends';
 import type { LayerBackend, LayerOverlayStatus, OverlayView } from '$lib/layers/model';
 import type { QuietSettings } from '$lib/lighting/quiet';
 import type { LightsStatus, PluginBackend, PluginFolder, PluginStatus } from '$lib/plugins/model';
+import type { InstalledApp } from '$lib/profiles/apps';
 import type { DisplayInfo, ProfilesConfig, ProfilesStatus, SoundOutput } from '$lib/profiles/model';
 import type { TypingBackend, TypingCounts } from '$lib/typing/stats';
 
@@ -67,6 +68,8 @@ export interface ProfilesBackend {
   soundOutputs(): Promise<SoundOutput[]>;
   /** What the computer's keyboard layouts are called; rejects where nobody can tell. */
   keyboardLayouts(): Promise<string[]>;
+  /** The apps there are to open. Reads them anew, which takes a moment. */
+  installedApps(): Promise<InstalledApp[]>;
 }
 
 /**
@@ -118,6 +121,7 @@ export function tauriNative(): Native | null {
     screenDisplays: () => invoke('screen_displays'),
     soundOutputs: () => invoke('sound_outputs'),
     keyboardLayouts: () => invoke('keyboard_layouts'),
+    installedApps: () => invoke('installed_apps'),
     plugins: () => invoke<PluginStatus[]>('plugins'),
     configurePlugin: (id, settings) => invoke('configure_plugin', { id, settings }),
     enablePlugin: (id, enabled) => invoke('enable_plugin', { id, enabled }),

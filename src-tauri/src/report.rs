@@ -8,12 +8,13 @@ use tauri::{AppHandle, Manager};
 use tauri_plugin_autostart::ManagerExt;
 
 use crate::background::Background;
-use crate::device::{Connection, DeviceInfo, keymap};
+use crate::check::{Checks, Line, State};
+use crate::device::{Connection, DeviceInfo};
 use crate::label::Labels;
 use crate::layers::Layers;
 use crate::lighting::Lights;
 use crate::platform::about;
-use crate::plugins::{self, Host};
+use crate::plugins::{Brief, Host};
 use crate::typing::TypingStats;
 
 #[derive(Default)]
@@ -23,17 +24,18 @@ struct Facts {
     desktop: Option<String>,
     /// The one in use, or else one that cannot be.
     keyboard: Option<DeviceInfo>,
-    /// The VIA protocol it speaks.
-    protocol: Option<u16>,
     /// How many there are of what the user sets up.
     counts: Vec<(&'static str, usize)>,
     /// Which parts are on.
     on: Vec<String>,
-    /// As the app shows them, with what may be private.
+    /// What was found out about each part, as the app shows it, with what may be private.
+    checked: Vec<Line>,
+    /// Those the app shows elsewhere. The same goes for them.
     problems: Vec<String>,
 }
 
-/// The report as things are now. It asks the keyboard, so not on the main thread.
+/// The report as things are now, with what the check has found so far. It waits for nothing
+/// that may hang.
 pub fn write(app: &AppHandle) -> String {
     // The settings folder first, as it may be inside the other.
     let folders = [app.path().app_config_dir().ok(), std::env::home_dir()];
@@ -45,7 +47,6 @@ pub fn write(app: &AppHandle) -> String {
 fn look(app: &AppHandle) -> Facts {
     let connection = app.state::<Arc<Connection>>();
     let (used, refusal) = (connection.info(), connection.refusal());
-    let version = connection.with(|via, _, _| keymap::protocol_version(via));
     let layers = app.state::<Arc<Layers>>();
     let layers = layers.status(used.as_ref().map(DeviceInfo::model));
     let background = app.state::<Arc<Background>>();
@@ -82,9 +83,9 @@ fn look(app: &AppHandle) -> Facts {
     if !folder.problems.is_empty() {
         problems.push("An added plugin cannot be used".into());
     }
-    for plugins::Status {
+    for Brief {
         manifest, problem, ..
-    } in host.status().into_iter().filter(|plugin| plugin.enabled)
+    } in host.briefs().into_iter().filter(|plugin| plugin.enabled)
     {
         // Those the user added can be called anything, and say anything.
         let (name, problem) = match manifest.program {
@@ -100,18 +101,18 @@ fn look(app: &AppHandle) -> Facts {
         system: about::system(),
         desktop: about::desktop(),
         keyboard: used.or(refusal.and_then(|refusal| refusal.keyboard)),
-        protocol: version.ok().flatten(),
         counts: vec![
             ("profiles", config.profiles.len()),
             (
                 "hotkeys",
                 config.profiles.iter().map(|p| p.bindings.len()).sum(),
             ),
-            ("macros", config.macros.len()),
+            ("computer macros", config.macros.len()),
             ("automations", config.rules.len()),
             ("text shortcuts", config.snippets.len()),
         ],
         on,
+        checked: app.state::<Arc<Checks>>().lines(),
         problems,
     }
 }
@@ -127,23 +128,33 @@ impl Facts {
             let (vendor, product) = (info.vendor_id, info.product_id);
             format!("{} (0x{vendor:04X}:0x{product:04X})", info.name)
         });
-        let protocol = self
-            .protocol
-            .map(|version| format!(", VIA protocol {version}"));
-        lines.push(format!(
-            "Keyboard: {keyboard}{}",
-            protocol.unwrap_or_default()
-        ));
+        lines.push(format!("Keyboard: {keyboard}"));
         let counts = self.counts.iter().map(|(what, n)| format!("{what} {n}"));
         lines.push(format!("Set up: {}", counts.collect::<Vec<_>>().join(", ")));
         lines.push(format!("On: {}", self.on.join(", ")));
-        if self.problems.is_empty() {
-            lines.push("Problems: none".into());
-        } else {
-            lines.push("Problems:".into());
-            let problems = self.problems.iter();
-            lines.extend(problems.map(|problem| format!("- {}", public(problem, folders))));
+        lines.push("Checked:".into());
+        lines.extend(self.checked.iter().map(|Line { name, found }| {
+            let state = match found.state {
+                State::Works => "works",
+                State::Fails => "does not work",
+                State::Unchecked => "not checked",
+                State::Unused => "not used",
+                State::Checking => "still being checked",
+            };
+            let text = public(&found.text, folders);
+            format!("- {name}: {state}. {text}").trim_end().to_owned()
+        }));
+        let told = |problem: &String| {
+            let mut checked = self.checked.iter();
+            checked.any(|line| line.found.text.contains(problem))
+        };
+        let problems = self.problems.iter().filter(|problem| !told(problem));
+        let mut problems = problems.map(|problem| format!("- {}", public(problem, folders)));
+        match problems.next() {
+            None => lines.push("Other problems: none".into()),
+            Some(first) => lines.extend(["Other problems:".into(), first]),
         }
+        lines.extend(problems);
         lines.join("\n")
     }
 }
@@ -194,6 +205,7 @@ fn without(text: String, quote: char) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::check::Found;
 
     fn folders() -> Vec<String> {
         let home = r"C:\Users\Jane Doe";
@@ -201,6 +213,12 @@ mod tests {
             format!(r"{home}\AppData\Roaming\io.github.rustvia"),
             home.into(),
         ]
+    }
+
+    fn line(name: &'static str, state: State, text: &str) -> Line {
+        let (text, help) = (text.into(), None);
+        let found = Found { state, text, help };
+        Line { name, found }
     }
 
     #[test]
@@ -216,24 +234,40 @@ mod tests {
                 name: "NUT65".into(),
                 serial: Some("8713".into()),
             }),
-            protocol: Some(12),
             counts: vec![("profiles", 2), ("hotkeys", 7)],
             on: vec!["profiles".into(), "plugin timer".into()],
-            problems: vec!["Lighting: the keyboard did not answer".into()],
+            checked: vec![
+                line("App in front", State::Works, "It was \"Jane's app\"."),
+                line(
+                    "Settings folder",
+                    State::Fails,
+                    r"C:\Users\Jane Doe\x: full.",
+                ),
+                line("Clipboard", State::Checking, ""),
+            ],
+            problems: vec![
+                r"C:\Users\Jane Doe\x: full".into(),
+                "Lighting: the keyboard did not answer".into(),
+            ],
         };
         assert_eq!(
-            facts.text(&[]),
+            facts.text(&folders()),
             "rust-via 1.2.3\n\
              System: Fedora Linux 43 (x86_64)\n\
              Desktop: GNOME, Wayland\n\
-             Keyboard: NUT65 (0x342D:0xE51A), VIA protocol 12\n\
+             Keyboard: NUT65 (0x342D:0xE51A)\n\
              Set up: profiles 2, hotkeys 7\n\
              On: profiles, plugin timer\n\
-             Problems:\n\
+             Checked:\n\
+             - App in front: works. It was \"…\".\n\
+             - Settings folder: does not work. ~\\x: full.\n\
+             - Clipboard: still being checked.\n\
+             Other problems:\n\
              - Lighting: the keyboard did not answer"
         );
         let nothing = Facts::default().text(&[]);
-        assert!(nothing.contains("Keyboard: none\n") && nothing.ends_with("Problems: none"));
+        assert!(nothing.contains("Keyboard: none\n"));
+        assert!(nothing.ends_with("Other problems: none"));
     }
 
     #[test]

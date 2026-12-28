@@ -1,4 +1,4 @@
-import type { About, LabelStatus, Page } from '$lib/app/model';
+import type { About, CheckLine, LabelStatus, Page } from '$lib/app/model';
 import type { SimulatedKeyboard } from '$lib/device/simulated-keyboard';
 import type { Cause, RestorePoint } from '$lib/backup/history';
 import type { Legends } from '$lib/keycodes/legends';
@@ -107,7 +107,13 @@ export class FakeNative extends DemoPlugins implements Native {
   labelStatus: LabelStatus = { on: true, takesFocus: false };
   /** What the keys write, or null as on Wayland. */
   legends: Legends | null = null;
-  report = 'rust-via 1.2.3\nProblems: none';
+  report = 'rust-via 1.2.3\nOther problems: none';
+  /** What the core found out about each part, and how often it was asked to look at all anew. */
+  checked: CheckLine[] = [];
+  checks = 0;
+  /** The profile whose hotkeys work in the window now, and every question for that. */
+  trying: string | null = null;
+  asked: (string | null)[] = [];
   /** What was opened in the browser. */
   readonly pages: Page[] = [];
   unsaved = false;
@@ -254,6 +260,14 @@ export class FakeNative extends DemoPlugins implements Native {
     this.setStatus({ pinned: name !== null, profile: name ?? 'Default' });
   }
 
+  async tryHotkeys(profile: string | null): Promise<boolean> {
+    this.asked.push(profile);
+    this.trying = null;
+    this.failIfAsked();
+    this.trying = profile;
+    return profile !== null;
+  }
+
   async endScene(): Promise<void> {
     this.setStatus({ scene: null });
   }
@@ -304,6 +318,11 @@ export class FakeNative extends DemoPlugins implements Native {
 
   async keyLegends(): Promise<Legends | null> {
     return this.legends;
+  }
+
+  async checkEverything(again: boolean): Promise<CheckLine[]> {
+    if (again) this.checks++;
+    return this.checked;
   }
 
   async problemReport(): Promise<string> {

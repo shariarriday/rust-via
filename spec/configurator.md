@@ -1,6 +1,6 @@
 # Configurator
 
-The configurator UI edits what lives on the keyboard: keymap, macros, lighting and layout
+The configurator UI edits what lives on the keyboard: keymap, keyboard macros, lighting and layout
 options. Changes take effect at once and need no "flash" step. Everything is driven by the
 keyboard's VIA definition, so another VIA keyboard needs only its definition. Code is in
 `src/components/` and `src/lib/`.
@@ -207,10 +207,10 @@ programs of your own. See [plugins.md](plugins.md). Each has a switch, its setti
 apply by themselves, and any problem it has. Arrows move it up or down: the first with something to
 show gets the lights.
 
-### Macros
+### Keyboard macros
 
-- **Storage:** the keyboard's own macros, which run on the keyboard even without the app. Edits that are not
-  saved stay when another tab is opened, and a dot on this one says so. The
+- **Storage:** the keyboard keeps these and types them by itself, also on other computers and without the
+  app. Edits that are not saved stay when another tab is opened, and a dot on this one says so. The
   editor shows how many bytes of the keyboard's macro memory are used.
 - **Syntax:**
   - `Hello` types ASCII text; `\{` types a literal brace;
@@ -221,8 +221,8 @@ show gets the lights.
   you type, and saving is refused while any macro has an error.
 - **Buttons:** _Save_, _Revert_ and _Clear all_.
 
-The desktop app's own macros use the same syntax, but run on the computer and allow longer
-waits (see [profiles.md](profiles.md)).
+Computer macros, in the [Hotkeys tab](profiles.md#hotkeys-tab), are others: the desktop app plays them on
+this computer while it runs. They use the same syntax, allow longer waits, and can do what hotkeys do.
 
 ### Hotkeys and Profiles
 
@@ -254,19 +254,13 @@ Only in the desktop app. See [profiles.md](profiles.md#hotkeys-tab).
   drawn with the [computer's layout](#legends), and:
   - **Quit,** which asks first when hotkeys, profiles or keyboard macros were edited and not saved. Changes still on their way
     to the keyboard are written before.
-  - **Copy a problem report…** shows plain text first, and copies it with a second click: the version, the
-    system and the desktop, the keyboard with its ids and protocol, how many profiles, hotkeys and the like
-    there are, which parts and plugins are on, and the current problems. It is only put on the clipboard.
-  - **Nothing private is in it:** messages have in quotes whatever the user typed or named, and all from the
-    first quote to the last is left out. So are the way to their folders, device paths, which can hold a
-    serial number, and the names and messages of plugins they added. New messages have to keep to that:
-    put names in quotes.
+- **Does everything work here?** (desktop app only): see [below](#does-everything-work-here).
 - **Backup:** exports a JSON file and restores it. The file holds:
   - layers as QMK keycode names, so it moves between firmware versions;
-  - macros as text;
+  - keyboard macros as text;
   - layout options;
   - custom menu values;
-  - in the desktop app, also `desktop`: the profiles with their hotkeys, automations, macros, text shortcuts and scenes, the plugins with
+  - in the desktop app, also `desktop`: the profiles with their hotkeys, automations, computer macros, text shortcuts and scenes, the plugins with
     their settings and order, and the lights-out settings.
 
   A single profile can be [exported by itself](profiles.md#sharing-a-profile).
@@ -292,7 +286,7 @@ Only in the desktop app. See [profiles.md](profiles.md#hotkeys-tab).
   - The last 20 are kept, the one that is being restored, and any that a
     [question about a reset](#after-a-firmware-update) is still open for. A copy that adds nothing to the last one is
     not kept.
-  - The keymap and macros are read from the keyboard for each, as another program may have changed them.
+  - The keymap and the keyboard macros are read from the keyboard for each, as another program may have changed them.
     The NUT65 light bar's own mode and brightness are not in them, nor in backups.
   - Each holds what a backup file holds, and goes back the same way, with the same question. Without a
     keyboard, or with the demo's, it holds this computer's part only.
@@ -308,6 +302,52 @@ Only in the desktop app. See [profiles.md](profiles.md#hotkeys-tab).
   added is connected at once.
 - **Danger zone:** _Reset keymap_, which restores the firmware's default keymap, and _Factory
   reset_, VIA's EEPROM reset. Both ask first.
+
+### Does everything work here?
+
+A card in _Settings_, only in the desktop app, for when a hotkey does nothing (`src-tauri/src/check.rs`,
+`src/components/settings/CheckCard.svelte`). _Check everything_ lists each part the app relies on, in one of
+these states:
+
+- **Works,** and what shows that it does.
+- **Does not work,** why, and what to do.
+- **Not checked:** what to do to find out. Nothing is ever said to work on a guess, so what only a real key
+  press can show waits for one, and the line then turns into _Works_ by itself.
+- **Not used:** nothing in the user's setup needs it. When it could not work either, it says so quietly.
+
+| Part              | Works when                                                                                                                                                                                                                                       |
+| ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Keyboard          | It answers with its VIA protocol version                                                                                                                                                                                                         |
+| Key presses       | One has arrived since the user asked, or in the second before, as Space or Enter may have pressed the button: on Windows from any keyboard, on Linux from the VIA keyboard. Hotkeys, typing statistics and holding back double presses need them |
+| Typing for you    | The system took the last keys the app pressed. Before the first ones it is not checked                                                                                                                                                           |
+| App in front      | The desktop tells which app it is                                                                                                                                                                                                                |
+| Titles of windows | One was told. Not used unless a profile asks for words in a title                                                                                                                                                                                |
+| Keyboard layout   | The system tells which one is in use                                                                                                                                                                                                             |
+| Sound volume      | There is a sound device, and its volume can be read                                                                                                                                                                                              |
+| Microphone        | There is one, and whether it is muted can be read                                                                                                                                                                                                |
+| Clipboard         | It can be opened. What is in it is not read                                                                                                                                                                                                      |
+| Lights            | The keyboard answers when asked how it is lit, and took what it was sent last                                                                                                                                                                    |
+| Light bar         | The firmware has the [extension](via-protocol.md#the-light-bar) for drawing on it                                                                                                                                                                |
+| Temperatures      | The processor's can be read; otherwise it says what that takes                                                                                                                                                                                   |
+| Plugins           | None that is on has a problem. Not checked while one rests, because everything is paused or the lights are out                                                                                                                                   |
+| Settings folder   | A file can be written there; it is removed at once                                                                                                                                                                                               |
+| Start at login    | It is on                                                                                                                                                                                                                                         |
+
+- **Looking is harmless.** Nothing is played, muted, pressed, copied, opened or sent to the keyboard except
+  questions.
+- **When:** as the user asks, and never by itself. While the list is open it is read twice a second, and only
+  the lines that are not checked yet are looked at again.
+- **Nothing holds it up:** each part has a thread of its own. One that has not answered after five seconds
+  does not work, and is not asked again until it has.
+- **Help** is the one that is shown elsewhere: the udev rule for keys that cannot be read, and the
+  [advice](#connecting) for a keyboard that cannot be opened.
+- **Copy a problem report…** shows plain text first, and copies it with a second click: the version, the
+  system and the desktop, the keyboard with its ids, how many profiles, hotkeys and the like there are, this
+  list, and problems that are not on it. It is only put on the clipboard.
+- **Nothing private is in it:** messages have in quotes whatever the user typed or named, and all from the
+  first quote to the last is left out. So are the way to their folders, device paths, which can hold a
+  serial number, and the names and messages of plugins they added. New messages have to keep to that:
+  put names in quotes.
 
 ## Robustness
 

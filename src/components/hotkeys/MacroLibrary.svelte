@@ -102,7 +102,9 @@
     {/if}
   </div>
 {:else}
-  <p class="muted">No macros yet. One macro can be played by hotkeys of several profiles.</p>
+  <p class="muted">
+    No computer macros yet. One macro can be played by hotkeys of several profiles.
+  </p>
 {/each}
 <button class="btn btn-sm add" onclick={() => store.addMacro()}>New macro</button>
 

@@ -15,6 +15,7 @@ run in the Rust core, in the background, while the window is closed.
 | Macro text                                       | `src-tauri/src/macros.rs`                                                                                                                |
 | Typing, pasting, changing text                   | `src-tauri/src/paste.rs`, `src-tauri/src/text.rs`, `src-tauri/src/platform/*/clipboard*`                                                 |
 | Keyboard layouts, and typing the last word again | `src-tauri/src/platform/layouts.rs`, `src-tauri/src/platform/*/language.rs`, `src-tauri/src/last_word.rs`, `src-tauri/src/retype.rs`     |
+| Trying hotkeys out                               | `src-tauri/src/trial.rs`, `src/lib/state/trial.svelte.ts`                                                                                |
 | Automations                                      | `src-tauri/src/rules.rs`                                                                                                                 |
 | The microphone while a key is held               | `src-tauri/src/talk.rs`                                                                                                                  |
 | The volume of an app                             | `src-tauri/src/platform/app_sound.rs`                                                                                                    |
@@ -106,7 +107,7 @@ run in the Rust core, in the background, while the window is closed.
 | `profiles[].matchScreen`    | The keyboard's colour follows the screen while the profile is in use; see [screen-colour.md](screen-colour.md)                                                              |
 | `profiles[].hotkeyLight`    | Lights the keys that have hotkeys in this colour, with `only` keeping the others dark; `null` for not. Needs the [firmware extension](via-protocol.md#lighting-single-keys) |
 | `tapTime`                   | Milliseconds that tell a tap from a hold, and two taps from a double one: 50–1000, usually 200                                                                              |
-| `macros`                    | The macro library: macros that any profile can play by name                                                                                                                 |
+| `macros`                    | [Computer macros](#hotkeys-tab), which any profile can play by name                                                                                                         |
 | `snippets`                  | [Text shortcuts](#text-shortcuts): `typed` becomes `text`. `enabled` may be left out for one that is on                                                                     |
 | `scenes`                    | [Lighting scenes](#lighting-scenes): lighting with a name, in the form of `profiles[].lighting`                                                                             |
 | `rules`                     | [Automations](#automations): `trigger` says when, `action` and `value` what. `enabled` may be left out for one that is on                                                   |
@@ -210,7 +211,8 @@ apps can have `onlyOwnHotkeys`, in the UI _Only this profile's hotkeys_:
 
 ### Resting
 
-While rust-via's own window is in front, profiles rest:
+While rust-via's own window is in front, profiles rest, except in the box for
+[trying hotkeys](#trying-hotkeys):
 
 - every key passes through unchanged;
 - profile lighting is taken off, so the keyboard shows its own lighting.
@@ -220,6 +222,26 @@ keyboard's own values. Where the desktop does not tell which app is in front, th
 whether it is. The status keeps
 showing the last other app and its profile. When resting starts, the UI reads the lighting values
 again.
+
+### Trying hotkeys
+
+_Try them here_ in the [Hotkeys tab](#hotkeys-tab) is a box in which the saved hotkeys work although the
+app's own window is in front, as they do in the first app of a chosen profile, and with its first words in
+the title.
+
+- **It is lent, not turned on.** While the box has the focus, the window asks for the hotkeys every 300 ms
+  and gets them for one second. They rest at once when the box loses the focus, when another window comes to
+  the front and when this one is closed or hidden. If the page hangs, crashes or is loaded anew, nobody asks
+  any more, and they rest when the second is over.
+- **When they cannot work,** the box says why instead: everything is paused, the hook or the input devices
+  are refused, or, on Linux, the VIA keyboard is not on its cable.
+- **Leaving:** Tab leaves the box, and Shift+Tab does when Tab is a hotkey. The card says so.
+- **Pasting** goes to this window, not to the profile's app, so the shortcuts of a terminal are not used
+  even for a terminal's profile.
+- **Recording is never affected:** its button takes the focus from the box.
+- **What they do is real,** and the box says so. The lighting goes on resting.
+- Hotkeys that are not saved yet do not work there, and the card names them. While the user
+  [stays with a profile](#choosing-the-profile), that one's hotkeys work, as they do everywhere.
 
 ### Pausing
 
@@ -314,7 +336,7 @@ A trigger is a key, optionally with modifiers: `CAPS`, `F13`, `Ctrl+Shift+F1`, `
 | `remap`    | A key name                                                                                                                                                      | The key acts as that key: down, repeat and up follow the physical key. It comes [without the shortcut's modifiers](#how-keys-are-handled)                                        |
 | `macro`    | Macro text                                                                                                                                                      | Plays the macro once per press; the key itself is swallowed                                                                                                                      |
 | `run`      | A command line                                                                                                                                                  | Starts it without waiting: `cmd /C` with no console window on Windows, `sh -c` on Linux                                                                                          |
-| `play`     | The name of a macro in the library                                                                                                                              | Plays that macro, as `macro` does                                                                                                                                                |
+| `play`     | The name of a computer macro                                                                                                                                    | Plays that macro, as `macro` does                                                                                                                                                |
 | `open`     | The name of an app, such as `Word`, a program's name or path, or a link                                                                                         | [Brings the last used window](#opening-apps) of that app to the front, or else starts it. [Pressed again](#pressing-the-key-again), it goes on to the next window                |
 | `volume`   | `30`, `+5`, `-5`, `mute`, `mute on` or `mute off`                                                                                                               | Sets, raises or lowers the computer's volume in percent, or mutes it and back. With `app` before it, as in `app +5`, that of [the app in front](#the-volume-of-the-app-in-front) |
 | `output`   | A device's name, or `next`                                                                                                                                      | Plays sound through that device, or the next one. Calls keep the device chosen for them                                                                                          |
@@ -525,7 +547,7 @@ rust-via --do scene none
 
 ### Macro text
 
-This is the same syntax as the keyboard's own macros:
+This is the same syntax as in the [keyboard macros](configurator.md#keyboard-macros):
 
 | Text                         | Effect                                                       |
 | ---------------------------- | ------------------------------------------------------------ |
@@ -543,7 +565,7 @@ This is the same syntax as the keyboard's own macros:
 
 **Routines:** with `{do …}` a macro does several things in a row, such as
 `{do open zoom}{800}{do window left}{do scene Red on}{do volume 40}`. It works wherever macro text
-does: in hotkeys, the library, text shortcuts, automations and `rust-via --do`.
+does: in hotkeys, computer macros, text shortcuts, automations and `rust-via --do`.
 
 - Every action works except `remap`, `overlay`, `talk` and `nothing`, which are about a key, and `macro` and
   `play`, so that no macro can play itself.
@@ -1014,21 +1036,24 @@ Also only in the desktop app. It shows the same settings from the side of the ke
   - hotkeys that are off.
 
 - **Recording** takes the next key with the modifiers held. A second key pressed while the first is still
-  down makes a pair, such as `CAPS+T`. Esc cancels and Tab moves on, so pairs that start with them are typed.
+  down makes a pair, such as `CAPS+T`. Esc cancels and Tab moves on, so `ESC`, `TAB` and pairs that start with
+  them are typed.
 - **Held after:** the `tapTime` of every hotkey.
 - **Say on the screen what a hotkey did:** turns [labels](#labels) on and off, at once.
 - **Keys of the keyboard itself:** the [Keymap tab](configurator.md#keymap) makes hotkeys too, on F13 to
   F24, for keys that should do something on the computer. They show up here like any other.
 - **Automations:** what happens by itself, each with an on/off box. Actions that could go either way
   only offer _On_ and _Off_ here.
-- **Macro library:** macros kept on the computer, as many and as long as needed. _Record_ adds keys
-  as they are typed, and _Add action_ puts an action where the cursor is. Renaming a macro renames it
-  in every hotkey and automation that plays it.
+- **Try them here:** a box to [try the saved hotkeys](#trying-hotkeys) in without leaving the window.
+- **Computer macros:** the app plays these on this computer while it runs, as many and as long as needed;
+  the [keyboard macros](configurator.md#keyboard-macros) are others, which the keyboard keeps and types by
+  itself. _Record_ adds keys as they are typed, and _Add action_ puts an action where the cursor is.
+  Renaming a macro renames it in every hotkey and automation that plays it.
 - **Text shortcuts:** what is typed and what takes its place, each with an on/off box.
 - **Saving:** hotkeys, automations, macros, text shortcuts and profiles are saved together, from either
   tab. A dot on a tab, which screen readers hear as "unsaved changes", says that it shows something not saved
-  yet: a text shortcut marks this tab, the name of a profile the other, and a hotkey both. Quitting asks
-  first then.
+  yet: a hotkey or a text shortcut marks this tab, the name of a profile the other. Quitting asks first
+  then.
 
 ## Profiles tab
 
@@ -1046,7 +1071,8 @@ unsaved edits.
   - name;
   - apps, chosen from those [seen lately and installed](#opening-apps) or typed;
   - words for the title of the window, once there is an app;
-  - key rows, each with an on/off box, a trigger, how it is pressed, an action and its value;
+  - how many hotkeys it has. A button opens the Hotkeys tab with only those, and with the profile chosen for
+    new ones; another button there shows those of every profile again;
   - [_Only this profile's hotkeys_](#only-this-profiles-hotkeys), once there is an app;
   - _Light the keys that have hotkeys_, where the firmware can;
   - lighting, with _Use current lighting_, _Use a scene_, which copies one, _Clear lighting_ and _Match
@@ -1057,8 +1083,6 @@ unsaved edits.
 - **Export and import:** _Export…_ writes the profile to a file, _Import a profile…_ adds one. See
   [sharing a profile](#sharing-a-profile).
 
-- **Recording a trigger:** _Record key n_ records the next key or shortcut pressed. Esc cancels
-  and Tab moves on; type `ESC` or `TAB` to bind those keys.
 - **Screen colour card:** sets how matching profiles follow the screen: the display, chosen from
   those connected, plus mode, rate, smoothing, saturation and brightness. It is saved with the
   profiles.

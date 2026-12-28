@@ -71,7 +71,7 @@ pub struct Scene {
     pub lighting: Vec<Setting>,
 }
 
-/// A macro in the library.
+/// A computer macro.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Named {
     pub name: String,
@@ -388,10 +388,7 @@ impl Config {
         };
         let mut macros = HashMap::new();
         for Named { name, text } in &self.macros {
-            ensure!(
-                !name.trim().is_empty(),
-                "a macro in the library has no name"
-            );
+            ensure!(!name.trim().is_empty(), "a computer macro has no name");
             let steps = macros::parse(text, &names).with_context(|| format!("macro \"{name}\""))?;
             if macros.insert(name.as_str(), steps).is_some() {
                 bail!("two macros are called \"{name}\"");
@@ -1488,6 +1485,8 @@ mod tests {
         config.macros[0].text.clear();
         config.macros[1].text.clear();
         assert_eq!(error(&config), "two macros are called \"Hi\"");
+        config.macros[0].name = " ".into();
+        assert_eq!(error(&config), "a computer macro has no name");
     }
 
     #[test]

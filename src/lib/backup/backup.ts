@@ -153,7 +153,7 @@ export function parseBackup(
     const texts = json.macros as string[];
     if (texts.length > context.macroCount && texts.slice(context.macroCount).some(Boolean)) {
       warnings.push(
-        `The keyboard has ${context.macroCount} macro slots; macros after M${context.macroCount - 1} were skipped.`,
+        `The keyboard has room for ${context.macroCount} macros; those after M${context.macroCount - 1} were skipped.`,
       );
     }
     macros = texts.slice(0, context.macroCount).map((text, index) => {

@@ -17,7 +17,7 @@ use anyhow::{Context, Result, anyhow, bail};
 use hidapi::{HidApi, HidDevice, HidError};
 use serde::{Deserialize, Serialize};
 
-pub use driver::{Backlight, KeyLights, Strip, driver_for, qmk_hue};
+pub use driver::{Backlight, KeyLights, Strip, driver_for, probe, qmk_hue};
 pub use nut65::MAX_COLORS;
 
 use crate::lock;
@@ -193,6 +193,11 @@ impl Refusal {
             reason: reason.trim_start_matches("hidapi error: ").to_owned(),
             system: std::env::consts::OS,
         }
+    }
+
+    #[cfg(test)]
+    pub fn for_tests(keyboard: Option<DeviceInfo>, reason: &str) -> Self {
+        Self::new(keyboard, &anyhow!("{reason}"))
     }
 }
 

@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime};
 
-use anyhow::{Context as _, Error, Result};
+use anyhow::{Context as _, Error, Result, bail};
 use serde::Serialize;
 use tauri::{AppHandle, Emitter};
 use tauri_plugin_autostart::ManagerExt;
@@ -22,13 +22,16 @@ use crate::lighting::{Lights, Look, Marks};
 use crate::listening::{Heard, Listening};
 use crate::lock;
 use crate::paste::{Lender, Writer};
-use crate::platform::{self, Capture, Foreground, Languages, Presence, Problem, Title};
+use crate::platform::{
+    self, ANY_KEYBOARD, Capture, Foreground, Languages, Presence, Problem, Title,
+};
 use crate::profiles::{Config, Setting, app_id, overlay};
 use crate::profiles_file::ProfilesFile;
 use crate::rules::{Needs, Seen, Watcher};
 use crate::screen::{GRID, Matcher, ScreenSettings};
 use crate::talk;
 use crate::titles::Titles;
+use crate::trial::{self, LEASE, Trial};
 use crate::worker::{Asker, Report, Task, Worker};
 
 const POLL: Duration = Duration::from_millis(250);
@@ -65,6 +68,17 @@ pub struct Status {
     pub problems: Vec<String>,
 }
 
+/// What the desktop tells about the window in front, for the list of what works.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Sight {
+    /// It tells which app it is, even of this one.
+    pub app: bool,
+    /// Why it does not.
+    pub problem: Option<String>,
+    /// Whether it tells titles; `None` while nobody has asked.
+    pub titles: Option<bool>,
+}
+
 pub struct Background {
     /// Hears about each change of the status.
     tell: Box<dyn Fn(&Status) + Send + Sync>,
@@ -79,6 +93,10 @@ pub struct Background {
     /// No text was selected the last time some was to be changed.
     found_no_text: Arc<AtomicBool>,
     clipboard: Lender,
+    /// Changes only while the engine is locked, so that the two always agree.
+    trial: Arc<Mutex<Trial>>,
+    trial_asked: mpsc::Sender<()>,
+    sight: Mutex<Sight>,
 }
 
 impl Background {
@@ -112,6 +130,7 @@ impl Background {
         let mut writer = Writer::new(output, engine.clone());
         let found_no_text = writer.found_none.clone();
         let clipboard = writer.clipboard.clone();
+        let trial = writer.trial.clone();
         let typist = engine.clone();
         let perform = move |step: Step, report: Report| {
             let late = move |error: &Error| report.failed(error);
@@ -137,6 +156,7 @@ impl Background {
         });
 
         let (window, own) = (app.clone(), app.clone());
+        let (trial_asked, asked) = mpsc::channel();
         let this = Arc::new(Self {
             tell: Box::new(move |status| _ = window.emit("profiles-status", status)),
             status: Mutex::new(Status {
@@ -151,11 +171,16 @@ impl Background {
             worker: Worker::start(later, todo, perform, move |news| tell(news)),
             found_no_text,
             clipboard,
+            trial,
+            trial_asked,
+            sight: Mutex::default(),
         });
         let watcher = this.clone();
         thread::spawn(move || {
             watcher.watch(&keyboard, listening, || crate::main_window_in_front(&own));
         });
+        let tried = this.clone();
+        thread::spawn(move || trial::watch(&asked, LEASE, || tried.end_overdue_trial()));
         this
     }
 
@@ -174,6 +199,66 @@ impl Background {
     pub fn app_in_front(&self) -> Result<String> {
         let app = self.status().app;
         app.context("this computer does not tell which app is in front")
+    }
+
+    /// What the desktop told last about the window in front.
+    pub fn sight(&self) -> Sight {
+        lock(&self.sight).clone()
+    }
+
+    /// Why keys do not reach the app.
+    pub fn keys_problem(&self) -> Option<String> {
+        lock(&self.keys_problem).clone()
+    }
+
+    /// Lets hotkeys work in this app's own window for a moment longer, as they do in the app
+    /// of a saved profile. Tells whether they work: not before that window is in front. Fails
+    /// when no hotkey can; `keyboard` tells whether the VIA keyboard is there.
+    pub fn try_hotkeys(&self, name: &str, keyboard: bool) -> Result<bool> {
+        let (app, words) = {
+            let config = lock(&self.config);
+            let profile = config.profiles.iter().find(|profile| profile.name == name);
+            trial::front_of(profile.with_context(|| format!("\"{name}\" is not saved yet"))?)
+        };
+        let status = self.status();
+        if status.paused || !status.resting {
+            return Ok(false);
+        }
+        if let Some(why) = trial::hindrance(self.keys_problem(), keyboard, ANY_KEYBOARD) {
+            self.stop_trying();
+            bail!(why);
+        }
+        {
+            let mut engine = lock(&self.engine);
+            if lock(&self.trial).ask(name, Instant::now()) {
+                engine.set_app(app);
+                engine.set_words(words);
+                engine.set_resting(false);
+            }
+        }
+        let _ = self.trial_asked.send(());
+        Ok(true)
+    }
+
+    /// Has hotkeys rest in this app's own window again, at once.
+    pub fn stop_trying(&self) {
+        self.end_trial(Trial::is_on);
+    }
+
+    fn end_overdue_trial(&self) {
+        self.end_trial(|trial| trial.is_over(Instant::now()));
+    }
+
+    fn end_trial(&self, ends: impl FnOnce(&Trial) -> bool) {
+        let app = self.status().app;
+        let mut engine = lock(&self.engine);
+        let mut trial = lock(&self.trial);
+        if ends(&trial) && trial.end() {
+            engine.set_resting(true);
+            // As before: `follow` sets it only when another app comes to the front.
+            engine.set_app(app);
+            engine.set_words(None);
+        }
     }
 
     pub fn config(&self) -> Config {
@@ -300,7 +385,9 @@ impl Background {
                 Some(app) => Some(app_id(app)) == own,
                 None => own_window_in_front(),
             };
+            let tells_app = now.is_some();
             if !resting {
+                self.stop_trying();
                 front = now;
                 let title = || foreground.title();
                 self.follow(front.as_deref(), &mut titles, title, Instant::now());
@@ -330,17 +417,19 @@ impl Background {
                 due.into_iter().for_each(|task| self.worker.send(task));
             }
 
-            let (profile, pinned, only_own, scene, mut wanted, marks, following) = {
+            let (profile, pinned, only_own, scene, (mut wanted, marks, following)) = {
                 let mut engine = lock(&self.engine);
-                engine.set_resting(resting);
+                engine.set_resting(resting && !lock(&self.trial).is_on());
                 (
                     engine.profile_name().map(str::to_owned),
                     engine.pinned().is_some(),
                     engine.only_own(),
                     engine.scene().map(str::to_owned),
-                    engine.lighting(),
-                    engine.hotkey_light(),
-                    engine.screen(),
+                    match resting {
+                        // The lights rest, even while hotkeys are tried out.
+                        true => Default::default(),
+                        false => (engine.lighting(), engine.hotkey_light(), engine.screen()),
+                    },
                 )
             };
             // Nobody sees the colour without a keyboard, or while every light is out.
@@ -371,6 +460,11 @@ impl Background {
             if !titled {
                 foreground.forget_titles();
             }
+            *lock(&self.sight) = Sight {
+                app: tells_app,
+                problem: foreground.problem(),
+                titles: titles.told().filter(|_| titled),
+            };
             let [asked, by_itself] = self.worker.problems();
             let microphone = lock(&self.engine).microphone.clone();
             let problems = [
@@ -588,8 +682,75 @@ mod tests {
             ),
             found_no_text: Arc::default(),
             clipboard: Lender::default(),
+            trial: Arc::default(),
+            trial_asked: mpsc::channel().0,
+            sight: Mutex::default(),
         };
         (background, dir, typed)
+    }
+
+    #[test]
+    fn tries_hotkeys_out_in_its_own_window() {
+        let (background, dir, _) = begin("trial", |_| {});
+        let mut config = background.config();
+        config.profiles.extend(
+            serde_json::from_str::<Vec<crate::profiles::Profile>>(
+                r#"[{ "name": "Code", "apps": ["Code.exe"], "titleWords": ["Notes"],
+                      "bindings": [{ "trigger": "F5", "action": "remap", "value": "A" }] }]"#,
+            )
+            .unwrap(),
+        );
+        background.save(config).unwrap();
+        let now = Instant::now();
+        background.follow(Some("firefox"), &mut Titles::default(), || None, now);
+        let f5 = crate::keys::Key::parse("F5").unwrap();
+        let works = || {
+            let mut engine = lock(&background.engine);
+            let steps = engine.on_key(f5, true, Instant::now());
+            engine.on_key(f5, false, Instant::now());
+            steps.is_some()
+        };
+        let front = |own: bool| {
+            lock(&background.engine).set_resting(own);
+            background.update_status(|status| status.resting = own);
+        };
+
+        let try_out = |name| background.try_hotkeys(name, true).unwrap();
+
+        // Another window is in front, whatever the page thinks.
+        front(false);
+        assert!(!try_out("Code") && !works());
+        front(true);
+        assert!(try_out("Code") && works());
+        // Nobody asked again in time.
+        background.end_overdue_trial();
+        assert!(works(), "not over yet");
+        lock(&background.trial).ask("Code", now - LEASE);
+        background.end_overdue_trial();
+        assert!(!works());
+
+        assert!(try_out("Code") && works());
+        assert!(try_out("Default") && !works());
+        background.stop_trying();
+        // As if nothing had been: the other app still is the last one.
+        front(false);
+        assert_eq!(lock(&background.engine).app_in_front(), Some("firefox"));
+
+        front(true);
+        let error = background.try_hotkeys("New", true).unwrap_err();
+        assert_eq!(error.to_string(), "\"New\" is not saved yet");
+        // Nobody claims that they work when no key arrives.
+        assert!(try_out("Code") && works());
+        let refused = "Key bindings are off: refused";
+        *lock(&background.keys_problem) = Some(refused.into());
+        let error = background.try_hotkeys("Code", true).unwrap_err();
+        assert_eq!(error.to_string(), refused);
+        assert!(!works());
+        *lock(&background.keys_problem) = None;
+        background.set_paused(true).unwrap();
+        assert!(!try_out("Code"));
+        drop(background);
+        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

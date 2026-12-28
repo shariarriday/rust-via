@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import App from '../App.svelte';
 import { SimulatedKeyboard } from '$lib/device/simulated-keyboard';
 import { KeycodeCodec } from '$lib/keycodes/codec';
-import { FakeNative } from '../test/fake-native';
+import { FakeNative, newProfile } from '../test/fake-native';
 import { freshNut65, nut65Keyboard } from '../test/fixtures';
 
 const MYSTERY = {
@@ -35,7 +35,7 @@ describe('App', () => {
       within(tabs)
         .getAllByRole('tab')
         .map((tab) => tab.textContent?.trim()),
-    ).toEqual(['Keymap', 'Lighting', 'Plugins', 'Macros', 'Key tester', 'Settings']);
+    ).toEqual(['Keymap', 'Lighting', 'Plugins', 'Keyboard macros', 'Key tester', 'Settings']);
     expect(screen.getByText('Demo')).toBeInTheDocument();
     expect(screen.getByTestId('key-0-0')).toBeInTheDocument();
 
@@ -140,6 +140,40 @@ describe('App', () => {
     expect(await screen.findByText('Your keymap is back.')).toBeInTheDocument();
     expect(keyboard.keymap).toEqual(mine);
     expect(screen.queryByRole('region', question)).not.toBeInTheDocument();
+  });
+
+  it('shows the hotkeys of one profile from the Profiles tab', async () => {
+    const native = new FakeNative();
+    const hotkey = { action: 'run', value: 'calc', when: 'press', enabled: true } as const;
+    native.profiles.profiles = [
+      newProfile('Default', { bindings: [{ ...hotkey, trigger: 'F1' }] }),
+      newProfile('Code', { apps: ['code'], bindings: [{ ...hotkey, trigger: 'F2' }] }),
+    ];
+    render(App, { props: { native } });
+    const openCode = async () => {
+      await fireEvent.click(await screen.findByRole('tab', { name: /^Profiles/ }));
+      await fireEvent.click(await screen.findByRole('button', { name: /^Code/ }));
+      await fireEvent.click(screen.getByRole('button', { name: 'Show them in the Hotkeys tab' }));
+      return screen.findByText(/^These are the hotkeys of/);
+    };
+    const triggers = () =>
+      screen.getAllByLabelText<HTMLInputElement>('Key or shortcut').map(({ value }) => value);
+    expect(await openCode()).toHaveTextContent('These are the hotkeys of Code.');
+    await waitFor(() => expect(screen.getByRole('tab', { name: 'Hotkeys' })).toHaveFocus());
+    expect(triggers()).toEqual(['F2']);
+
+    // One more is for this profile, unless another one is chosen.
+    await fireEvent.click(screen.getByRole('button', { name: 'Add hotkey' }));
+    expect(triggers()).toEqual(['F2', '']);
+    await fireEvent.click(screen.getByRole('button', { name: 'Show those of every profile' }));
+    expect(triggers()).toEqual(['F1', 'F2', '']);
+    expect(screen.getByRole('heading', { name: 'Hotkeys' })).toHaveFocus();
+
+    // The tab by itself shows all of them.
+    await openCode();
+    await fireEvent.click(screen.getByRole('tab', { name: /^Profiles/ }));
+    await fireEvent.click(screen.getByRole('tab', { name: /^Hotkeys/ }));
+    await waitFor(() => expect(triggers()).toEqual(['F1', 'F2', '']));
   });
 
   it("reads the keyboard's own lighting again when profiles rest", async () => {

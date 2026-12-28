@@ -1,5 +1,5 @@
 <script lang="ts">
-  import type { Snippet } from 'svelte';
+  import { tick, type Snippet } from 'svelte';
   import Icon, { type IconName } from './common/Icon.svelte';
   import HotkeysTab from './hotkeys/HotkeysTab.svelte';
   import KeymapTab from './keymap/KeymapTab.svelte';
@@ -11,6 +11,7 @@
   import SettingsTab from './settings/SettingsTab.svelte';
   import type { Native } from '$lib/native';
   import type { DefinitionRegistry } from '$lib/definition/registry';
+  import type { Profile } from '$lib/profiles/model';
   import type { AppStore } from '$lib/state/app.svelte';
   import type { ConfirmStore } from '$lib/state/confirm.svelte';
   import type { KeyboardController } from '$lib/state/keyboard-controller.svelte';
@@ -82,7 +83,11 @@
         visible: ready && (controller.definition?.menus.length ?? 0) > 0,
       },
       { id: 'plugins', label: 'Plugins', visible: true },
-      { id: 'macros', label: 'Macros', visible: ready && (controller.info?.macroCount ?? 0) > 0 },
+      {
+        id: 'macros',
+        label: 'Keyboard macros',
+        visible: ready && (controller.info?.macroCount ?? 0) > 0,
+      },
       { id: 'hotkeys', label: 'Hotkeys', visible: profiles !== null },
       { id: 'profiles', label: 'Profiles', visible: profiles !== null },
       { id: 'tester', label: 'Key tester', visible: ready },
@@ -97,6 +102,20 @@
 
   // Kept while the keyboard is away, so its tab is back when the keyboard is.
   let active = $state<TabId>('keymap');
+  /** The profile whose hotkeys are shown; null for all of them. */
+  let hotkeysOf = $state.raw<Profile | null>(null);
+
+  function open(tab: TabId, profile: Profile | null = null) {
+    active = tab;
+    hotkeysOf = profile;
+  }
+
+  async function showHotkeys(profile: Profile) {
+    open('hotkeys', profile);
+    await tick();
+    // The button that was pressed is gone.
+    document.getElementById('tab-hotkeys')?.focus();
+  }
   const current = $derived(tabs.some((tab) => tab.id === active) ? active : tabs[0]!.id);
 
   function onKeydown(event: KeyboardEvent, index: number) {
@@ -105,7 +124,7 @@
     event.preventDefault();
     const next = tabs[(index + offset + tabs.length) % tabs.length];
     if (!next) return;
-    active = next.id;
+    open(next.id);
     document.getElementById(`tab-${next.id}`)?.focus();
   }
 </script>
@@ -120,7 +139,7 @@
       aria-selected={current === tab.id}
       aria-controls="panel-{tab.id}"
       tabindex={current === tab.id ? 0 : -1}
-      onclick={() => (active = tab.id)}
+      onclick={() => open(tab.id)}
       onkeydown={(event) => onKeydown(event, index)}
     >
       <Icon name={ICONS[tab.id]} size={17} />
@@ -151,9 +170,24 @@
   {:else if current === 'macros'}
     <MacrosTab {controller} {toasts} {confirm} />
   {:else if current === 'hotkeys' && profiles}
-    <HotkeysTab store={profiles} {plugins} {toasts} {confirm} {app} {controller} />
+    <HotkeysTab
+      store={profiles}
+      {plugins}
+      {toasts}
+      {confirm}
+      {app}
+      {controller}
+      bind:only={hotkeysOf}
+    />
   {:else if current === 'profiles' && profiles}
-    <ProfilesTab {controller} store={profiles} {plugins} {toasts} {confirm} />
+    <ProfilesTab
+      {controller}
+      store={profiles}
+      {plugins}
+      {toasts}
+      {confirm}
+      onhotkeys={showHotkeys}
+    />
   {:else if current === 'tester'}
     <KeyTesterTab {controller} typing={native} />
   {:else}

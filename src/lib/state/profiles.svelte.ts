@@ -84,7 +84,7 @@ export class ProfilesStore {
   private saved = $state('');
 
   readonly dirty = $derived(this.loaded && JSON.stringify(this.edited()) !== this.saved);
-  /** Which tabs show something that is not saved. Both show hotkeys. */
+  /** Which tabs show something that is not saved. */
   readonly unsaved = $derived.by(() => {
     if (!this.dirty) return { hotkeys: false, profiles: false };
     const [now, saved] = [this.edited(), JSON.parse(this.saved) as Edited];
@@ -93,13 +93,21 @@ export class ProfilesStore {
       profiles.flatMap(({ bindings }) => bindings),
       [macros, snippets, rules, tapTime],
     ];
+    const others = ({ profiles, screen }: Edited) => [
+      profiles.map((profile) => ({ ...profile, bindings: [] })),
+      screen,
+    ];
     return {
       hotkeys: !same(listed(now), listed(saved)),
-      profiles: !same([now.profiles, now.screen], [saved.profiles, saved.screen]),
+      profiles: !same(others(now), others(saved)),
     };
   });
   readonly current = $derived(this.profiles[this.selected] ?? null);
   readonly apps: InstalledApps;
+  /** The profiles that are at work, without the edits. */
+  readonly savedProfiles = $derived.by(() =>
+    this.saved ? (JSON.parse(this.saved) as Edited).profiles : [],
+  );
 
   constructor(private readonly native: ProfilesBackend) {
     this.apps = new InstalledApps(native);
@@ -239,8 +247,8 @@ export class ProfilesStore {
 
   /** The keys of every hotkey, as edited and as saved: neither is free for another. */
   get triggers(): string[] {
-    const saved = this.saved ? (JSON.parse(this.saved) as Edited).profiles : [];
-    return [...saved, ...this.profiles].flatMap(({ bindings }) => bindings.map((b) => b.trigger));
+    const all = [...this.savedProfiles, ...this.profiles];
+    return all.flatMap(({ bindings }) => bindings.map((binding) => binding.trigger));
   }
 
   /** Goes back to the lighting of the profile. */
@@ -269,6 +277,11 @@ export class ProfilesStore {
   async setPaused(paused: boolean): Promise<void> {
     await this.native.pauseProfiles(paused);
     if (this.status) this.status.paused = paused;
+  }
+
+  /** See `HotkeyTrial`, which asks again and again. */
+  tryHotkeys(profile: string | null): Promise<boolean> {
+    return this.native.tryHotkeys(profile);
   }
 
   /** Stays with a profile, whatever app is in front; null follows apps again. */

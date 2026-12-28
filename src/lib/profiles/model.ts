@@ -42,7 +42,7 @@ export interface Binding {
   enabled: boolean;
 }
 
-/** A macro in the library, which hotkeys play by its name. */
+/** A computer macro, which hotkeys play by its name. */
 export interface Macro {
   name: string;
   text: string;

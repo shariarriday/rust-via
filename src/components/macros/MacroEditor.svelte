@@ -103,8 +103,12 @@
   }
 </script>
 
+<p class="muted">
+  The keyboard keeps these and types them by itself, also on other computers and without this app.
+  Computer macros, in the Hotkeys tab, can do more, but only here while the app runs.
+</p>
 <div class="macros">
-  <nav class="list card" aria-label="Macros">
+  <nav class="list card" aria-label="Keyboard macros">
     {#each texts as text, index (index)}
       <button
         class="macro"

@@ -427,7 +427,7 @@ export class KeycodeCodec {
         items: customItems,
       },
       { id: 'lighting', label: 'Lighting', items: this.options.lighting ? group('lighting') : [] },
-      { id: 'macros', label: 'Macros', items: macroItems },
+      { id: 'macros', label: 'Keyboard macros', items: macroItems },
       { id: 'special', label: 'Special', items: group('special') },
       { id: 'extended', label: 'Extended', items: group('extended') },
     ];

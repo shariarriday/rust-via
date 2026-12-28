@@ -65,6 +65,14 @@ fn connect() -> Result<Box<dyn Access>> {
     Ok(Box::new(x11))
 }
 
+/// Whether the clipboard can be used. What is in it is neither read nor changed.
+pub fn clipboard_in_reach() -> Result<()> {
+    match on_wayland() && wayland::works() {
+        true => Ok(()),
+        false => x11::in_reach().context("cannot get at the clipboard"),
+    }
+}
+
 #[derive(Default)]
 pub struct Clipboard(Option<Box<dyn Access>>);
 

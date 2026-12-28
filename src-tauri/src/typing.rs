@@ -17,6 +17,8 @@ use crate::{lock, store};
 
 /// Nobody presses a key again this soon after letting go of it.
 const CHATTER: Duration = Duration::from_millis(25);
+/// How long a key that presses a button may come before what the button does.
+const JUST_BEFORE: Duration = Duration::from_secs(1);
 /// Rare enough for a disk, and little is lost when the computer crashes.
 const SAVE: Duration = Duration::from_secs(60);
 
@@ -39,15 +41,21 @@ pub struct Counts {
 pub struct Typing {
     counts: Counts,
     let_go: HashMap<Key, Instant>,
+    /// When any key last went down.
+    last: Option<Instant>,
 }
 
 impl Typing {
-    #[cfg(any(target_os = "linux", test))]
+    /// Whether a key went down since the user asked, or just before: Space or Enter may be
+    /// what pressed the button. Tells that keys arrive at all.
+    pub fn has_come_since(&self, asked: Instant) -> bool {
+        self.last.is_some_and(|last| last + JUST_BEFORE >= asked)
+    }
+
     pub fn is_on(&self) -> bool {
         self.counts.enabled
     }
 
-    #[cfg(any(target_os = "linux", test))]
     pub fn fixes(&self) -> bool {
         self.counts.fix
     }
@@ -65,6 +73,9 @@ impl Typing {
     /// Notes a key going down or up. Repeats of a held key are not presses. Says
     /// whether it is a second press that nobody made, and should go nowhere.
     pub fn note(&mut self, key: Key, down: bool, now: Instant) -> bool {
+        if down {
+            self.last = Some(now);
+        }
         let Counts { enabled, fix, .. } = self.counts;
         if !enabled && !fix {
             return false;
@@ -182,9 +193,13 @@ mod tests {
         let press = |engine: &mut Engine, down, ms| {
             engine.on_key(key, down, start + Duration::from_millis(ms));
         };
+        assert!(!engine.typing.has_come_since(start));
         press(&mut engine, true, 0);
         press(&mut engine, false, 50);
         assert_eq!(engine.typing.counts, Counts::default(), "off");
+        let came = |ms| (engine.typing).has_come_since(start + Duration::from_millis(ms));
+        assert!(came(0) && came(1000), "it may have pressed the button");
+        assert!(!came(1001));
 
         engine.typing.counts.enabled = true;
         for (down, ms) in [

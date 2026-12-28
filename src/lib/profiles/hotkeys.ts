@@ -66,6 +66,15 @@ export const describeHotkeys = (bindings: readonly Binding[], to: References, be
 export const aloneIn = (profiles: readonly Profile[]): readonly Profile[] =>
   profiles.filter(({ onlyOwnHotkeys, apps }) => onlyOwnHotkeys && apps.length > 0);
 
+/** How many there are, such as `3 hotkeys, 1 of them turned off`. */
+export function countHotkeys(bindings: readonly Binding[]): string {
+  const off = bindings.filter(({ enabled }) => !enabled).length;
+  if (!bindings.length) return 'No hotkeys of its own.';
+  const all = bindings.length === 1 ? 'One hotkey' : `${bindings.length} hotkeys`;
+  if (!off) return `${all}.`;
+  return off === bindings.length ? `${all}, turned off.` : `${all}, ${off} of them turned off.`;
+}
+
 /** The hotkeys that work in a profile: its own, and the default ones it does not replace. */
 export function hotkeysNow(profiles: readonly Profile[], name: string | null): Binding[] {
   const used = (profile?: Profile) => profile?.bindings.filter(({ enabled }) => enabled) ?? [];
@@ -102,6 +111,22 @@ function clash(binding: Binding, others: readonly Binding[]): string | null {
   if (held && others.some((other) => actsAtOnce(other) && sameKeys(other.trigger) === held))
     return `${held.toUpperCase()} is "Pressed" in this profile, so it cannot be held for another key`;
   return null;
+}
+
+/** The keys of hotkeys that are not as they were saved: new, changed and removed ones. */
+export function unsavedKeys(now: readonly Profile[], saved: readonly Profile[]): string[] {
+  const list = (profiles: readonly Profile[]) =>
+    profiles.flatMap(({ apps, titleWords, bindings }) =>
+      bindings.map((binding) => ({
+        keys: binding.trigger || 'one without keys',
+        all: JSON.stringify([apps, titleWords, binding]),
+      })),
+    );
+  const without = (some: ReturnType<typeof list>, others: ReturnType<typeof list>) =>
+    some.filter(({ all }) => !others.some((other) => other.all === all));
+  const [mine, theirs] = [list(now), list(saved)];
+  const differ = [...without(mine, theirs), ...without(theirs, mine)];
+  return [...new Set(differ.map(({ keys }) => keys))];
 }
 
 /** Every hotkey of every profile, and which of them get in each other's way. */

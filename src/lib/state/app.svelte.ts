@@ -1,4 +1,4 @@
-import type { AppBackend, LabelStatus, Page } from '$lib/app/model';
+import type { AppBackend, CheckLine, LabelStatus, Page } from '$lib/app/model';
 import type { LegendsStore } from './legends.svelte';
 import type { ConfirmStore } from './confirm.svelte';
 import type { KeyboardController } from './keyboard-controller.svelte';
@@ -71,6 +71,10 @@ export class AppStore {
 
   open = (page: Page): Promise<void> =>
     this.attempt('Could not open the browser', () => this.deps.native.openPage(page));
+
+  checkEverything(again: boolean): Promise<CheckLine[]> {
+    return this.deps.native.checkEverything(again);
+  }
 
   problemReport(): Promise<string> {
     return this.deps.native.problemReport();

@@ -19,7 +19,7 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     KEYEVENTF_SCANCODE, KEYEVENTF_UNICODE, SendInput,
 };
 
-use super::{Area, Display};
+use super::{Area, Display, note_typed};
 use crate::color::Rgb;
 use crate::engine::Press;
 use crate::keys::{self, Key};
@@ -40,9 +40,9 @@ pub use activity::Watcher;
 pub use alerts::Alerts;
 pub use apps::{Start, launch, listed_apps};
 pub use audio::Recording;
-pub use clipboard::{Clipboard, Contents};
+pub use clipboard::{Clipboard, Contents, clipboard_in_reach};
 pub use desktop::{Foreground, app_in_front, can_raise, place_window, raise, start};
-pub use hook::watch_keys;
+pub use hook::{can_watch_keys, watch_keys, watches_keys};
 pub use language::{Languages, caps_lock, composes, layouts, legends, use_layout, writing};
 pub use power::{Awake, power};
 pub use presence::{Presence, clock};
@@ -155,13 +155,14 @@ fn input(scan: u16, flags: u32) -> INPUT {
 
 fn send(inputs: &[INPUT]) {
     // SAFETY: the pointer and count describe `inputs`.
-    unsafe {
+    let sent = unsafe {
         SendInput(
             inputs.len() as u32,
             inputs.as_ptr(),
             mem::size_of::<INPUT>() as i32,
         )
     };
+    note_typed(Some(sent as usize == inputs.len()));
 }
 
 /// `MONITORINFOF_PRIMARY`: the display holding the taskbar and the start of the desktop.

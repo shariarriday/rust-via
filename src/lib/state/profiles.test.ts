@@ -41,7 +41,13 @@ describe('ProfilesStore', () => {
     expect(store.unsaved).toEqual({ hotkeys: false, profiles: true });
     store.addBinding();
     expect(store.unsaved).toEqual({ hotkeys: true, profiles: true });
+    expect(store.savedProfiles.map(({ name }) => name)).toEqual(['Default']);
     await store.save();
+    expect(store.savedProfiles.map(({ name }) => name)).toEqual(['Default', 'firefox']);
+    // The Profiles tab does not show hotkeys.
+    store.addBinding();
+    expect(store.unsaved).toEqual({ hotkeys: true, profiles: false });
+    store.revert();
     expect(store.unsaved).toEqual({ hotkeys: false, profiles: false });
   });
 

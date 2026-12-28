@@ -16,6 +16,7 @@ use crate::platform::{self, Clipboard, Contents, Output};
 use crate::profiles::app_id;
 use crate::retype;
 use crate::text::Change;
+use crate::trial::Trial;
 
 /// How long an app may take to copy, and how often to look whether it has.
 const COPIES: Duration = Duration::from_secs(1);
@@ -343,6 +344,16 @@ pub struct Writer {
     pub clipboard: Lender,
     /// The last time some text was to be changed, none was selected.
     pub found_none: Arc<AtomicBool>,
+    /// Whether hotkeys are tried out in this app's own window.
+    pub trial: Arc<Mutex<Trial>>,
+}
+
+/// The app in front as far as the engine knows. While hotkeys are tried out it is told of
+/// another one, which does not get the keys.
+fn last_app(engine: &Mutex<Engine>, trial: &Mutex<Trial>) -> Option<String> {
+    let engine = lock(engine);
+    let app = engine.app_in_front().filter(|_| !lock(trial).is_on());
+    app.map(str::to_owned)
 }
 
 impl Writer {
@@ -352,6 +363,7 @@ impl Writer {
             engine,
             clipboard: Lender::default(),
             found_none: Arc::default(),
+            trial: Arc::default(),
         }
     }
 
@@ -424,8 +436,7 @@ impl Writer {
     ) -> Result<bool> {
         self.output.check()?;
         // The engine learns of another app a moment late, when the keys would go to it.
-        let app = platform::app_in_front()
-            .or_else(|| lock(&self.engine).app_in_front().map(str::to_owned));
+        let app = platform::app_in_front().or_else(|| last_app(&self.engine, &self.trial));
         let shortcuts = Shortcuts::of(app.as_deref());
         if shortcuts == Shortcuts::None {
             bail!(
@@ -457,6 +468,17 @@ impl Writer {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn takes_no_other_app_for_its_own_window() {
+        let (engine, trial) = (Mutex::<Engine>::default(), Mutex::<Trial>::default());
+        lock(&engine).set_app(Some("konsole".into()));
+        assert_eq!(last_app(&engine, &trial).as_deref(), Some("konsole"));
+        lock(&trial).ask("Terminal", Instant::now());
+        assert_eq!(last_app(&engine, &trial), None);
+        lock(&trial).end();
+        assert_eq!(last_app(&engine, &trial).as_deref(), Some("konsole"));
+    }
 
     /// What a clipboard holds: text, perhaps with formatting, or something else.
     #[derive(Debug, Clone, PartialEq)]

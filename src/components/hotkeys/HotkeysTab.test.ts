@@ -33,7 +33,7 @@ async function setup(prepare: (native: FakeNative) => void = () => {}) {
 }
 
 const hotkeys = () => within(screen.getByRole('region', { name: 'Hotkeys' }));
-const macros = () => within(screen.getByRole('region', { name: 'Macro library' }));
+const macros = () => within(screen.getByRole('region', { name: 'Computer macros' }));
 const automations = () => within(screen.getByRole('region', { name: 'Automations' }));
 
 describe('HotkeysTab', () => {
@@ -130,6 +130,26 @@ describe('HotkeysTab', () => {
         { trigger: 'LGUI', action: 'nothing', value: '', when: 'press', enabled: true },
       ]),
     );
+  });
+
+  it('records a shortcut, unless Esc cancels', async () => {
+    const { native, save } = await setup();
+    const trigger = hotkeys().getAllByLabelText('Key or shortcut')[0]!;
+    const record = () =>
+      fireEvent.click(screen.getAllByRole('button', { name: /^Record key/ })[0]!);
+    await record();
+    expect(trigger).toHaveAttribute('placeholder', 'Press keys…');
+    await fireEvent.keyDown(trigger, { key: 'Escape', code: 'Escape' });
+    expect(trigger).toHaveValue('F1');
+    expect(trigger).not.toHaveAttribute('placeholder', 'Press keys…');
+    await record();
+    await fireEvent.keyDown(trigger, { code: 'ShiftLeft', shiftKey: true });
+    await fireEvent.keyDown(trigger, { code: 'KeyM', ctrlKey: true, shiftKey: true });
+    await fireEvent.keyUp(trigger, { code: 'KeyM', ctrlKey: true, shiftKey: true });
+    await fireEvent.keyDown(trigger, { code: 'KeyX' });
+    expect(trigger).toHaveValue('Ctrl+Shift+M');
+    await save();
+    expect(native.profiles.profiles[0]?.bindings[0]?.trigger).toBe('Ctrl+Shift+M');
   });
 
   it('records a key that is held for another one', async () => {
@@ -361,7 +381,7 @@ describe('HotkeysTab', () => {
     await fireEvent.click(macros().getByRole('button', { name: 'Delete Greeting' }));
     expect(confirm.current?.message).toContain('Played by 1 hotkey.');
     confirm.answer(true);
-    expect(await macros().findByText(/No macros yet/)).toBeInTheDocument();
+    expect(await macros().findByText(/No computer macros yet/)).toBeInTheDocument();
     expect(hotkeys().getByText('Greeting (missing)')).toBeInTheDocument();
   });
 
@@ -498,7 +518,7 @@ describe('HotkeysTab', () => {
 
     await fireEvent.click(macros().getByRole('button', { name: 'Add action to Greeting' }));
     const offered = within(macros().getByLabelText('Action')).getAllByRole('option');
-    expect(offered.map(({ textContent }) => textContent)).not.toContain('Play saved macro');
+    expect(offered.map(({ textContent }) => textContent)).not.toContain('Play computer macro');
   });
 
   it('counts and renames the automations that play a macro', async () => {

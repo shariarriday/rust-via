@@ -214,6 +214,9 @@ pub fn use_sound_output(output: &SoundOutput) -> Result<()> {
     pactl(&["set-default-sink", &output.id]).map(drop)
 }
 
+/// What the sound server plays to when there is no device. Nobody hears it.
+const STAND_IN: &str = "auto_null";
+
 /// Each device in the list begins with its name, and its description follows.
 fn outputs(sinks: &str, current: &str) -> Vec<SoundOutput> {
     let after = |label| {
@@ -222,6 +225,7 @@ fn outputs(sinks: &str, current: &str) -> Vec<SoundOutput> {
             .filter_map(move |line| line.trim().strip_prefix(label))
     };
     let described = after("Name: ").zip(after("Description: "));
+    let described = described.filter(|(id, _)| *id != STAND_IN);
     let output = |(id, name): (&str, &str)| SoundOutput {
         id: id.into(),
         name: name.into(),
@@ -316,6 +320,9 @@ mod tests {
         let names: Vec<_> = found.iter().map(|o| (o.name.as_str(), o.current)).collect();
         assert_eq!(names, [("Speakers", false), ("My headset", true)]);
         assert_eq!(found[1].id, "bluez.headset");
+
+        let nothing = "Sink #1\n\tName: auto_null\n\tDescription: Dummy Output\n";
+        assert!(outputs(nothing, "auto_null").is_empty());
     }
 
     #[test]

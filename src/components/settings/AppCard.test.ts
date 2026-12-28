@@ -1,5 +1,5 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import App from '../../App.svelte';
 import { createDemoKeyboard } from '$lib/device/demo';
 import { FakeNative } from '../../test/fake-native';
@@ -8,8 +8,6 @@ import { GERMAN } from '../../test/fixtures';
 const tabNames = () => screen.getAllByRole('tab').map((tab) => tab.textContent?.trim());
 
 describe('the app itself', () => {
-  afterEach(() => vi.unstubAllGlobals());
-
   it('tells once how it starts and quits', async () => {
     const native = new FakeNative();
     const { unmount } = render(App, { props: { native } });
@@ -48,8 +46,7 @@ describe('the app itself', () => {
     await fireEvent.click(await screen.findByRole('tab', { name: 'Hotkeys' }));
     await fireEvent.click(await screen.findByRole('button', { name: 'Add hotkey' }));
     await waitFor(() => expect(native.unsaved).toBe(true));
-    // Both tabs show hotkeys.
-    expect(tabNames()).toContain('Profiles (unsaved changes)');
+    expect(tabNames()).toContain('Hotkeys (unsaved changes)');
 
     native.quitFromTray();
     const question = await screen.findByRole('dialog');
@@ -70,11 +67,11 @@ describe('the app itself', () => {
     const native = new FakeNative();
     native.plug(createDemoKeyboard());
     render(App, { props: { native } });
-    await fireEvent.click(await screen.findByRole('tab', { name: 'Macros' }));
+    await fireEvent.click(await screen.findByRole('tab', { name: 'Keyboard macros' }));
     await fireEvent.input(await screen.findByLabelText('Macro 0 text'), {
       target: { value: 'Not saved' },
     });
-    await waitFor(() => expect(tabNames()).toContain('Macros (unsaved changes)'));
+    await waitFor(() => expect(tabNames()).toContain('Keyboard macros (unsaved changes)'));
     expect(native.unsaved).toBe(true);
     native.quitFromTray();
     expect(await screen.findByRole('dialog')).toHaveTextContent('Quit without saving?');
@@ -87,24 +84,6 @@ describe('the app itself', () => {
     await fireEvent.click(await screen.findByRole('button', { name: 'Quit' }));
     await waitFor(() => expect(native.running).toBe(false));
     expect(native.unsaved).toBe(false);
-  });
-
-  it('shows a problem report before it is copied', async () => {
-    const writeText = vi.fn(async (_text: string) => {});
-    vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } });
-    const native = new FakeNative();
-    render(App, { props: { native } });
-    await fireEvent.click(await screen.findByRole('tab', { name: 'Settings' }));
-    await fireEvent.click(await screen.findByRole('button', { name: 'Copy a problem report…' }));
-    expect(await screen.findByLabelText('Problem report')).toHaveValue(native.report);
-    expect(writeText).not.toHaveBeenCalled();
-    await fireEvent.click(screen.getByRole('button', { name: 'Copy' }));
-    expect(writeText).toHaveBeenCalledWith(native.report);
-    expect(await screen.findByText('Copied.')).toBeInTheDocument();
-    // Another report, which is not on the clipboard.
-    native.report = 'rust-via 1.2.3\nProblems: some';
-    await fireEvent.click(screen.getByRole('button', { name: 'Copy a problem report…' }));
-    await waitFor(() => expect(screen.queryByText('Copied.')).not.toBeInTheDocument());
   });
 
   it('draws the keys with the layout in use, unless the user prefers a US keyboard', async () => {

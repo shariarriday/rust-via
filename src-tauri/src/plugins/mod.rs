@@ -33,7 +33,7 @@ use crate::keys::Key;
 use crate::lighting::{Marks, Meter, Paint};
 use crate::listening::Listening;
 use fields::Field;
-pub use host::{Folder, Host, Status};
+pub use host::{Brief, Folder, Host, Status};
 
 /// Every built-in plugin, most important first: when several want the same
 /// lights, the first one with something to show gets them. So those that show

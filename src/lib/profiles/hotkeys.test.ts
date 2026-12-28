@@ -1,5 +1,14 @@
 import { describe, expect, it } from 'vitest';
-import { aloneIn, hotkeysNow, keyOf, listHotkeys, ordinaryKeys, sameKeys } from './hotkeys';
+import {
+  aloneIn,
+  countHotkeys,
+  hotkeysNow,
+  keyOf,
+  listHotkeys,
+  ordinaryKeys,
+  sameKeys,
+  unsavedKeys,
+} from './hotkeys';
 import type { Binding, Profile } from './model';
 import { newProfile } from '../../test/fake-native';
 
@@ -47,6 +56,29 @@ describe('hotkeys', () => {
     );
     caps.bindings[1]!.when = 'tap';
     expect(notes()).toEqual([null, null, null, null]);
+  });
+
+  it('names the ones that are not as they were saved', () => {
+    const saved = [profile('Default', [], 'F1', 'F2', 'F3'), profile('Code', ['code'], 'F4')];
+    const now = structuredClone(saved);
+    expect(unsavedKeys(now, saved)).toEqual([]);
+    now[0]!.name = 'Everywhere';
+    now[0]!.bindings[0]!.value = 'y';
+    now[0]!.bindings.splice(1, 1);
+    now[0]!.bindings.push(...profile('', [], 'F5', '').bindings);
+    expect(unsavedKeys(now, saved)).toEqual(['F1', 'F5', 'one without keys', 'F2']);
+    // The same keys do something else in another app.
+    now[1]!.apps = ['vim'];
+    expect(unsavedKeys(now, saved)).toContain('F4');
+  });
+
+  it('counts the ones of a profile', () => {
+    const { bindings } = profile('Code', [], 'F1', 'F2', 'F3');
+    expect(countHotkeys([])).toBe('No hotkeys of its own.');
+    expect(countHotkeys(bindings.slice(1))).toBe('2 hotkeys.');
+    bindings[0]!.enabled = false;
+    expect(countHotkeys(bindings)).toBe('3 hotkeys, 1 of them turned off.');
+    expect(countHotkeys(bindings.slice(0, 1))).toBe('One hotkey, turned off.');
   });
 
   it('knows which ones work in a profile', () => {

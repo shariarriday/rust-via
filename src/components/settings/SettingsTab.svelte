@@ -3,6 +3,7 @@
   import FileButton from '../common/FileButton.svelte';
   import AppCard from './AppCard.svelte';
   import BackupCard from './BackupCard.svelte';
+  import CheckCard from './CheckCard.svelte';
   import RestorePointsCard from './RestorePointsCard.svelte';
   import { Task } from './task.svelte';
   import type { Cause } from '$lib/backup/history';
@@ -103,7 +104,7 @@
   async function resetKeymap() {
     const ok = await confirm.ask({
       title: 'Reset the keymap?',
-      message: `Every layer goes back to the firmware default. Macros and lighting are kept. ${wayBack()}`,
+      message: `Every layer goes back to the firmware default. Keyboard macros and lighting are kept. ${wayBack()}`,
       confirmLabel: 'Reset keymap',
       danger: true,
     });
@@ -119,7 +120,7 @@
     const lighting = await showsOwnLighting(context).catch(() => true);
     const ok = await confirm.ask({
       title: 'Factory reset?',
-      message: `This erases the keymap, macros and lighting stored on the keyboard and restores the firmware defaults. ${wayBack(lighting)}`,
+      message: `This erases the keymap, keyboard macros and lighting stored on the keyboard and restores the firmware defaults. ${wayBack(lighting)}`,
       confirmLabel: 'Factory reset',
       danger: true,
     });
@@ -158,7 +159,7 @@
         {/if}
         <dt>Layers</dt>
         <dd>{info.layerCount}</dd>
-        <dt>Macros</dt>
+        <dt>Keyboard macros</dt>
         <dd>{info.macroCount} ({info.macroBufferSize} bytes)</dd>
         <dt>Definition</dt>
         <dd>{controller.definitionSource === 'user' ? 'Loaded by you' : 'Built in'}</dd>
@@ -195,7 +196,10 @@
     {/if}
   {/if}
 
-  {#if app}<AppCard {app} {task} />{/if}
+  {#if app}
+    <AppCard {app} {task} />
+    <CheckCard {app} {task} />
+  {/if}
   {#if controller.ready || native}<BackupCard {context} {task} {locked} />{/if}
   {#if restorePoints}<RestorePointsCard store={restorePoints} {context} {task} {locked} />{/if}
 

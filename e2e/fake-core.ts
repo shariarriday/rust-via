@@ -88,7 +88,8 @@ export const ANSWERS = {
   about: { version: '1.2.3', startsAtLogin: true },
   labels: { on: true, takesFocus: false },
   key_legends: null,
-  problem_report: 'rust-via 1.2.3\nSystem: Fedora Linux 43 (x86_64)\nProblems: none',
+  check_everything: [],
+  problem_report: 'rust-via 1.2.3\nSystem: Fedora Linux 43 (x86_64)\nOther problems: none',
   screen_displays: [],
   installed_apps: [
     { name: 'Calculator', program: 'CalculatorApp.exe', switches: true },
@@ -102,7 +103,10 @@ export const ANSWERS = {
   keyboard_layouts: ['English (US)', 'Russian'],
 };
 
-/** Stands in for the core, with other answers if given. Its keyboard has keys, and no more than that. */
+/**
+ * Stands in for the core, with other answers if given. Its keyboard has keys, and no more than
+ * that. In the page, `answers` can be changed; `saved` and `tried` hold what it was sent.
+ */
 export async function withCore(page: Page, change: Record<string, unknown> = {}) {
   await page.addInitScript(
     (answers: Record<string, unknown>) => {
@@ -123,15 +127,19 @@ export async function withCore(page: Page, change: Record<string, unknown> = {})
         return [0x12, high, low, size, ...Array.from({ length: size }, (_, i) => byte(start + i))];
       };
       const saved: unknown[] = [];
+      const tried: unknown[] = [];
       Object.assign(window, {
+        answers,
         saved,
         keys,
+        tried,
         isTauri: true,
         __TAURI_INTERNALS__: {
           transformCallback: () => 1,
           invoke: async (command: string, args: Record<string, never>) => {
             if (command === 'via_request') return via(args.command);
             if (command === 'save_profiles') saved.push(args.config);
+            if (command === 'try_hotkeys') return tried.push(args.profile) && args.profile !== null;
             return answers[command] ?? null;
           },
         },

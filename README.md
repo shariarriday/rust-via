@@ -56,6 +56,9 @@ definition. It is not affiliated with the VIA project.
   open or type before you agree, and its commands come in switched off.
 - **Finds and checks hotkeys:** press a key to see what it does in every profile, or that it is free. The
   Hotkeys tab also points out hotkeys that can never work, or that hide something you may need.
+- **Does everything work here?** Settings checks each part that the app relies on, and says what to do where one
+  does not work.
+- **Try them at once:** a box in the Hotkeys tab lets saved hotkeys work there, without leaving the window.
 - **Says what it did:** after a hotkey, a few words on the screen say what came of it, such as _Volume 40%_,
   or why it failed.
 - **Always ready:** the app lives in the tray and starts at login, so all of this keeps working with
@@ -105,7 +108,7 @@ _double-tapped_: Caps Lock can be Esc when tapped and Ctrl when held. The action
 | Act as key              | A key name                                                                                                                       | `ESC`               |
 | Type macro              | Text and keys, in the same syntax as keyboard macros                                                                             | `Hi{KC_ENT}`        |
 | Run command             | A command line (run by `cmd` on Windows, `sh` on Linux)                                                                          | `calc`              |
-| Play saved macro        | A macro from the library in the **Hotkeys** tab                                                                                  | `Greeting`          |
+| Play computer macro     | One of the macros in the **Hotkeys** tab                                                                                         | `Greeting`          |
 | Open or focus app       | An app by its name, a program or a link: brings its window to the front, or starts it; pressed again, goes on to its next window | `Word`              |
 | Set the volume          | Louder, quieter, an exact value, or mute                                                                                         | `Louder by 5%`      |
 | Switch sound output     | A device, or the next one. Calls keep theirs                                                                                     | `Headset`           |
@@ -122,8 +125,8 @@ Macro syntax: plain text is typed, `{KC_ENT}` taps a key, `{KC_LCTL,KC_C}` press
 `{+KC_LSFT}` and `{-KC_LSFT}` hold and release a key, and `{250}` waits 250 ms. `{date}`, `{time}`
 and `{clipboard}` type what they are at that moment.
 
-The **Hotkeys** tab lists the hotkeys of every profile in one place, points out clashes, and keeps a
-library of macros that you can record and use in several profiles.
+The **Hotkeys** tab lists the hotkeys of every profile in one place, points out clashes, and has the
+_Computer macros_ that you can record and use in several profiles.
 
 **Text shortcuts,** in the same tab, work while you type: `;mail` turns into your address, or `;now`
 into the date and time. Begin them with a symbol, so that no normal word sets one off. To notice them,
@@ -149,7 +152,7 @@ keyboard.
 Profiles rest while the rust-via window is in front: keys pass unchanged and the keyboard shows its
 own lighting, so you can record keys and change lighting safely. Pause profiles from the tray menu
 or the Profiles tab. Problems, such as missing access to the keyboard, show in the Profiles tab. To ask
-for help, copy a problem report under Settings, _App_: it leaves out whatever you typed or named.
+for help, copy a problem report under Settings, _Does everything work here?_: it leaves out whatever you typed or named.
 Profiles are stored in `profiles.json`:
 
 - **Windows:** `%APPDATA%\io.github.rustvia\`

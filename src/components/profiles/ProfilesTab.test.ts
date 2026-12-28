@@ -28,10 +28,11 @@ async function setup(prepare: (native: FakeNative) => void = () => {}, keyboard 
   await store.load();
   const plugins = new PluginsStore(native);
   await plugins.refresh();
-  render(ProfilesTab, { props: { controller, store, plugins, toasts, confirm } });
+  const onhotkeys = vi.fn();
+  render(ProfilesTab, { props: { controller, store, plugins, toasts, confirm, onhotkeys } });
   const toast = () => toasts.items.at(-1)?.message;
   await screen.findByRole('navigation', { name: 'Profiles' });
-  return { native, toast, confirm };
+  return { native, toast, confirm, onhotkeys };
 }
 
 const saveButton = () => screen.getByRole('button', { name: 'Save changes' });
@@ -133,7 +134,7 @@ describe('ProfilesTab', () => {
     expect(native.profiles.paused).toBe(false);
   });
 
-  it('creates an app profile with a recorded shortcut and saves it', async () => {
+  it('creates an app profile and saves it', async () => {
     const { native, toast } = await setup();
     expect(saveButton()).toBeDisabled();
 
@@ -145,33 +146,10 @@ describe('ProfilesTab', () => {
     await fireEvent.click(screen.getByRole('button', { name: 'Add app' }));
     await fireEvent.click(screen.getByRole('button', { name: 'Remove firefox' }));
 
-    await fireEvent.click(screen.getByRole('button', { name: 'Add key' }));
-    await fireEvent.click(screen.getByRole('button', { name: 'Record key 1' }));
-    const trigger = screen.getByLabelText('Key or shortcut');
-    expect(trigger).toHaveAttribute('placeholder', 'Press keys…');
-    await fireEvent.keyDown(trigger, { key: 'Escape', code: 'Escape' });
-    expect(trigger).toHaveValue('');
-    expect(trigger).not.toHaveAttribute('placeholder', 'Press keys…');
-    await fireEvent.click(screen.getByRole('button', { name: 'Record key 1' }));
-    await fireEvent.keyDown(trigger, { code: 'ShiftLeft', shiftKey: true });
-    await fireEvent.keyDown(trigger, { code: 'KeyM', ctrlKey: true, shiftKey: true });
-    await fireEvent.keyUp(trigger, { code: 'KeyM', ctrlKey: true, shiftKey: true });
-    await fireEvent.keyDown(trigger, { code: 'KeyX' });
-    expect(trigger).toHaveValue('Ctrl+Shift+M');
-    await fireEvent.input(screen.getByLabelText('Action value'), {
-      target: { value: 'Hello{KC_ENT}' },
-    });
-
     expect(screen.getByText('Unsaved changes')).toBeInTheDocument();
     await fireEvent.click(saveButton());
     await waitFor(() => expect(toast()).toBe('Changes saved.'));
-    const binding = { trigger: 'Ctrl+Shift+M', action: 'macro', value: 'Hello{KC_ENT}' } as const;
-    expect(native.profiles.profiles[1]).toEqual(
-      newProfile('firefox', {
-        apps: ['Code.exe'],
-        bindings: [{ ...binding, when: 'press', enabled: true }],
-      }),
-    );
+    expect(native.profiles.profiles[1]).toEqual(newProfile('firefox', { apps: ['Code.exe'] }));
     expect(saveButton()).toBeDisabled();
   });
 
@@ -212,6 +190,23 @@ describe('ProfilesTab', () => {
     );
   });
 
+  it('counts the hotkeys of a profile and leads to them', async () => {
+    const { onhotkeys } = await setup((native) => {
+      const hotkey = { action: 'run', value: 'calc', when: 'press' } as const;
+      native.profiles.profiles[0]!.bindings = [
+        { ...hotkey, trigger: 'F1', enabled: true },
+        { ...hotkey, trigger: 'F2', enabled: false },
+      ];
+    });
+    expect(screen.getByText('2 hotkeys, 1 of them turned off.')).toBeInTheDocument();
+    await fireEvent.click(screen.getByRole('button', { name: 'Show them in the Hotkeys tab' }));
+    expect(onhotkeys).toHaveBeenLastCalledWith(expect.objectContaining({ name: 'Default' }));
+    await fireEvent.click(screen.getByRole('button', { name: 'New profile' }));
+    expect(screen.getByText('No hotkeys of its own.')).toBeInTheDocument();
+    await fireEvent.click(screen.getByRole('button', { name: 'Add some in the Hotkeys tab' }));
+    expect(onhotkeys).toHaveBeenLastCalledWith(expect.objectContaining({ name: 'New profile' }));
+  });
+
   it('has a profile for one website', async () => {
     const { native, toast } = await setup((native) => {
       native.profiles.profiles.push(newProfile('Web', { apps: ['firefox'] }));
@@ -246,16 +241,12 @@ describe('ProfilesTab', () => {
     const { native, toast } = await setup();
     await fireEvent.click(screen.getByRole('button', { name: 'New profile' }));
     expect(screen.getByText(/only one profile can have none/)).toBeInTheDocument();
-    await fireEvent.click(screen.getByRole('button', { name: 'Add key' }));
-    await fireEvent.change(screen.getByLabelText('Action'), { target: { value: 'run' } });
     native.rejectSave = 'profile "New profile": the command is empty';
     await fireEvent.click(saveButton());
     await waitFor(() =>
       expect(toast()).toBe('Could not save: profile "New profile": the command is empty'),
     );
 
-    await fireEvent.click(screen.getByRole('button', { name: 'Remove key' }));
-    expect(screen.getByText('No keys changed.')).toBeInTheDocument();
     await fireEvent.click(screen.getByRole('button', { name: 'Revert' }));
     expect(screen.getByLabelText('Name')).toHaveValue('Default');
     expect(
@@ -324,7 +315,6 @@ describe('ProfilesTab', () => {
       native.profiles.macros = [{ name: 'Back', text: '{do profile Default on}' }];
     });
     await fireEvent.input(screen.getByLabelText('Name'), { target: { value: 'Everywhere' } });
-    expect(screen.getByLabelText('Action value')).toHaveValue('Everywhere');
     await fireEvent.click(saveButton());
     await waitFor(() => expect(native.profiles.profiles[0]?.bindings[0]?.value).toBe('Everywhere'));
     expect(native.profiles.macros[0]?.text).toBe('{do profile Everywhere on}');

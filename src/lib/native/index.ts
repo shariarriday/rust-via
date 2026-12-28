@@ -54,6 +54,11 @@ export interface ProfilesBackend {
   /** Checks and saves profiles; rejects with a message naming what is wrong. */
   saveProfiles(config: ProfilesConfig): Promise<void>;
   pauseProfiles(paused: boolean): Promise<void>;
+  /**
+   * Lets the saved hotkeys work in this window for a second longer, as in the app of a profile;
+   * null has them rest at once. Resolves to whether they work.
+   */
+  tryHotkeys(profile: string | null): Promise<boolean>;
   /** The user has read what happened to the profiles. */
   dismissProfilesNotice(): Promise<void>;
   profilesStatus(): Promise<ProfilesStatus>;
@@ -111,6 +116,7 @@ export function tauriNative(): Native | null {
     getProfiles: () => invoke('get_profiles'),
     saveProfiles: (config) => invoke('save_profiles', { config }),
     pauseProfiles: (paused) => invoke('pause_profiles', { paused }),
+    tryHotkeys: (profile) => invoke('try_hotkeys', { profile }),
     dismissProfilesNotice: () => invoke('dismiss_profiles_notice'),
     profilesStatus: () => invoke('profiles_status'),
     onProfilesStatus: on<ProfilesStatus>('profiles-status'),
@@ -150,6 +156,7 @@ export function tauriNative(): Native | null {
     labels: () => invoke<LabelStatus>('labels'),
     turnLabels: (on) => invoke('turn_labels', { on }),
     keyLegends: () => invoke<Legends | null>('key_legends'),
+    checkEverything: (again) => invoke('check_everything', { again }),
     problemReport: () => invoke('problem_report'),
     openPage: (page) => invoke('open_page', { page }),
     noteUnsaved: (unsaved) => invoke('note_unsaved', { unsaved }),

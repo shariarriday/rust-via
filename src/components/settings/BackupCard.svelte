@@ -37,12 +37,12 @@
   <h2>Backup</h2>
   <p class="muted">
     {#if controller.ready}
-      Save the keymap, macros and lighting to a file{native
+      Save the keymap, keyboard macros and lighting to a file{native
         ? ', with your profiles, hotkeys and plugin settings,'
         : ''} or restore them from one. Backups use QMK keycode names, so they stay readable.
     {:else}
       Save your profiles, hotkeys and plugin settings to a file, or restore them from one. With a
-      keyboard connected, a backup holds its keymap, macros and lighting too.
+      keyboard connected, a backup holds its keymap, keyboard macros and lighting too.
     {/if}
   </p>
   {#if locked}

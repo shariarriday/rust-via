@@ -14,7 +14,7 @@ pub enum Action {
     Remap,
     /// Plays a macro (`value` is its text).
     Macro,
-    /// Plays a macro from the library (`value` is its name).
+    /// Plays a computer macro (`value` is its name).
     Play,
     /// Runs a command line.
     Run,

@@ -66,7 +66,7 @@
     names.map((name) => `“${visible(name)}”`).join(between);
   const namesOf = (all: readonly { readonly name: string }[]) => all.map(({ name }) => name);
   const extras = [
-    macros.length && `Macros for your library: ${listed(namesOf(macros))}.`,
+    macros.length && `Computer macros: ${listed(namesOf(macros))}.`,
     scenes.length && `Lighting scenes: ${listed(namesOf(scenes))}.`,
     profile.lighting.length && 'Lighting of its own for the keyboard.',
     profile.matchScreen && "The keyboard's colour follows the screen.",

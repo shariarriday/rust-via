@@ -40,6 +40,22 @@ pub struct Status {
     pub only_on_strip: bool,
 }
 
+/// How a plugin does. Known even while it hangs.
+#[derive(Debug, Clone)]
+pub struct Brief {
+    pub manifest: Manifest,
+    pub enabled: bool,
+    pub problem: Option<String>,
+    /// It has done something since it was turned on or rested, and so would know of a problem.
+    pub at_work: bool,
+}
+
+impl Brief {
+    pub fn fails(&self) -> bool {
+        self.enabled && self.problem.is_some()
+    }
+}
+
 /// Where the user puts plugins of their own, and what is wrong with those that
 /// cannot be used.
 #[derive(Debug, Clone, Serialize)]
@@ -61,10 +77,17 @@ struct Saved {
     place: Option<usize>,
 }
 
+/// How a plugin did last. Nothing is known of one that is off or rests.
+#[derive(Default)]
+struct News {
+    at_work: bool,
+    problem: Option<String>,
+}
+
 struct Slot {
     manifest: Manifest,
     plugin: Mutex<Box<dyn Plugin>>,
-    problem: Mutex<Option<String>>,
+    news: Mutex<News>,
     only_on_strip: AtomicBool,
     /// Why its saved settings are not in use, until new ones are.
     refused: Mutex<Option<String>>,
@@ -76,6 +99,14 @@ struct Slot {
     stamp: Option<Stamp>,
     /// The user removed it, or changed its description: it was loaded anew then.
     gone: AtomicBool,
+}
+
+impl Slot {
+    /// What the user should know.
+    fn problem(&self) -> Option<String> {
+        let refused = lock(&self.refused).clone();
+        refused.or_else(|| lock(&self.news).problem.clone())
+    }
 }
 
 type Ask = dyn Fn() -> Context + Send + Sync;
@@ -152,7 +183,7 @@ impl Host {
         let slot = Arc::new(Slot {
             manifest,
             plugin: Mutex::new(plugin),
-            problem: Mutex::default(),
+            news: Mutex::default(),
             only_on_strip: AtomicBool::default(),
             refused: Mutex::new(refused),
             wake,
@@ -232,16 +263,30 @@ impl Host {
                 let plugin = lock(&slot.plugin);
                 Status {
                     manifest: slot.manifest.clone(),
-                    enabled: self.enabled(&slot.manifest.id),
+                    enabled: self.is_on(&slot.manifest.id),
                     settings: plugin.settings(),
                     readings: plugin.readings(),
-                    problem: lock(&slot.refused)
-                        .clone()
-                        .or_else(|| lock(&slot.problem).clone()),
+                    problem: slot.problem(),
                     only_on_strip: slot.only_on_strip.load(Ordering::Relaxed),
                 }
             })
             .collect()
+    }
+
+    /// The same without asking the plugins themselves, one of which may hang.
+    pub fn briefs(&self) -> Vec<Brief> {
+        let slots = self.ordered().into_iter();
+        let brief = |slot: Arc<Slot>| {
+            let refused = lock(&slot.refused).clone();
+            let news = lock(&slot.news);
+            Brief {
+                manifest: slot.manifest.clone(),
+                enabled: self.is_on(&slot.manifest.id),
+                problem: refused.or_else(|| news.problem.clone()),
+                at_work: news.at_work,
+            }
+        };
+        slots.map(brief).collect()
     }
 
     /// Checks, applies and saves edited settings.
@@ -312,7 +357,7 @@ impl Host {
             .ok_or_else(|| anyhow!("there is no plugin \"{id}\""))
     }
 
-    fn enabled(&self, id: &str) -> bool {
+    pub fn is_on(&self, id: &str) -> bool {
         lock(&self.saved).get(id).is_some_and(|saved| saved.enabled)
     }
 
@@ -334,14 +379,15 @@ impl Host {
         while !slot.gone.load(Ordering::Relaxed) {
             let context = (self.context)();
             let rests = context.paused || (context.dark && rests_in_the_dark);
-            let next = if self.enabled(id) && !rests {
+            let next = if self.is_on(id) && !rests {
                 resting = false;
                 let result = lock(&slot.plugin).tick(&context);
                 let (paint, next, problem) = match result {
                     Ok(tick) => (tick.paint, tick.next, tick.problem),
                     Err(error) => (Paint::default(), RETRY, Some(format!("{error:#}"))),
                 };
-                *lock(&slot.problem) = problem;
+                let at_work = true;
+                *lock(&slot.news) = News { at_work, problem };
                 if !paint.is_empty() {
                     (slot.only_on_strip).store(paint.only_on_strip(), Ordering::Relaxed);
                 }
@@ -350,7 +396,7 @@ impl Host {
             } else {
                 if !resting {
                     lock(&slot.plugin).rest();
-                    *lock(&slot.problem) = None;
+                    *lock(&slot.news) = News::default();
                     slot.only_on_strip.store(false, Ordering::Relaxed);
                     self.lights.set_paint(id, Paint::default());
                     resting = true;
@@ -502,6 +548,16 @@ mod tests {
         });
         eventually("frees the lights", || keys().is_none());
 
+        // Known even while the plugin is busy, or hangs.
+        let slot = host.slot("probe").unwrap();
+        let busy = lock(&slot.plugin);
+        let (tell, told) = mpsc::channel();
+        let asked = host.clone();
+        thread::spawn(move || tell.send(asked.briefs()));
+        let briefs = told.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert!(briefs[0].fails() && briefs[0].at_work);
+        drop(busy);
+
         let before = rests.load(Ordering::Relaxed);
         host.turn("probe", Turn::Flip).unwrap();
         eventually("rests", || rests.load(Ordering::Relaxed) > before);
@@ -542,10 +598,13 @@ mod tests {
         }
         let count = |ticks: &AtomicUsize| ticks.load(Ordering::Relaxed);
         eventually("both work", || count(&ticks) > 0 && count(&counting) > 0);
+        let at_work = || host.briefs().iter().map(|b| b.at_work).collect::<Vec<_>>();
+        eventually("say how they do", || at_work() == [true, true]);
 
         let before = count(&let_go);
         dark.store(true, Ordering::Relaxed);
         eventually("rests", || count(&let_go) > before);
+        eventually("says nothing", || at_work() == [false, true]);
         let (still, lost_before) = (count(&ticks), count(&lost));
         let goal = count(&counting) + 5;
         eventually("goes on counting", || count(&counting) > goal);

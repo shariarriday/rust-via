@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount, tick } from 'svelte';
+  import { onMount, tick, untrack } from 'svelte';
   import Icon from '../common/Icon.svelte';
   import Toggle from '../common/Toggle.svelte';
   import RangeField from '../common/RangeField.svelte';
@@ -10,9 +10,11 @@
   import MacroLibrary from './MacroLibrary.svelte';
   import RulesCard from './RulesCard.svelte';
   import SnippetList from './SnippetList.svelte';
+  import TryHotkeys from './TryHotkeys.svelte';
   import WorthALook from './WorthALook.svelte';
   import { tellAlone } from '$lib/profiles/check';
   import { aloneIn, isOn, listHotkeys, type Hotkey } from '$lib/profiles/hotkeys';
+  import type { Profile } from '$lib/profiles/model';
   import type { AppStore } from '$lib/state/app.svelte';
   import type { ConfirmStore } from '$lib/state/confirm.svelte';
   import type { KeyboardController } from '$lib/state/keyboard-controller.svelte';
@@ -28,15 +30,28 @@
     app?: AppStore | null;
     /** Tells which keys the connected keyboard has. */
     controller?: KeyboardController | null;
+    /** Shows the hotkeys of this profile only. */
+    only?: Profile | null;
   }
 
-  let { store, plugins, toasts, confirm, app = null, controller = null }: Props = $props();
+  let {
+    store,
+    plugins,
+    toasts,
+    confirm,
+    app = null,
+    controller = null,
+    only = $bindable(null),
+  }: Props = $props();
   let filter = $state('');
   /** Keys that were pressed to find their hotkeys. */
   let keys = $state('');
   let card = $state<HTMLElement>();
-  let target = $state(0);
+  let heading = $state<HTMLElement>();
+  let target = $state(untrack(() => Math.max(only ? store.profiles.indexOf(only) : 0, 0)));
   const hotkeys = $derived(listHotkeys(store.profiles));
+  /** It may be gone, as after a revert. */
+  const shownOnly = $derived(only && store.profiles.includes(only) ? only : null);
   const references = $derived(store.references(plugins.plugins));
   const alone = $derived(aloneIn(store.profiles));
 
@@ -44,14 +59,28 @@
 
   /** A new one, without keys yet, always shows. */
   function shown({ profile, binding }: Hotkey): boolean {
+    if (shownOnly && shownOnly !== profile) return false;
     if (keys && binding.trigger) return isOn(binding.trigger, keys);
     const words = `${profile.name} ${binding.trigger} ${binding.action} ${binding.value}`;
     return !binding.trigger || words.toLowerCase().includes(filter.trim().toLowerCase());
   }
   const visible = $derived(hotkeys.filter(shown));
 
+  function showAll() {
+    only = null;
+    // The button goes away, and the whole list begins here.
+    heading?.focus();
+  }
+
+  function addTo(profile: Profile) {
+    store.addBinding(profile);
+    // Whoever adds one wants to see it.
+    if (shownOnly !== profile) only = null;
+  }
+
   async function goTo(hotkey: Hotkey) {
     filter = keys = '';
+    only = null;
     await tick();
     const row = card?.querySelectorAll('.hotkey')[hotkeys.indexOf(hotkey)];
     row?.querySelector<HTMLElement>('input[type="text"]')?.focus();
@@ -61,7 +90,7 @@
 {#if store.loaded}
   <section class="card" aria-label="Hotkeys" bind:this={card}>
     <div class="card-head">
-      <h2><Icon name="hotkeys" /> Hotkeys</h2>
+      <h2 tabindex="-1" bind:this={heading}><Icon name="hotkeys" /> Hotkeys</h2>
       <KeyFinder bind:words={filter} bind:keys {hotkeys} profiles={store.profiles} />
       <p>
         Every hotkey of every profile. They work in the background, and rest while this window is in
@@ -72,6 +101,12 @@
     </div>
     <Problems {store} />
     <WorthALook {hotkeys} {references} {controller} onshow={goTo} />
+    {#if shownOnly}
+      <p>
+        These are the hotkeys of <strong>{shownOnly.name || 'Unnamed'}</strong>.
+        <button class="btn btn-sm" onclick={showAll}>Show those of every profile</button>
+      </p>
+    {/if}
 
     {#each visible as { profile, binding, index, note } (binding)}
       <div class="hotkey">
@@ -87,7 +122,9 @@
         </div>
       </div>
     {:else}
-      <p class="muted">{hotkeys.length ? 'Nothing matches.' : 'No hotkeys yet.'}</p>
+      <p class="muted">
+        {(shownOnly?.bindings ?? hotkeys).length ? 'Nothing matches.' : 'No hotkeys yet.'}
+      </p>
     {/each}
 
     <div class="add">
@@ -101,7 +138,7 @@
       <button
         class="btn btn-sm"
         disabled={!store.profiles.length}
-        onclick={() => store.addBinding(store.profiles[target] ?? store.profiles[0])}
+        onclick={() => addTo(store.profiles[target] ?? store.profiles[0]!)}
       >
         Add hotkey
       </button>
@@ -143,15 +180,17 @@
     {/if}
   </section>
 
+  <TryHotkeys {store} />
+
   <RulesCard {store} {references} />
 
-  <section class="card" aria-label="Macro library">
+  <section class="card" aria-label="Computer macros">
     <div class="card-head">
-      <h2><Icon name="macros" /> Macro library</h2>
+      <h2><Icon name="macros" /> Computer macros</h2>
       <p>
-        Macros this computer plays, as long and as many as you like. Besides typing they can do what
-        hotkeys do, step by step. The ones on the Macros tab live on the keyboard and also work on
-        other computers.
+        The app plays these on this computer, while it runs: as long and as many as you like.
+        Besides typing they can do what hotkeys do, step by step. Keyboard macros, on a tab of their
+        own, are in the keyboard and also work on other computers.
       </p>
     </div>
     <MacroLibrary {store} {references} {confirm} />

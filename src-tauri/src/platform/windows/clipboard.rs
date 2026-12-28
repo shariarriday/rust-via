@@ -40,6 +40,12 @@ const PRIVATE: RangeInclusive<u32> = 0x80..=0x3FF;
 /// How long a program may take to hand out all of it.
 const PATIENCE: Duration = Duration::from_secs(2);
 
+/// Whether the clipboard can be used. What is in it is neither read nor changed.
+pub fn clipboard_in_reach() -> Result<()> {
+    check_owner()?;
+    Open::new().map(drop)
+}
+
 #[derive(Default)]
 pub struct Clipboard {
     /// That there was no text in it, or an empty one, and the number it had then, which

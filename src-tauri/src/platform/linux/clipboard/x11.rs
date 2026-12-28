@@ -127,6 +127,10 @@ impl Hidden {
     }
 }
 
+pub fn in_reach() -> Result<()> {
+    Hidden::open()?.owner().map(drop)
+}
+
 /// Hands out what this app put into the clipboard, for as long as it stays there.
 struct Server {
     hidden: Hidden,

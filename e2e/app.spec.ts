@@ -67,7 +67,7 @@ test('hides lighting options that do not apply to the effect', async ({ page }) 
 
 test('edits and saves a macro', async ({ page }) => {
   const errors = await openDemo(page);
-  await page.getByRole('tab', { name: 'Macros' }).click();
+  await page.getByRole('tab', { name: 'Keyboard macros' }).click();
   const editor = page.getByLabel('Macro 0 text');
   await expect(editor).toHaveValue('Hello from my NUT65!{KC_ENT}');
   await editor.fill('Thanks!{250}{KC_LCTL,KC_S}');
@@ -113,7 +113,7 @@ test('works on a narrow screen', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   const errors = await openDemo(page);
   await expect(page.getByTestId('key-0-0')).toBeVisible();
-  await page.getByRole('tab', { name: 'Macros' }).click();
+  await page.getByRole('tab', { name: 'Keyboard macros' }).click();
   await expect(page.getByLabel('Macro 0 text')).toBeVisible();
   expect(errors).toEqual([]);
 });

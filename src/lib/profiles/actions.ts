@@ -34,7 +34,7 @@ export const ACTIONS: readonly {
 }[] = [
   { value: 'remap', label: 'Act as key', placeholder: 'Key name, e.g. ESC' },
   { value: 'macro', label: 'Type macro', placeholder: 'Text and keys, e.g. Hi{KC_ENT}' },
-  { value: 'play', label: 'Play saved macro' },
+  { value: 'play', label: 'Play computer macro' },
   { value: 'open', label: 'Open or focus app', placeholder: 'App, path or link, e.g. Firefox' },
   { value: 'run', label: 'Run command', placeholder: 'Command line, e.g. calc' },
   { value: 'volume', label: 'Set the volume' },

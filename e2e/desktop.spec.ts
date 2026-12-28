@@ -65,8 +65,7 @@ test('says for a moment what a hotkey did', async ({ page }) => {
   await expect(page.getByRole('heading')).toHaveCount(0);
 });
 
-test('tells how it starts and quits, and what is wrong', async ({ page, context }) => {
-  await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+test('tells how it starts and quits', async ({ page }) => {
   await withCore(page);
   await page.setViewportSize({ width: 720, height: 900 });
   await page.goto('/');
@@ -78,12 +77,6 @@ test('tells how it starts and quits, and what is wrong', async ({ page, context 
   await page.getByRole('tab', { name: 'Settings' }).click();
   const app = page.getByRole('region', { name: 'App', exact: true });
   await expect(app).toContainText('Version 1.2.3');
-  await app.getByRole('button', { name: 'Copy a problem report…' }).click();
-  await expect(app.getByLabel('Problem report')).toHaveValue(ANSWERS.problem_report);
-  await app.getByRole('button', { name: 'Copy', exact: true }).click();
-  await expect(app).toContainText('Copied.');
-  const copied = await page.evaluate(() => navigator.clipboard.readText());
-  expect(copied).toBe(ANSWERS.problem_report);
 
   // Quitting would lose an edit, so it asks.
   await page.getByRole('tab', { name: 'Hotkeys' }).click();
@@ -95,6 +88,81 @@ test('tells how it starts and quits, and what is wrong', async ({ page, context 
   await page.reload();
   await expect(page.getByRole('tablist')).toBeVisible();
   await expect(welcome).toHaveCount(0);
+});
+
+test('says which parts work here, and what to do about the others', async ({ page, context }) => {
+  await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+  const line = (name: string, state: string, text: string, help: object | null = null) => ({
+    name,
+    state,
+    text,
+    help,
+  });
+  const rest = [
+    line('Key presses', 'fails', 'Key bindings are off: Permission denied.', {
+      rule: { ...ANSWERS.keyboard, path: '/dev/hidraw3' },
+    }),
+    line('Light bar', 'unused', 'This keyboard has none.'),
+  ];
+  await withCore(page, {
+    check_everything: [line('Typing for you', 'unchecked', 'Press any key.'), ...rest],
+  });
+  await page.setViewportSize({ width: 720, height: 900 });
+  await page.goto('/');
+  await page.getByRole('tab', { name: 'Settings' }).click();
+  const card = page.getByRole('region', { name: 'Does everything work here?' });
+  await card.getByRole('button', { name: 'Check everything' }).click();
+  const parts = card.getByRole('list', { name: 'Parts of the app' }).locator('> li');
+  await expect(parts.first()).toContainText('Not checked');
+  await expect(card.getByRole('status')).toHaveText('One part does not work.');
+  await card.getByText('Let the app read the keys').click();
+  await expect(card.getByText('ATTRS{idProduct}=="e51a"').first()).toBeVisible();
+  const wide = await page.evaluate(() => document.body.scrollWidth > window.innerWidth);
+  expect(wide).toBe(false);
+
+  // Nobody asks again, but a key has come meanwhile.
+  await page.evaluate(
+    (check_everything) => Object.assign((window as never)['answers'], { check_everything }),
+    [line('Typing for you', 'works', 'The system took the last keys.'), ...rest],
+  );
+  await expect(parts.first()).toContainText('Works');
+
+  await card.getByRole('button', { name: 'Copy a problem report…' }).click();
+  await expect(card.getByLabel('Problem report')).toHaveValue(ANSWERS.problem_report);
+  await card.getByRole('button', { name: 'Copy', exact: true }).click();
+  await expect(card).toContainText('Copied.');
+  const copied = await page.evaluate(() => navigator.clipboard.readText());
+  expect(copied).toBe(ANSWERS.problem_report);
+});
+
+test('tries hotkeys out in a box, and nowhere else in the window', async ({ page }) => {
+  await withCore(page);
+  await page.goto('/');
+  await page.getByRole('tab', { name: 'Hotkeys' }).click();
+  const card = page.getByRole('region', { name: 'Try them here' });
+  const tried = () =>
+    page.evaluate(() => (window as unknown as { tried: (string | null)[] }).tried);
+  await expect(card.getByRole('status')).toHaveText('Hotkeys rest.');
+  expect(await tried()).toEqual([]);
+  await card.getByLabel('Box to try hotkeys in').click();
+  await expect(card.getByRole('status')).toContainText('Hotkeys work now');
+  // It asks again and again, as the core lends them for a second only.
+  await expect.poll(async () => (await tried()).length).toBeGreaterThan(2);
+  expect(new Set(await tried())).toEqual(new Set(['Default']));
+
+  await page
+    .getByRole('button', { name: /^Record key/ })
+    .first()
+    .click();
+  await expect(card.getByRole('status')).toHaveText('Hotkeys rest.');
+  await expect.poll(async () => (await tried()).at(-1)).toBeNull();
+  const count = (await tried()).length;
+  await page.waitForTimeout(700);
+  expect(await tried()).toHaveLength(count);
+
+  await page.keyboard.press('F8');
+  await page.getByRole('button', { name: 'Add hotkey' }).click();
+  await expect(card).toContainText('Not saved yet: F8, one without keys, A.');
 });
 
 test('gives a key a hold action and saves it', async ({ page }) => {
@@ -132,7 +200,7 @@ test('changes the selected text with a key and in a macro', async ({ page }) => 
   await expect(page.getByLabel('Action value').last()).toHaveValue('plain');
   await page.getByLabel('Action value').last().selectOption('UPPER CASE');
 
-  const library = page.getByRole('region', { name: 'Macro library' });
+  const library = page.getByRole('region', { name: 'Computer macros' });
   await library.getByRole('button', { name: 'New macro' }).click();
   await library.getByRole('button', { name: 'Add action to Macro 1' }).click();
   await library.getByLabel('Action', { exact: true }).selectOption('Change the selected text');
@@ -219,7 +287,7 @@ test('makes an automation that plays a macro with actions', async ({ page }) => 
   await withCore(page);
   await page.goto('/');
   await page.getByRole('tab', { name: 'Hotkeys' }).click();
-  const library = page.getByRole('region', { name: 'Macro library' });
+  const library = page.getByRole('region', { name: 'Computer macros' });
   await library.getByRole('button', { name: 'New macro' }).click();
   await library.getByLabel('What Macro 1 types').fill('Hi{KC_ENT}');
   await library.getByRole('button', { name: 'Add action to Macro 1' }).click();

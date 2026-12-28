@@ -27,8 +27,9 @@
 
   async function clearAll() {
     const ok = await confirm.ask({
-      title: 'Clear all macros?',
-      message: 'Every macro stored on the keyboard will be erased. This cannot be undone.',
+      title: 'Clear all keyboard macros?',
+      message:
+        'Every macro stored in the keyboard will be erased. Computer macros stay. This cannot be undone.',
       confirmLabel: 'Clear macros',
       danger: true,
     });

@@ -1,6 +1,7 @@
 //! Linux: the keyboard's keys are taken over with evdev and passed on, changed
 //! or not, through a uinput virtual keyboard.
 
+use std::fs::File;
 use std::ops::Range;
 use std::os::fd::AsRawFd;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -9,11 +10,11 @@ use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-use anyhow::{Result, bail, ensure};
+use anyhow::{Context as _, Result, ensure};
 use evdev::uinput::VirtualDevice;
 use evdev::{AttributeSet, Device, EventType, InputEvent, KeyCode};
 
-use super::Problem;
+use super::{Problem, note_typed};
 use crate::device::Connection;
 use crate::engine::{Engine, Press, Watch};
 use crate::keys::{self, Key};
@@ -40,7 +41,7 @@ pub use activity::Watcher;
 pub use alerts::Alerts;
 pub use apps::{Start, launch, listed_apps};
 pub use audio::Recording;
-pub use clipboard::{Clipboard, Contents};
+pub use clipboard::{Clipboard, Contents, clipboard_in_reach};
 pub use desktop::{Foreground, app_in_front, can_raise, place_window, raise, start};
 pub use ending::on_ending;
 pub use language::{Languages, caps_lock, composes, layouts, legends, use_layout, writing};
@@ -137,7 +138,7 @@ impl Output {
             && let Some(keyboard) = lock(&self.0).as_mut()
         {
             keyboard.ctrl.note(events);
-            let _ = keyboard.device.emit(events);
+            note_typed(Some(keyboard.device.emit(events).is_ok()));
         }
     }
 }
@@ -198,6 +199,7 @@ pub fn watch_keys(
             if let Some(current) = grab.take_if(|g| g.ended() || Some(g.watch) != watch) {
                 current.release();
                 *lock(&out.0) = None;
+                note_typed(None);
                 lock(&engine).forget_held();
             }
             match (&wanted, &grab) {
@@ -222,6 +224,35 @@ pub fn watch_keys(
     output
 }
 
+/// Whether keys are watched: only while something needs them, and those of the VIA keyboard.
+pub fn watches_keys(engine: &Engine) -> bool {
+    engine.wants_keys().is_some()
+}
+
+/// Whether the keys of a keyboard could be watched, and passed on. Changes nothing.
+pub fn can_watch_keys(model: (u16, u16)) -> Result<()> {
+    ensure!(!devices_of(model).is_empty(), OUT_OF_REACH);
+    let virtual_keyboard = File::options().write(true).open("/dev/uinput");
+    virtual_keyboard.context("cannot press keys for you")?;
+    Ok(())
+}
+
+const OUT_OF_REACH: &str = "cannot read the keyboard's keys; install the udev rule from the README";
+
+/// The input devices of a keyboard that this user may read.
+fn devices_of(model: (u16, u16)) -> Vec<Device> {
+    evdev::enumerate()
+        .map(|(_, device)| device)
+        .filter(|d| (d.input_id().vendor(), d.input_id().product()) == model)
+        // Keys and media keys, but not its mouse: only key events are passed on.
+        .filter(|d| {
+            d.supported_keys().is_some()
+                && d.supported_relative_axes().is_none()
+                && d.supported_absolute_axes().is_none()
+        })
+        .collect()
+}
+
 /// Reads the keyboard's input devices, and keeps their keys from everyone else to
 /// change them; `None` while keys are held, to try again later.
 fn take_over(
@@ -231,19 +262,8 @@ fn take_over(
     later: &Sender<Task>,
     out: &Output,
 ) -> Result<Option<Grab>> {
-    let mut devices: Vec<Device> = evdev::enumerate()
-        .map(|(_, device)| device)
-        .filter(|d| (d.input_id().vendor(), d.input_id().product()) == model)
-        // Keys and media keys, but not its mouse: only key events are passed on.
-        .filter(|d| {
-            d.supported_keys().is_some()
-                && d.supported_relative_axes().is_none()
-                && d.supported_absolute_axes().is_none()
-        })
-        .collect();
-    if devices.is_empty() {
-        bail!("cannot read the keyboard's keys; install the udev rule from the README");
-    }
+    let mut devices = devices_of(model);
+    ensure!(!devices.is_empty(), OUT_OF_REACH);
     // A key held now would be released on the virtual keyboard, which never
     // pressed it, and repeat forever: wait until every key is up.
     if devices.iter().any(|d| {

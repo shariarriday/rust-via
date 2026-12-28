@@ -33,8 +33,8 @@ pub struct Titles {
     words: Option<String>,
     /// Since when the title does not have them.
     without: Option<Instant>,
-    /// The desktop did not tell the last title that mattered.
-    untold: bool,
+    /// Whether the desktop told the last title that mattered; `None` before there was one.
+    told: Option<bool>,
 }
 
 impl Titles {
@@ -51,7 +51,7 @@ impl Titles {
         // Read while the engine is free, as every key press waits for it.
         let title = app.and_then(|_| read());
         if let Some(app) = app {
-            self.untold = title.is_none();
+            self.told = Some(title.is_some());
             if let Some(Title { window, text }) = title {
                 let found = lock(engine).words_in(app, &text);
                 self.settle(window, found, now);
@@ -74,9 +74,14 @@ impl Titles {
         }
     }
 
+    /// Whether titles can be read, as far as that was tried.
+    pub fn told(&self) -> Option<bool> {
+        self.told
+    }
+
     /// Why profiles for some windows only do not apply, for the UI.
     pub fn problem(&self) -> Option<String> {
-        self.untold.then(|| {
+        (self.told == Some(false)).then(|| {
             "This desktop does not tell the titles of windows, so profiles that ask for words in \
              the title are not used"
                 .into()
@@ -195,11 +200,14 @@ mod tests {
     #[test]
     fn says_when_the_desktop_does_not_tell() {
         let mut desk = Desk::new();
+        desk.after(0, "code", 1, None);
+        assert_eq!(desk.titles.told(), None, "nobody has asked");
         assert_eq!(desk.after(0, "chrome", 1, None), "Chrome");
         // Still so while the user looks at this app's own window, or another one.
         desk.after(0, "code", 1, None);
         assert!(desk.titles.problem().unwrap().contains("does not tell"));
         desk.after(0, "chrome", 1, Some("News"));
         assert!(desk.titles.problem().is_none());
+        assert_eq!(desk.titles.told(), Some(true));
     }
 }

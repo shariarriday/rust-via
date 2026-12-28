@@ -1,7 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import AppField from './AppField.svelte';
-  import BindingEditor from './BindingEditor.svelte';
   import ImportProfile from './ImportProfile.svelte';
   import Problems from './Problems.svelte';
   import SaveBar from './SaveBar.svelte';
@@ -17,6 +16,7 @@
     screenCommands,
     type Profile,
   } from '$lib/profiles/model';
+  import { countHotkeys } from '$lib/profiles/hotkeys';
   import { shareProfile } from '$lib/profiles/share';
   import type { ConfirmStore } from '$lib/state/confirm.svelte';
   import type { KeyboardController } from '$lib/state/keyboard-controller.svelte';
@@ -32,9 +32,11 @@
     plugins: PluginsStore;
     toasts: ToastStore;
     confirm: ConfirmStore;
+    /** Shows the hotkeys of a profile in the Hotkeys tab. */
+    onhotkeys: (profile: Profile) => void;
   }
 
-  let { controller, store, plugins, toasts, confirm }: Props = $props();
+  let { controller, store, plugins, toasts, confirm, onhotkeys }: Props = $props();
   const lighting = $derived(
     findLightingControls(collectControls(controller.definition?.menus ?? [])),
   );
@@ -277,18 +279,13 @@
           </form>
         {/if}
 
-        <h3>Keys</h3>
-        {#each profile.bindings, index (index)}
-          <BindingEditor
-            bind:binding={profile.bindings[index]!}
-            name={`${index + 1}`}
-            {references}
-            onremove={() => profile.bindings.splice(index, 1)}
-          />
-        {:else}
-          <p class="muted">No keys changed.</p>
-        {/each}
-        <button class="btn btn-sm" onclick={() => store.addBinding()}>Add key</button>
+        <h3>Hotkeys</h3>
+        <p class="hotkeys">
+          {countHotkeys(profile.bindings)}
+          <button class="btn btn-sm" onclick={() => onhotkeys(profile)}>
+            {profile.bindings.length ? 'Show them' : 'Add some'} in the Hotkeys tab
+          </button>
+        </p>
         {#if profile.apps.length}
           <div class="row">
             <label class="check">
@@ -484,8 +481,7 @@
     margin-top: 0;
   }
 
-  .layout + .card,
-  .editor > .btn {
+  .layout + .card {
     margin-top: 1rem;
   }
 
@@ -529,6 +525,14 @@
   }
 
   .item .small {
+    margin: 0;
+  }
+
+  .hotkeys {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.6rem;
     margin: 0;
   }
 

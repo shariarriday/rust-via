@@ -74,12 +74,12 @@ const isObject = (value: unknown): value is Record<string, unknown> =>
 function misfit(json: Record<string, unknown>, { definition, ready }: KeyboardController) {
   const name = typeof json.name === 'string' ? json.name : 'another keyboard';
   if (!ready || !definition) {
-    return `The keymap, macros and lighting are left out, because no keyboard is connected: they are for ${name}.`;
+    return `The keymap, keyboard macros and lighting are left out, because no keyboard is connected: they are for ${name}.`;
   }
   if (json.vendorProductId === vendorProductId(definition.vendorId, definition.productId)) {
     return null;
   }
-  return `The keymap, macros and lighting are left out: they are for ${name}, not for the connected keyboard.`;
+  return `The keymap, keyboard macros and lighting are left out: they are for ${name}, not for the connected keyboard.`;
 }
 
 /**

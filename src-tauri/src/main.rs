@@ -3,6 +3,7 @@
 
 mod actions;
 mod background;
+mod check;
 mod color;
 mod commands;
 mod device;
@@ -31,6 +32,7 @@ mod talk;
 mod text;
 mod titles;
 mod tray;
+mod trial;
 mod typing;
 mod worker;
 
@@ -39,6 +41,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use tauri::{AppHandle, Emitter, Manager, RunEvent, WindowEvent};
 
 use background::Background;
+use check::Checks;
 use device::{Connection, Model};
 use history::History;
 use label::Labels;
@@ -148,6 +151,7 @@ fn start(app: &AppHandle, connection: Arc<Connection>) -> anyhow::Result<()> {
     app.manage(History::new(path("history")?));
     app.manage(background);
     app.manage(host);
+    app.manage(Checks::new(check::all(app)));
     tray::create(app)?;
     Ok(())
 }
@@ -205,6 +209,7 @@ fn main() {
             commands::save_profiles,
             commands::profiles_status,
             commands::pause_profiles,
+            commands::try_hotkeys,
             commands::dismiss_profiles_notice,
             commands::stay_with_profile,
             commands::end_scene,
@@ -238,6 +243,7 @@ fn main() {
             commands::read_restore_point,
             commands::about,
             commands::start_at_login,
+            commands::check_everything,
             commands::problem_report,
             commands::open_page,
             commands::note_unsaved,
@@ -245,6 +251,14 @@ fn main() {
             commands::quit,
         ])
         .on_window_event(|window, event| {
+            let leaves = matches!(
+                event,
+                WindowEvent::CloseRequested { .. } | WindowEvent::Focused(false)
+            );
+            // Not there yet while the app starts.
+            if leaves && let Some(background) = window.try_state::<Arc<Background>>() {
+                background.stop_trying();
+            }
             // Closing the window keeps the app running in the tray; Quit there exits.
             if let WindowEvent::CloseRequested { api, .. } = event {
                 api.prevent_close();

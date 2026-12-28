@@ -1,8 +1,9 @@
 import type { Legends } from '$lib/keycodes/legends';
+import type { KeyboardRefusal, NativeKeyboardInfo } from '$lib/native';
 
 /*
  * The desktop app itself: how it starts and quits, and what it says about itself
- * (src-tauri/src/commands.rs, label.rs and report.rs).
+ * (src-tauri/src/commands.rs, label.rs, check.rs and report.rs).
  */
 
 export interface About {
@@ -17,6 +18,19 @@ export interface LabelStatus {
   readonly takesFocus: boolean;
 }
 
+/** Whether a part of the app works here. */
+export type CheckState = 'works' | 'fails' | 'unchecked' | 'unused' | 'checking';
+
+export interface CheckLine {
+  /** The part, such as `Clipboard`. */
+  readonly name: string;
+  readonly state: CheckState;
+  /** What was found, and what to do about it. */
+  readonly text: string;
+  /** What the longer help is about: a keyboard that cannot be opened, or one that needs a rule. */
+  readonly help: { readonly access?: KeyboardRefusal; readonly rule?: NativeKeyboardInfo } | null;
+}
+
 /** Pages the core can open in the browser: where VIA keeps the definitions it knows. */
 export type Page = 'definitions';
 
@@ -29,6 +43,11 @@ export interface AppBackend {
   turnLabels(on: boolean): Promise<void>;
   /** What the keys write with the layout in use; null where the system does not tell. */
   keyLegends(): Promise<Legends | null>;
+  /**
+   * How each part of the app does, as far as that is known by now. `again` looks at all of them
+   * anew.
+   */
+  checkEverything(again: boolean): Promise<CheckLine[]>;
   /** Plain text to pass on when something is wrong, without anything private. */
   problemReport(): Promise<string>;
   openPage(page: Page): Promise<void>;

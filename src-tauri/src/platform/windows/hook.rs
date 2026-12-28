@@ -7,6 +7,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 use std::{mem, ptr, thread};
 
+use anyhow::Result;
 use windows::Win32::Foundation::HWND;
 use windows::Win32::UI::Accessibility::{HWINEVENTHOOK, SetWinEventHook};
 use windows_sys::Win32::Foundation::{LPARAM, LRESULT, WPARAM};
@@ -84,6 +85,15 @@ pub fn watch_keys(
         });
     }
     Output
+}
+
+/// The hook always sees the keys, of every keyboard.
+pub fn watches_keys(_: &Engine) -> bool {
+    true
+}
+
+pub fn can_watch_keys(_: (u16, u16)) -> Result<()> {
+    Ok(())
 }
 
 fn install() -> Option<HHOOK> {

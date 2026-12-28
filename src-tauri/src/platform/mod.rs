@@ -1,7 +1,8 @@
 //! What differs between operating systems. Each OS module offers:
 //!
-//! - keys: `watch_keys` and `Output`, which presses them for the user; `untypable`, for
-//!   what it cannot type; and the `Clipboard`, with all its `Contents`;
+//! - keys: `watch_keys` and `Output`, which presses them for the user; `watches_keys` and
+//!   `can_watch_keys`, for whether it does and could; `untypable`, for what it cannot type;
+//!   and the `Clipboard`, with all its `Contents`, and whether it is `clipboard_in_reach`;
 //! - windows: `Foreground`, `app_in_front`, `raise`, and `can_raise` where that does
 //!   anything; `start` and `place_window`;
 //! - apps: `listed_apps`, and `launch`, which takes their `Start`;
@@ -23,7 +24,7 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use anyhow::{Context as _, Error, Result, anyhow};
+use anyhow::{Context as _, Error, Result, anyhow, ensure};
 use serde::Serialize;
 
 use crate::actions::{self, Act, Move, Part};
@@ -79,6 +80,23 @@ pub struct Title {
 
 /// Why key bindings cannot work right now, for the UI.
 pub type Problem = Arc<Mutex<Option<String>>>;
+
+/// Whether hotkeys work with every keyboard, or with the VIA keyboard only.
+pub const ANY_KEYBOARD: bool = cfg!(windows);
+/// What to tell the user when it is not there then.
+pub const NO_KEYBOARD: &str = "Hotkeys work with the VIA keyboard only, while it is on its cable.";
+
+static TYPED: Mutex<Option<bool>> = Mutex::new(None);
+
+/// Whether the system took the last keys that were pressed for the user; `None` while none
+/// were.
+pub fn typed() -> Option<bool> {
+    *lock(&TYPED)
+}
+
+fn note_typed(taken: Option<bool>) {
+    *lock(&TYPED) = taken;
+}
 
 /// A display the keyboard's colour can follow.
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -347,6 +365,7 @@ pub fn act(act: Act, report: impl FnOnce(&Error) + Send + 'static) -> Result<Opt
 /// Plays sound through the device with this name, or through the `next` one.
 fn switch_sound_output(wanted: &str) -> Result<()> {
     let all = sound_outputs()?;
+    ensure!(!all.is_empty(), "there is no sound device");
     let names: Vec<&str> = all.iter().map(|output| output.name.as_str()).collect();
     let current = all.iter().find(|output| output.current);
     let name = actions::pick(&names, wanted, current.map(|output| output.name.as_str()));

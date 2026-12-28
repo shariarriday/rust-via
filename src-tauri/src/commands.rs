@@ -15,6 +15,7 @@ use tauri_plugin_autostart::ManagerExt;
 
 use crate::actions::{Act, Switch, Turn};
 use crate::background::{Background, Status};
+use crate::check::{Checks, Line};
 use crate::device::{Connection, DeviceInfo, Model, Refusal, keymap};
 use crate::history::{Cause, History, Point};
 use crate::label::{self, Labels, Now};
@@ -108,6 +109,23 @@ pub fn profiles_status(background: State<Arc<Background>>) -> Status {
 #[tauri::command]
 pub fn pause_profiles(app: AppHandle, paused: bool) -> Answer<()> {
     answer(set_paused(&app, paused))
+}
+
+/// Lets hotkeys work in this window for a moment longer, as in the app of a profile;
+/// without one they rest at once. Tells whether they work.
+#[tauri::command(async)]
+pub fn try_hotkeys(
+    background: State<Arc<Background>>,
+    connection: State<Arc<Connection>>,
+    profile: Option<String>,
+) -> Answer<bool> {
+    match profile {
+        Some(name) => answer(background.try_hotkeys(&name, connection.info().is_some())),
+        None => {
+            background.stop_trying();
+            Ok(false)
+        }
+    }
 }
 
 /// The user has read that their profiles were set aside.
@@ -327,6 +345,16 @@ pub fn about(app: AppHandle) -> About {
 #[tauri::command(async)]
 pub fn start_at_login(app: AppHandle, on: bool) -> Answer<()> {
     answer(set_start_at_login(&app, on))
+}
+
+/// How each part of the app does, as far as that is known by now. `again` has all of them
+/// looked at anew.
+#[tauri::command(async)]
+pub fn check_everything(checks: State<Arc<Checks>>, again: bool) -> Vec<Line> {
+    if again {
+        checks.start();
+    }
+    checks.lines()
 }
 
 /// What to pass on when something is wrong. It holds nothing private.

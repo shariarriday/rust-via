@@ -34,6 +34,10 @@ definition. It is not affiliated with the VIA project.
   and if a keyboard may not be opened, the app says why and what to do.
 - **Typing statistics,** if you want them: a heatmap of your keys, and which ones fire twice. The app can
   ignore those second presses until you have cleaned or replaced the switch.
+- **A profile for one website or project:** add words from the window's title, such as `chrome.exe` with
+  `YouTube`. Titles are compared and forgotten.
+- **Keys as you know them:** the keymap shows what each key writes in your computer's layout, and names the US
+  key beside it.
 - **Push to talk:** hold a key to talk, or to mute yourself for a cough. Automations can act when a call begins
   or ends, such as keeping the computer awake.
 - **Volume of one app:** a hotkey can turn just the app in front up or down.

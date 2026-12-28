@@ -22,12 +22,13 @@ use crate::lighting::{Lights, Look, Marks};
 use crate::listening::{Heard, Listening};
 use crate::lock;
 use crate::paste::{Lender, Writer};
-use crate::platform::{self, Capture, Foreground, Presence, Problem};
+use crate::platform::{self, Capture, Foreground, Presence, Problem, Title};
 use crate::profiles::{Config, Setting, app_id, overlay};
 use crate::profiles_file::ProfilesFile;
 use crate::rules::{Needs, Seen, Watcher};
 use crate::screen::{GRID, Matcher, ScreenSettings};
 use crate::talk;
+use crate::titles::Titles;
 use crate::worker::{Asker, Report, Task, Worker};
 
 const POLL: Duration = Duration::from_millis(250);
@@ -281,6 +282,7 @@ impl Background {
             .and_then(|exe| Some(app_id(&exe.file_name()?.to_string_lossy())));
         let mut front = None;
         let mut used = None;
+        let mut titles = Titles::default();
         let mut senses = Senses {
             listening,
             ..Senses::default()
@@ -293,9 +295,10 @@ impl Background {
                 Some(app) => Some(app_id(app)) == own,
                 None => own_window_in_front(),
             };
-            if !resting && now != front {
+            if !resting {
                 front = now;
-                self.follow(front.clone());
+                let title = || foreground.title();
+                self.follow(front.as_deref(), &mut titles, title, Instant::now());
             }
 
             // Nobody sees the keys of a keyboard come up that is gone.
@@ -348,11 +351,18 @@ impl Background {
             };
             self.lights.set_profile(look, resting);
 
-            let needed = lock(&self.engine).follows_apps();
+            let (needed, titled) = {
+                let engine = lock(&self.engine);
+                (engine.follows_apps(), engine.follows_titles())
+            };
+            if !titled {
+                foreground.forget_titles();
+            }
             let [asked, by_itself] = self.worker.problems();
             let microphone = lock(&self.engine).microphone.clone();
             let problems = [
                 foreground.problem().filter(|_| needed),
+                titles.problem().filter(|_| titled),
                 lock(&self.file).problem.clone(),
                 lock(&self.keys_problem).clone(),
                 asked,
@@ -382,16 +392,35 @@ impl Background {
         }
     }
 
-    /// Another app came to the front.
-    fn follow(&self, app: Option<String>) {
-        lock(&self.engine).set_app(app.clone());
+    /// Applies the profile of the window in front. `title` tells its title, and is only
+    /// asked when that matters.
+    fn follow(
+        &self,
+        app: Option<&str>,
+        titles: &mut Titles,
+        title: impl FnOnce() -> Option<Title>,
+        now: Instant,
+    ) {
+        let words = titles.look(&self.engine, app, title, now);
+        let is_new = lock(&self.status).app.as_deref() != app;
+        {
+            // Both at once, so that no other profile shows in between.
+            let mut engine = lock(&self.engine);
+            if is_new {
+                engine.set_app(app.map(str::to_owned));
+            }
+            engine.set_words(words);
+        }
+        if !is_new {
+            return;
+        }
         self.update_status(|status| {
-            if let Some(name) = &app {
-                status.recent_apps.retain(|seen| seen != name);
-                status.recent_apps.insert(0, name.clone());
+            status.app = app.map(str::to_owned);
+            if let Some(name) = status.app.clone() {
+                status.recent_apps.retain(|seen| *seen != name);
+                status.recent_apps.insert(0, name);
                 status.recent_apps.truncate(RECENT_APPS);
             }
-            status.app = app;
         });
     }
 }
@@ -513,15 +542,19 @@ mod tests {
     use super::*;
     use crate::platform::Microphone;
 
-    #[test]
-    fn pauses_even_when_nothing_can_be_saved() {
-        let dir = std::env::temp_dir().join(format!("rust-via-pause-{}", std::process::id()));
+    /// One with a folder of its own, and what it types.
+    fn begin(
+        name: &str,
+        tell: impl Fn(&Status) + Send + Sync + 'static,
+    ) -> (Background, PathBuf, mpsc::Receiver<String>) {
+        let name = format!("rust-via-{name}-{}", std::process::id());
+        let dir = std::env::temp_dir().join(name);
         fs::create_dir_all(&dir).unwrap();
         let (file, loaded) = ProfilesFile::open(dir.join("profiles.json"));
         let (later, todo) = mpsc::channel();
-        let (tell, typed) = mpsc::channel();
+        let (types, typed) = mpsc::channel();
         let background = Background {
-            tell: Box::new(|_| {}),
+            tell: Box::new(tell),
             config: Mutex::new(loaded.config),
             file: Mutex::new(file),
             engine: Arc::default(),
@@ -533,7 +566,7 @@ mod tests {
                 todo,
                 move |step, _| {
                     if let Step::Text(text) = step {
-                        tell.send(text)?;
+                        types.send(text)?;
                     }
                     Ok(())
                 },
@@ -542,6 +575,64 @@ mod tests {
             found_no_text: Arc::default(),
             clipboard: Lender::default(),
         };
+        (background, dir, typed)
+    }
+
+    #[test]
+    fn keeps_titles_to_itself() {
+        let told = Arc::new(Mutex::new(String::new()));
+        let heard = told.clone();
+        let (background, dir, _) = begin("titles", move |status| {
+            lock(&heard).push_str(&format!("{status:?}{}", serde_json::json!(status)));
+        });
+        let mut config = background.config();
+        config.profiles.extend(
+            serde_json::from_str::<Vec<crate::profiles::Profile>>(
+                r#"[{ "name": "Video", "apps": ["chrome"], "titleWords": ["YouTube"] }]"#,
+            )
+            .unwrap(),
+        );
+        background.save(config).unwrap();
+
+        let mut titles = Titles::default();
+        let start = Instant::now();
+        for (seconds, text) in [
+            (0, "Jane - YouTube"),
+            (1, "Jane"),
+            (9, "Jane"),
+            (10, "Jane"),
+        ] {
+            let title = || {
+                Some(Title {
+                    window: 1,
+                    text: text.into(),
+                })
+            };
+            let now = start + Duration::from_secs(seconds);
+            background.follow(Some("chrome"), &mut titles, title, now);
+            let used = lock(&background.engine).profile_name().map(str::to_owned);
+            let expected = if seconds < 9 { "Video" } else { "Default" };
+            assert_eq!(used.as_deref(), Some(expected));
+            background.update_status(|status| status.profile = used);
+        }
+        background.set_paused(true).unwrap();
+
+        // The problem report, plugins and labels know no more than these.
+        let mut all = format!("{}{:?}", lock(&told), background.status());
+        all += &format!("{:?}{titles:?}", lock(&background.engine));
+        all += &format!("{:?}", background.config());
+        for file in fs::read_dir(&dir).unwrap() {
+            all += &fs::read_to_string(file.unwrap().path()).unwrap();
+        }
+        assert!(all.contains("chrome") && all.contains("YouTube"), "{all}");
+        assert!(!all.contains("Jane"), "{all}");
+        drop(background);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn pauses_even_when_nothing_can_be_saved() {
+        let (background, dir, typed) = begin("pause", |_| {});
         let mut config = background.config();
         config.rules = serde_json::from_str(
             r#"[{ "trigger": { "on": "locked" }, "action": "macro", "value": "a{5000}b" }]"#,

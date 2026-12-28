@@ -17,6 +17,7 @@ import { CommandChannel } from '$lib/hid/command-channel';
 import type { RawHidDevice } from '$lib/hid/types';
 import { keycodeNameForCode } from '$lib/keycodes/browser';
 import { KeycodeCodec } from '$lib/keycodes/codec';
+import type { Legends } from '$lib/keycodes/legends';
 import type { MacroAction } from '$lib/macros/types';
 import { KeyboardService, type DeviceInfo } from '$lib/services/keyboard-service';
 import { debounce, errorMessage, LatestValueQueue, type Debounced } from '$lib/utils/async';
@@ -42,6 +43,8 @@ export interface ControllerDeps {
   readonly notify: (kind: ToastKind, message: string) => void;
   /** Delay before lighting changes are written to EEPROM. */
   readonly saveDelayMs?: number;
+  /** What the keys write with the computer's layout, if they are to be drawn so. */
+  readonly legends?: () => Legends | null;
 }
 
 /** A key on a layer, and what it should send. */
@@ -583,6 +586,7 @@ export class KeyboardController {
       macroCount: info.macroCount,
       lighting: definition.keycodeGroups.includes('qmk_lighting'),
       keyboardName: definition.name,
+      legends: this.deps.legends,
     });
     this.keymap = keymap;
     this.forgetEdits();

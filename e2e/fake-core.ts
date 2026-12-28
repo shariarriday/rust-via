@@ -28,6 +28,7 @@ export const ANSWERS = {
       {
         name: 'Default',
         apps: [],
+        titleWords: [],
         lighting: [],
         matchScreen: false,
         hotkeyLight: null,
@@ -84,6 +85,7 @@ export const ANSWERS = {
   overlay_view: { show: 'hotkeys' },
   about: { version: '1.2.3', startsAtLogin: true },
   labels: { on: true, takesFocus: false },
+  key_legends: null,
   problem_report: 'rust-via 1.2.3\nSystem: Fedora Linux 43 (x86_64)\nProblems: none',
   screen_displays: [],
   sound_outputs: [

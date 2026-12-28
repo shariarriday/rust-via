@@ -8,13 +8,14 @@ use x11rb::rust_connection::RustConnection;
 use super::{Desktop, program_of};
 use crate::actions::{Move, Turn};
 use crate::platform::linux::screen::x11::monitors;
-use crate::platform::{Area, destination};
+use crate::platform::{Area, Title, destination};
 use crate::profiles::app_id;
 
 x11rb::atom_manager! {
     Atoms: AtomsCookie {
         _NET_ACTIVE_WINDOW,
         _NET_CLIENT_LIST_STACKING,
+        _NET_WM_NAME,
         _NET_WM_PID,
         _NET_WM_STATE,
         _NET_WM_STATE_MAXIMIZED_HORZ,
@@ -57,6 +58,17 @@ impl X11 {
         let reply = asked.ok().and_then(|asked| asked.reply().ok());
         let numbers = reply.and_then(|reply| Some(reply.value32()?.collect()));
         numbers.unwrap_or_default()
+    }
+
+    fn text(&self, window: Window, name: u32) -> Option<String> {
+        const LONGEST: u32 = 1024;
+        let any = AtomEnum::ANY;
+        let asked = self
+            .connection
+            .get_property(false, window, name, any, 0, LONGEST)
+            .ok()?;
+        let value = asked.reply().ok()?.value;
+        (!value.is_empty()).then(|| String::from_utf8_lossy(&value).into_owned())
     }
 
     fn active(&self) -> Option<Window> {
@@ -145,6 +157,18 @@ impl X11 {
 impl Desktop for X11 {
     fn app(&mut self) -> Option<String> {
         self.program(self.active()?)
+    }
+
+    fn title(&mut self) -> Option<Title> {
+        // It may have closed since: then it has no title.
+        let window = self.active().unwrap_or_default();
+        // Old programs only have the second one.
+        let names = [self.atoms._NET_WM_NAME, AtomEnum::WM_NAME.into()];
+        let text = names.into_iter().find_map(|name| self.text(window, name));
+        Some(Title {
+            window: window.into(),
+            text: text.unwrap_or_default(),
+        })
     }
 
     fn raise(&mut self, app: &str) -> Result<bool> {

@@ -1,6 +1,7 @@
 import { NUT65_DEFINITION } from '$lib/definition/builtin';
 import { SimulatedKeyboard, type SimulatedKeyboardOptions } from '$lib/device/simulated-keyboard';
 import { CommandChannel } from '$lib/hid/command-channel';
+import type { Legends } from '$lib/keycodes/legends';
 import { ViaClient } from '$lib/via/client';
 
 export const TEST_VID = 0x1234;
@@ -56,3 +57,16 @@ export class MemoryStorage implements Pick<Storage, 'getItem' | 'setItem'> {
     this.data.set(key, value);
   }
 }
+
+/** What some keys write with the German layout, as the core tells it. */
+export const GERMAN: Legends = {
+  0x04: ['a', 'A'],
+  0x1c: ['z', 'Z'],
+  0x1d: ['y', 'Y'],
+  0x1e: ['1', '!'],
+  0x2d: ['ß', '?'],
+  0x2e: ['´', '`'],
+  0x31: ['#', "'"],
+  0x33: ['ö', 'Ö'],
+  0x64: ['<', '>'],
+};

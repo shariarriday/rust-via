@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { newProfile } from '../../test/fake-native';
-import { adopt, chooseApps, type Here } from './adopt';
+import { adopt, chooseApps, outranked, ownersOf, type Here } from './adopt';
 import type { Action, Binding } from './model';
 
 const hotkey = (trigger: string, action: Action, value: string): Binding => ({
@@ -84,30 +84,72 @@ describe("somebody's profile", () => {
 
 describe('the apps of an added profile', () => {
   const { profiles } = here();
+  const of = (apps: string[], ...titleWords: string[]) => ({ apps, titleWords });
 
   it('stay with the profile that has them, unless the user takes them', () => {
     const wanted = ['code', 'vim'];
-    expect(chooseApps(wanted, profiles, [], '')).toMatchObject({ apps: ['vim'], problem: null });
-    expect(chooseApps(wanted, profiles, ['code'], '')).toMatchObject({
+    expect(chooseApps(of(wanted), profiles, [], '')).toMatchObject({
+      apps: ['vim'],
+      problem: null,
+    });
+    expect(chooseApps(of(wanted), profiles, ['code'], '')).toMatchObject({
       apps: ['code', 'vim'],
       problem: null,
     });
     // Without apps it would be for every app.
     const both = ['code', 'codium.exe'];
-    expect(chooseApps(both, profiles, both, '').problem).toContain('“Code” would have no app left');
+    expect(chooseApps(of(both), profiles, both, '').problem).toContain(
+      '“Code” would have no app left',
+    );
+  });
+
+  it('are free when other windows of them have a profile', () => {
+    const video = newProfile('Video', { apps: ['code'], titleWords: ['YouTube', 'Film'] });
+    const all = [...profiles, video];
+    expect(chooseApps(of(['code'], 'Mail'), all, [], '')).toMatchObject({
+      apps: ['code'],
+      problem: null,
+    });
+    const same = of(['code.exe'], 'Mail', ' youtube');
+    expect(ownersOf('code.exe', same.titleWords, all)).toEqual([video]);
+    const mail = newProfile('Mail', { apps: ['Code'], titleWords: ['Mail'] });
+    expect(ownersOf('code.exe', same.titleWords, [...all, mail])).toEqual([video, mail]);
+    expect(chooseApps(same, all, [], '').needsApp).toBe(true);
+    expect(chooseApps(same, all, [], 'Code').problem).toBe('Code belongs to “Video”.');
+    expect(chooseApps(same, all, ['code.exe'], '').problem).toContain('“Video” would have no app');
+    // Nor is it for every app when the file only forgot which.
+    expect(chooseApps(of([], 'Mail'), profiles.slice(1), [], '').needsApp).toBe(true);
+  });
+
+  it('have windows where the new one goes first', () => {
+    const video = newProfile('Video', { apps: ['code'], titleWords: ['YouTube'] });
+    const all = [...profiles, video];
+    const names = (...words: string[]) =>
+      outranked(of(['CODE.exe'], ...words), all).map(({ name }) => name);
+    expect(names('e')).toEqual(['Code']);
+    expect(names('YouTube Music')).toEqual(['Code', 'Video']);
+    // One for the whole app comes after any with words, and the same windows are a clash.
+    expect(names()).toEqual([]);
+    expect(names('youtube', 'YouTube Music')).toEqual(['Code']);
+    expect(outranked(of(['vim'], 'e'), all)).toEqual([]);
   });
 
   it('have to be named when none is left', () => {
-    const none = chooseApps(['code'], profiles, [], ' ');
+    const none = chooseApps(of(['code']), profiles, [], ' ');
     expect(none).toEqual({ apps: [], needsApp: true, problem: 'Say which app it is for.' });
-    expect(chooseApps(['code'], profiles, [], ' vim ')).toMatchObject({
+    expect(chooseApps(of(['code']), profiles, [], ' vim ')).toMatchObject({
       apps: ['vim'],
       problem: null,
     });
-    expect(chooseApps(['code'], profiles, [], 'Codium').problem).toBe('Codium belongs to “Code”.');
-    expect(chooseApps([], profiles, [], '').needsApp).toBe(true);
+    expect(chooseApps(of(['code']), profiles, [], 'Codium').problem).toBe(
+      'Codium belongs to “Code”.',
+    );
+    expect(chooseApps(of([]), profiles, [], '').needsApp).toBe(true);
     // Only the file can say that it is for every app.
-    expect(chooseApps([], profiles.slice(1), [], '')).toMatchObject({ apps: [], problem: null });
-    expect(chooseApps(['code'], profiles.slice(1), [], '').needsApp).toBe(true);
+    expect(chooseApps(of([]), profiles.slice(1), [], '')).toMatchObject({
+      apps: [],
+      problem: null,
+    });
+    expect(chooseApps(of(['code']), profiles.slice(1), [], '').needsApp).toBe(true);
   });
 });

@@ -81,6 +81,9 @@
           {#each store.listed as binding, index (index)}
             <li><kbd>{binding.trigger}</kbd> {describe([binding])}</li>
           {/each}
+          {#if store.board?.codec.isForeign}
+            <li class="muted">Keys are named as on a US keyboard.</li>
+          {/if}
         </ul>
       {:else if !store.hotkeys.length}
         <p class="muted">No hotkeys here yet.</p>

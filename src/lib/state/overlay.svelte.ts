@@ -12,8 +12,10 @@ import type { References } from '$lib/profiles/actions';
 import { hotkeysNow, keyOf, ordinaryKeys } from '$lib/profiles/hotkeys';
 import type { Binding } from '$lib/profiles/model';
 import { KeyboardService } from '$lib/services/keyboard-service';
+import { browserStorage } from '$lib/utils/storage';
 import { ViaClient } from '$lib/via/client';
 import type { Keymap } from '$lib/via/keymap';
+import { LegendsStore } from './legends.svelte';
 
 /** The keyboard as it is drawn, and what its keys do. */
 export interface Board {
@@ -49,11 +51,14 @@ export class OverlayStore {
   board = $state.raw<Board | null>(null);
   /** Counts refreshes, as a slow one must not undo a later one. */
   private turn = 0;
+  private readonly legends: LegendsStore;
 
   constructor(
     private readonly native: Native,
     private readonly registry: DefinitionRegistry,
-  ) {}
+  ) {
+    this.legends = new LegendsStore(native, browserStorage());
+  }
 
   /** Shows what is true now, each time the window appears. */
   async refresh(view: OverlayView | null): Promise<void> {
@@ -69,6 +74,7 @@ export class OverlayStore {
       this.native.profilesStatus(),
       this.native.plugins(),
       this.readBoard(layer).catch(() => null),
+      this.legends.refresh(),
     ]);
     if (turn !== this.turn) return;
     this.profile = status.profile ?? '';
@@ -123,6 +129,7 @@ export class OverlayStore {
       codec: new KeycodeCodec({
         protocolVersion: client.protocolVersion,
         customKeycodes: definition.customKeycodes,
+        legends: this.legends.shown,
       }),
       model: modelOf(definition.vendorId, definition.productId),
       keys,

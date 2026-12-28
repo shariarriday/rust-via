@@ -83,15 +83,17 @@ The status table below is the source of truth for what is done.
 | 53  | Push to talk, and muting while a key is held                     | Done. See [profiles.md](profiles.md#push-to-talk). Tried with a stand-in for the sound service; not with a real microphone.                                                                                                  |
 | 54  | Automations when a call begins or ends                           | Done. See [profiles.md](profiles.md#automations). Not tried in a real call.                                                                                                                                                  |
 | 55  | The volume of the app in front                                   | Done. See [profiles.md](profiles.md#the-volume-of-the-app-in-front). Not tried live.                                                                                                                                         |
+| 56  | Profiles for windows with some title only                        | Done. See [profiles.md](profiles.md#windows-with-some-title-only). Tried on X11 in a container; not on Windows, KDE, Sway or GNOME.                                                                                          |
+| 57  | Legends in the computer's layout                                 | Done. See [configurator.md](configurator.md). Tried on X11 in a container with nine layouts; not on Windows. Wayland does not tell the layout.                                                                               |
 
 ### Verified so far
 
 All of this runs in Docker and on CI:
 
-- 653 UI unit and component tests, at about 95% statement coverage;
-- 26 Playwright end-to-end tests;
+- 671 UI unit and component tests, at about 95% statement coverage;
+- 28 Playwright end-to-end tests;
 - a standalone C test for the optional firmware extension;
-- 346 Rust unit tests;
+- 356 Rust unit tests;
 - clippy with warnings as errors for Linux and Windows;
 - Linux deb and rpm packages build.
 

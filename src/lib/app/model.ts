@@ -1,3 +1,5 @@
+import type { Legends } from '$lib/keycodes/legends';
+
 /*
  * The desktop app itself: how it starts and quits, and what it says about itself
  * (src-tauri/src/commands.rs, label.rs and report.rs).
@@ -25,6 +27,8 @@ export interface AppBackend {
   onStartAtLogin(listener: (on: boolean) => void): Promise<() => void>;
   labels(): Promise<LabelStatus>;
   turnLabels(on: boolean): Promise<void>;
+  /** What the keys write with the layout in use; null where the system does not tell. */
+  keyLegends(): Promise<Legends | null>;
   /** Plain text to pass on when something is wrong, without anything private. */
   problemReport(): Promise<string>;
   openPage(page: Page): Promise<void>;

@@ -17,7 +17,7 @@
       const base = controller.keymap[0]?.[key.row]?.[key.col] ?? 0;
       return {
         ...key,
-        label: codec.info(base)?.title ?? codec.describe(base).main,
+        label: codec.shown(base)?.title ?? codec.describe(base).main,
         code: controller.keymap[active]?.[key.row]?.[key.col] ?? 0,
       };
     }),

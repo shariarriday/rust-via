@@ -84,6 +84,28 @@ describe('what is worth a look', () => {
     ]);
   });
 
+  it("tells where a profile for some windows takes the place of the whole app's", () => {
+    const same = hotkey('CAPS');
+    const chrome = code(same, hotkey('F1'), hotkey('F4', { value: '-5' }), hotkey('A'));
+    const look = (video: Partial<Profile>) => {
+      const profiles = [
+        chrome,
+        newProfile('Video', { apps: ['Code.exe'], titleWords: ['YouTube', 'Film'], ...video }),
+      ];
+      const hotkeys = listHotkeys(profiles);
+      return worthALook(hotkeys, { ...world, references: { ...world.references, profiles } });
+    };
+    // Also when that one is only about the lights.
+    const [found, ...others] = look({ bindings: [same] });
+    expect(others).toEqual([]);
+    expect(found?.text).toBe(
+      'F1 in Code does not work in windows with “YouTube” or “Film” in the title, where Video takes its place. Nor do 2 others.',
+    );
+    expect(found?.hotkey.binding).toBe(chrome.bindings[1]);
+    expect(look({ bindings: [...chrome.bindings] })).toEqual([]);
+    expect(look({ apps: ['firefox'] })).toEqual([]);
+  });
+
   it('ends with what does nothing, and leads to each', () => {
     const profiles = [
       general(

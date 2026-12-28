@@ -1,12 +1,20 @@
-//! The language the app in front types in, and Caps Lock.
+//! The language the app in front types in, what its keys write, and Caps Lock.
+
+use std::{mem, ptr};
 
 use windows_sys::Win32::Globalization::{
     GetLocaleInfoEx, LCIDToLocaleName, LOCALE_SENGLISHDISPLAYNAME,
 };
-use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, GetKeyboardLayout, VK_CAPITAL};
-use windows_sys::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId};
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
+    GetKeyState, GetKeyboardLayout, HKL, MAPVK_VSC_TO_VK_EX, MapVirtualKeyExW, ToUnicodeEx,
+    VK_CAPITAL, VK_SHIFT,
+};
+use windows_sys::Win32::UI::WindowsAndMessaging::{
+    GUITHREADINFO, GetForegroundWindow, GetGUIThreadInfo, GetWindowThreadProcessId,
+};
 
-use crate::platform::Language;
+use crate::keys::Key;
+use crate::platform::{Language, Legends, legends_by};
 
 /// Tells which language is in use. Windows keeps one for each window.
 pub struct Languages {
@@ -58,6 +66,55 @@ fn describe(id: u32) -> Option<Language> {
             code: known,
         })
     }
+}
+
+/// What the keys write in the window that has the keys now.
+pub fn legends() -> Option<Legends> {
+    let layout = layout_in_use();
+    Some(legends_by(|key, shift| write(key, shift, layout)))
+}
+
+/// Windows keeps a layout for each window. The page in this app's window is one of another
+/// program, and the layout changes there only.
+fn layout_in_use() -> HKL {
+    // SAFETY: plain queries; `info` has the size it says, and zeros are valid in it.
+    unsafe {
+        let front = GetForegroundWindow();
+        let mut info: GUITHREADINFO = mem::zeroed();
+        info.cbSize = mem::size_of::<GUITHREADINFO>() as u32;
+        let thread = GetWindowThreadProcessId(front, ptr::null_mut());
+        let told = GetGUIThreadInfo(thread, &mut info) != 0 && !info.hwndFocus.is_null();
+        let window = if told { info.hwndFocus } else { front };
+        GetKeyboardLayout(GetWindowThreadProcessId(window, ptr::null_mut()))
+    }
+}
+
+fn write(key: Key, shift: bool, layout: HKL) -> Option<String> {
+    /// An accent the user has typed still waits for its letter.
+    const LEAVE_ACCENTS: u32 = 1 << 2;
+    let mut held = [0u8; 256];
+    if shift {
+        held[usize::from(VK_SHIFT)] = 0x80;
+    }
+    let mut text = [0u16; 8];
+    let scan = u32::from(key.scan_code());
+    // SAFETY: plain calls; the state has 256 bytes, and `text` the length that is told.
+    let len = unsafe {
+        let key = MapVirtualKeyExW(scan, MAPVK_VSC_TO_VK_EX, layout);
+        let (state, room) = (held.as_ptr(), text.len() as i32);
+        ToUnicodeEx(
+            key,
+            scan,
+            state,
+            text.as_mut_ptr(),
+            room,
+            LEAVE_ACCENTS,
+            layout,
+        )
+    };
+    // Less than none is an accent, by itself in the first place.
+    let len = if len < 0 { 1 } else { len as usize };
+    text.get(..len).map(String::from_utf16_lossy)
 }
 
 pub fn caps_lock() -> bool {

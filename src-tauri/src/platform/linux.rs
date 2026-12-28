@@ -39,7 +39,7 @@ pub use audio::Recording;
 pub use clipboard::{Clipboard, Contents};
 pub use desktop::{Foreground, app_in_front, place_window, raise, start};
 pub use ending::on_ending;
-pub use language::{Languages, caps_lock};
+pub use language::{Languages, caps_lock, legends};
 pub use power::{Awake, power};
 pub use presence::{Presence, clock};
 pub use screen::{Capture, monitors};

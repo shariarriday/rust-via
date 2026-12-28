@@ -1,8 +1,8 @@
 import type { PickerCategory, PickerItem } from './codec';
 
 /**
- * Finds picker items whose QMK name, legend or description contains the
- * query (case-insensitive). Each keycode appears once, in category order.
+ * Finds picker items whose QMK name, legends or description contain the query
+ * (case-insensitive): the legends shown, and those of a US keyboard. Each keycode appears once, in category order.
  */
 export function searchPickerItems(
   categories: readonly PickerCategory[],
@@ -14,8 +14,8 @@ export function searchPickerItems(
   const results: PickerItem[] = [];
   for (const item of categories.flatMap((category) => category.items)) {
     if (seen.has(item.code)) continue;
-    const haystack = `${item.name} ${item.label} ${item.title}`.toLowerCase();
-    if (haystack.includes(needle)) {
+    const haystack = `${item.name} ${item.label} ${item.sublabel} ${item.us} ${item.title}`;
+    if (haystack.toLowerCase().includes(needle)) {
       seen.add(item.code);
       results.push(item);
     }

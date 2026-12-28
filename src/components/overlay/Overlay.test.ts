@@ -5,6 +5,7 @@ import { DefinitionRegistry } from '$lib/definition/registry';
 import { createDemoKeyboard } from '$lib/device/demo';
 import type { Binding } from '$lib/profiles/model';
 import { FakeNative } from '../../test/fake-native';
+import { GERMAN } from '../../test/fixtures';
 import Overlay from './Overlay.svelte';
 
 const binding = (trigger: string, value: string, change: Partial<Binding> = {}): Binding => ({
@@ -88,6 +89,22 @@ describe('Overlay', () => {
     native.showOverlay();
     expect(await screen.findByRole('group', { name: 'Hotkeys' })).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: 'Default' })).toBeInTheDocument();
+  });
+
+  it('draws the keys with the layout in use by then', async () => {
+    const { native, show } = setup();
+    native.plug(createDemoKeyboard());
+    native.shown = { show: 'layer', layer: 1, below: [0] };
+    show();
+    const name = 'KC_Y: Z (Y on a US keyboard)';
+    expect(await screen.findByRole('img', { name: 'KC_Y: Y' })).toBeInTheDocument();
+    native.legends = GERMAN;
+    native.showOverlay(native.shown);
+    expect(await screen.findByRole('img', { name })).toHaveTextContent('Z');
+    // As chosen in the settings.
+    localStorage.setItem('rust-via.legends', 'us');
+    native.showOverlay(native.shown);
+    expect(await screen.findByRole('img', { name: 'KC_Y: Y' })).toBeInTheDocument();
   });
 
   it('falls through every layer that is held', async () => {

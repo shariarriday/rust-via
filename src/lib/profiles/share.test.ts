@@ -14,6 +14,7 @@ const hotkey = (trigger: string, change: Partial<Binding>): Binding => ({
 
 const profile = newProfile('Code', {
   apps: ['Code.exe', 'code'],
+  titleWords: ['rust-via', 'Notes ', 'NOTES'],
   bindings: [
     hotkey('F1', { action: 'play', value: 'Greeting' }),
     hotkey('F2', { action: 'macro', value: 'Hi{do scene Red on}', when: 'tap', enabled: false }),
@@ -40,7 +41,11 @@ const file = () =>
 describe('a profile in a file', () => {
   it('comes back with the macros and scenes it uses, and no others', () => {
     const shared = readShared(file());
-    expect(shared.profile).toEqual({ ...profile, apps: ['Code.exe'] });
+    expect(shared.profile).toEqual({
+      ...profile,
+      apps: ['Code.exe'],
+      titleWords: ['rust-via', 'Notes'],
+    });
     expect(shared.macros).toEqual([macros[0]]);
     expect(shared.scenes.map(({ name }) => name)).toEqual(['Red', 'Blue']);
     expect(JSON.stringify(file())).not.toContain('secret');
@@ -55,6 +60,12 @@ describe('a profile in a file', () => {
       name: 'Unnamed',
       bindings: profile.bindings,
     });
+  });
+
+  it('is for every window when it was written before there were words for the title', () => {
+    const json = file();
+    delete json.profile.titleWords;
+    expect(readShared(json).profile.titleWords).toEqual([]);
   });
 
   it('brings nothing in that is not shown', () => {
@@ -105,6 +116,8 @@ describe('a profile in a file', () => {
   it.each<[string, Json]>([
     ['a blank app', { apps: ['code', ' '] }],
     ['a blank name', { name: '' }],
+    ['blank words for the title', { titleWords: ['YouTube', ' '] }],
+    ['words for the title that are no list', { titleWords: 'YouTube' }],
     ['lighting that is no bytes', { lighting: [{ command: [3, 256], value: [1] }] }],
     ['a colour that is none', { hotkeyLight: { color: 'url(evil)', only: true } }],
   ])('is refused with %s', (_, change) => {

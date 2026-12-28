@@ -116,6 +116,7 @@ The packages also recommend, and work without:
 | External plugins  | `plugins\`, same folder                                                    | `plugins/`, same folder                     |
 | Added definitions | The web view's local storage                                               | same                                        |
 | First start seen  | The web view's local storage                                               | same                                        |
+| US legends chosen | The web view's local storage                                               | same                                        |
 | Start at login    | Registry run key, from the autostart plugin                                | `~/.config/autostart/` entry                |
 
 Nothing here leaves the computer. Profiles and restore points are plain JSON and hold everything typed

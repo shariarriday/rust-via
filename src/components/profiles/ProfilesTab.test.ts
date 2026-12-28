@@ -175,6 +175,36 @@ describe('ProfilesTab', () => {
     expect(saveButton()).toBeDisabled();
   });
 
+  it('has a profile for one website', async () => {
+    const { native, toast } = await setup((native) => {
+      native.profiles.profiles.push(newProfile('Web', { apps: ['firefox'] }));
+    });
+    expect(screen.queryByLabelText('Words in the title')).not.toBeInTheDocument();
+    await fireEvent.click(screen.getByRole('button', { name: 'New profile' }));
+    const type = async (label: string, value: string, button: string) => {
+      await fireEvent.input(screen.getByLabelText(label), { target: { value } });
+      await fireEvent.click(screen.getByRole('button', { name: button }));
+    };
+    await type('App to add', 'firefox', 'Add app');
+    expect(screen.getByText(/Every window. To have a profile for one website/)).toBeInTheDocument();
+    for (const words of [' YouTube ', 'youtube', 'Film'])
+      await type('Words in the title', words, 'Add words');
+    const list = within(screen.getByRole('navigation', { name: 'Profiles' }));
+    const item = list.getByRole('button', { name: /^New profile firefox/ });
+    expect(item).toHaveTextContent('firefox with “YouTube” or “Film” in the title');
+    await fireEvent.click(screen.getByRole('button', { name: 'Remove Film' }));
+    await fireEvent.click(saveButton());
+    await waitFor(() => expect(toast()).toBe('Profiles saved.'));
+    expect(native.profiles.profiles[2]).toMatchObject({
+      apps: ['firefox'],
+      titleWords: ['YouTube'],
+    });
+    // The whole app is still without a profile when only some of its windows have one.
+    await fireEvent.click(screen.getByRole('button', { name: /^Web/ }));
+    await fireEvent.click(screen.getByRole('button', { name: 'Remove firefox' }));
+    expect(list.getByRole('button', { name: '+ firefox' })).toBeInTheDocument();
+  });
+
   it('explains why profiles could not be saved and can revert', async () => {
     const { native, toast } = await setup();
     await fireEvent.click(screen.getByRole('button', { name: 'New profile' }));
@@ -404,6 +434,45 @@ describe('ProfilesTab', () => {
       expect(native.profiles.profiles.map(({ apps }) => apps)).toEqual([
         [],
         ['codium'],
+        ['code', 'vim'],
+      ]);
+    });
+
+    it('leaves an app to its profile when it is only for some windows', async () => {
+      const { native } = await setup(mine);
+      const titleWords = ['rust\u202evia'];
+      const some = { ...theirs, profile: { ...theirs.profile, titleWords } };
+      await choose(JSON.stringify(shareProfile(some)));
+      const dialog = within(await screen.findByRole('dialog'));
+      expect(dialog.getByText(/^Only in windows/)).toHaveTextContent(
+        'Only in windows with “rust‹202e›via” in the title. There it goes before your profile “Code”.',
+      );
+      expect(dialog.queryByLabelText(/^Take code/)).not.toBeInTheDocument();
+      await fireEvent.click(dialog.getByRole('button', { name: 'Add profile' }));
+      await waitFor(() => expect(native.profiles.profiles).toHaveLength(3));
+      expect(native.profiles.profiles[1]?.apps).toEqual(['Code.exe', 'codium']);
+      expect(native.profiles.profiles[2]).toMatchObject({ apps: ['code', 'vim'], titleWords });
+    });
+
+    it('names every profile that an app would be taken from', async () => {
+      const { native } = await setup((native) => {
+        const video = { apps: ['code', 'firefox'], titleWords: ['YouTube', 'Film'] };
+        const mail = { apps: ['code', 'thunderbird'], titleWords: ['Mail'] };
+        native.profiles.profiles.push(newProfile('Video', video), newProfile('Mail', mail));
+      });
+      const titleWords = ['YouTube', 'Mail'];
+      const both = { ...theirs, profile: { ...theirs.profile, titleWords } };
+      await choose(JSON.stringify(shareProfile(both)));
+      const dialog = within(await screen.findByRole('dialog'));
+      await fireEvent.click(
+        dialog.getByLabelText('Take code from your profiles “Video” and “Mail”'),
+      );
+      await fireEvent.click(dialog.getByRole('button', { name: 'Add profile' }));
+      await waitFor(() => expect(native.profiles.profiles).toHaveLength(4));
+      expect(native.profiles.profiles.map(({ apps }) => apps)).toEqual([
+        [],
+        ['firefox'],
+        ['thunderbird'],
         ['code', 'vim'],
       ]);
     });

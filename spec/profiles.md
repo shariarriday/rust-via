@@ -6,6 +6,7 @@ run in the Rust core, in the background, while the window is closed.
 | Part                               | Code                                                                                                           |
 | ---------------------------------- | -------------------------------------------------------------------------------------------------------------- |
 | Settings file and checking         | `src-tauri/src/profiles.rs`, `src-tauri/src/profiles_file.rs`                                                  |
+| Titles of windows                  | `src-tauri/src/titles.rs`                                                                                      |
 | Key logic                          | `src-tauri/src/engine.rs`; whole sequences of keys are tested in `src-tauri/src/engine/arrives.rs`             |
 | What hotkeys can do                | `src-tauri/src/actions.rs`                                                                                     |
 | Overlay                            | `src-tauri/src/overlay.rs`, `src-tauri/src/layers.rs`, `src/components/overlay/`                               |
@@ -56,7 +57,8 @@ run in the Rust core, in the background, while the window is closed.
         { "command": [3, 4], "value": [170, 255] }
       ],
       "matchScreen": false
-    }
+    },
+    { "name": "Videos", "apps": ["chrome.exe", "firefox"], "titleWords": ["YouTube"] }
   ],
   "macros": [
     { "name": "Greeting", "text": "Kind regards{KC_ENT}" },
@@ -87,6 +89,7 @@ run in the Rust core, in the background, while the window is closed.
 | `paused`                 | Turns every profile off without forgetting them. Changed only by _Pause_, never by a save.                                                                                  |
 | `profiles[].name`        | Shown in the UI and in the status                                                                                                                                           |
 | `profiles[].apps`        | Program names it is for. Empty means the default profile                                                                                                                    |
+| `profiles[].titleWords`  | Only for windows of these apps with one of these texts [in the title](#windows-with-some-title-only). Empty means every window                                              |
 | `profiles[].bindings`    | Key bindings; see below                                                                                                                                                     |
 | `profiles[].lighting`    | VIA custom values to set while the profile is in use: `command` is `[channel, id]`, `value` is 1–29 bytes                                                                   |
 | `profiles[].matchScreen` | The keyboard's colour follows the screen while the profile is in use; see [screen-colour.md](screen-colour.md)                                                              |
@@ -132,7 +135,7 @@ Missing fields take their defaults, so a hand-written file can be short.
     window of `ApplicationFrameHost.exe`; the app is the one whose own window is in it, or, while it is
     minimised, whose window has the same title. While such an app is still starting, no app is known;
   - on X11, the process of the active window, through `_NET_ACTIVE_WINDOW`, `_NET_WM_PID`
-    and `/proc/<pid>/exe`;
+    and `/proc/<pid>/exe`, and its title through `_NET_WM_NAME`;
   - on Wayland, whatever the desktop offers; see [Wayland](#wayland).
 
   It is checked every 250 ms.
@@ -142,11 +145,36 @@ Missing fields take their defaults, so a hand-written file can be short.
   - **bindings:** the app profile's binding for a trigger wins; otherwise the default's applies;
   - **lighting:** the default's settings, with each setting the app profile also lists replaced
     by the app profile's value.
-- **Uniqueness:** at most one profile may have no apps, and an app may appear in only one profile.
-  Saving refuses anything else.
+- **Uniqueness:** at most one profile may have no apps, and an app may appear in only one profile, or in
+  several that ask for different words in the title. Saving refuses anything else.
 - **Unknown app:** when the app in front cannot be told, only the default profile applies.
 - **Staying with a profile:** a hotkey, or the menu in the Profiles tab, keeps one profile in use
   whatever app is in front. It is forgotten when the app quits, or when the profile is gone.
+
+### Windows with some title only
+
+A profile can be for one website or project: `chrome.exe` with `YouTube`, or `Code.exe` with `rust-via`.
+
+- **Words** match anywhere in the title, ignoring case and what nobody sees: browsers put invisible characters
+  and odd spaces into their titles. There are no patterns. With several, one is enough.
+- **Which goes first:** one whose words are in the title takes the place of the one for the whole app,
+  whatever their order. Its hotkeys and lighting add to the default profile's, not to those of the
+  app's, so that one profile and the default are in use, as ever. When several match, the longest words win:
+  `YouTube Music` before `YouTube`.
+- **Following:** the title is read together with the app in front, so another tab counts at once.
+- **Titles that blink,** such as between the name of a page and "New message", do not switch back and forth:
+  words that are gone from the title count for another 1.5 s. So leaving a tab takes that long. Another
+  window counts at once.
+- **A key that is held** while the profile changes ends what it began, as when another app comes to the front.
+- **Titles are private:** they name people, mails and pages. One is only read while a profile asks for words
+  in the app in front, is compared and dropped. What the engine keeps are the words from the profile. A title
+  is never saved, logged or shown, nor passed to the UI, to plugins or into a message, the problem report or
+  typing statistics; its type can be neither printed nor written to a file. wlroots' desktops and KDE Plasma
+  tell titles by themselves. There, listening for them begins when a profile that asks for words is needed, and
+  ends when no profile does any more, or profiles are paused. In between they tell those of other apps, too:
+  only the last one is kept on KDE, and each window's on wlroots, and none is looked at.
+- **Where titles cannot be known,** the Profiles tab says so as soon as one mattered, and the profile for the
+  whole app applies.
 
 ### Resting
 
@@ -734,11 +762,11 @@ lighting of whatever profile is in use, until it is pressed again; `next` goes t
 Wayland leaves it to each desktop what programs may know and do. The core tries these in order
 (`platform/linux/desktop/`):
 
-| Desktop                          | Through                                                               | App in front | Focus an app | Move windows                                       |
-| -------------------------------- | --------------------------------------------------------------------- | ------------ | ------------ | -------------------------------------------------- |
-| Sway, Hyprland, labwc and others | `zwlr_foreign_toplevel_management_v1`, wlroots' protocol for taskbars | Yes          | Yes          | Maximise and minimise, where the desktop allows it |
-| KDE Plasma                       | Small KWin scripts, which answer over the session bus                 | Yes          | Yes          | Yes                                                |
-| GNOME                            | The extension "Focused Window D-Bus"                                  | With it      | No           | No                                                 |
+| Desktop                          | Through                                                               | App in front, and its title | Focus an app | Move windows                                       |
+| -------------------------------- | --------------------------------------------------------------------- | --------------------------- | ------------ | -------------------------------------------------- |
+| Sway, Hyprland, labwc and others | `zwlr_foreign_toplevel_management_v1`, wlroots' protocol for taskbars | Yes                         | Yes          | Maximise and minimise, where the desktop allows it |
+| KDE Plasma                       | Small KWin scripts, which answer over the session bus                 | Yes                         | Yes          | Yes                                                |
+| GNOME                            | The extension "Focused Window D-Bus"                                  | With it                     | No           | No                                                 |
 
 - Wayland names apps like `org.gnome.Nautilus`. The last part counts as the program's name, unless
   the desktop also tells the process.
@@ -767,6 +795,8 @@ Also only in the desktop app. It shows the same settings from the side of the ke
   - shortcuts most people use, such as `Ctrl+C`, `Alt+F4` and `Win+D`, when pressing them does something
     else. Held or double-tapped, they leave the shortcut as it is;
   - hotkeys of an app that take the place of different ones in the default profile, with what those do;
+  - hotkeys of an app that do not work in some of its windows, because a profile for their title goes first
+    and does not have them. It says so once for each two profiles;
   - hotkeys that are off.
 
 - **Recording** takes the next key with the modifiers held. A second key pressed while the first is still
@@ -796,11 +826,12 @@ unsaved edits.
   missing Linux access, a refused Windows hook or a lighting error.
 - **Use:** follows the app in front, or always stays with one profile.
 - **Pause box:** turns profiles off and on. If pausing fails, the box goes back to the real state.
-- **Profile list:** each profile with its apps, or _Every app_. _New profile_ adds one, and chips
-  for recent apps that have no profile create one for that app.
+- **Profile list:** each profile with its apps and the words for the title, or _Every app_. _New profile_
+  adds one, and chips for recent apps that have no profile for all their windows create one for that app.
 - **Editor:**
   - name;
   - apps, added from recent apps or typed;
+  - words for the title of the window, once there is an app;
   - key rows, each with an on/off box, a trigger, how it is pressed, an action and its value;
   - _Light the keys that have hotkeys_, where the firmware can;
   - lighting, with _Use current lighting_, _Use a scene_, which copies one, _Clear lighting_ and _Match
@@ -866,10 +897,13 @@ that the user has not seen and agreed to:
 - **Names** that exist already, saved or only edited, get a number, as in `Code (2)`, wherever the file calls
   them. So do names that mean something to the user's own hotkeys, such as `none` or, next to a scene _Red_,
   `Red on`.
+- **With words for the title,** a profile goes before the user's own for the whole app, and before those with
+  shorter words. The dialog names them.
 - **Hotkeys that refer to something** neither in the file nor here, such as another profile, are left out, and
   the dialog says which.
-- **Apps** that belong to another profile stay there unless the user ticks them, and cannot be the last one of
-  that profile. When none is left, or the file is for every app and there is such a profile already, the
+- **Apps** that belong to another profile, with the same words for the title or both without, stay there
+  unless the user ticks them, which names every profile that would lose one. They cannot be the last one of
+  such a profile. When none is left, or the file is for every app and there is such a profile already, the
   user names an app.
 
 A file that is something else, damaged, from a newer version or larger than 200 kB is refused with a reason.
@@ -898,3 +932,5 @@ Errors name the place at fault, so they can be shown as they are:
 | `profile "Code": lighting needs a [channel, id] command and 1-29 value bytes` | Malformed lighting entry                     |
 | `"A" and "B" both have no apps; add the apps each one is for`                 | Two default profiles                         |
 | `"code" is in both "A" and "B"`                                               | An app in two profiles                       |
+| `"chrome" with "youtube" in the title is in both "A" and "B"`                 | The same words for an app in two profiles    |
+| `profile "Code": words for the title of a window need an app; …`              | Words for the title, but no app              |

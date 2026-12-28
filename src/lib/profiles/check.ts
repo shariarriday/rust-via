@@ -9,7 +9,7 @@ import {
   sameKeys,
   type Hotkey,
 } from './hotkeys';
-import type { Binding } from './model';
+import { appId, type Binding, type Profile } from './model';
 import { isKept, usualUse } from './system-shortcuts';
 
 /** A hotkey that never works, or may surprise. */
@@ -96,6 +96,34 @@ export function worthALook(hotkeys: readonly Hotkey[], world: World): Finding[] 
     return `takes the place of ${what.join(', ')} in ${nameOf(hidden[0]!)}.`;
   };
 
+  /** Told once for each two profiles, as it can go for many hotkeys. */
+  const missingIn = (special: Profile): Finding[] => {
+    const isOfApp = ({ apps, titleWords }: Profile) =>
+      !titleWords.length &&
+      apps.some((app) => special.apps.some((own) => appId(own) === appId(app)));
+    const isThereToo = ({ binding }: Hotkey) =>
+      special.bindings.some(
+        (own) =>
+          own.enabled &&
+          sameKeys(own.trigger) === sameKeys(binding.trigger) &&
+          sameDeed(own, binding),
+      );
+    const missing = onKeys.filter((hotkey) => isOfApp(hotkey.profile) && !isThereToo(hotkey));
+    const firsts = missing.filter(
+      ({ profile }, at) => missing.findIndex((other) => other.profile === profile) === at,
+    );
+    return firsts.map((hotkey) => {
+      const more = missing.filter(({ profile }) => profile === hotkey.profile).length - 1;
+      const words = special.titleWords.map((text) => `“${short(text)}”`).join(' or ');
+      const others = more ? ` Nor ${more === 1 ? 'does 1 other' : `do ${more} others`}.` : '';
+      const where = `windows with ${words} in the title`;
+      return {
+        text: `${hotkey.binding.trigger} in ${nameOf(hotkey)} does not work in ${where}, where ${special.name || 'Unnamed'} takes its place.${others}`,
+        hotkey,
+      };
+    });
+  };
+
   const off = ({ binding }: Hotkey) => (binding.enabled ? null : 'is turned off.');
 
   const find = (all: readonly Hotkey[], tell: (hotkey: Hotkey) => string | null): Finding[] =>
@@ -111,6 +139,7 @@ export function worthALook(hotkeys: readonly Hotkey[], world: World): Finding[] 
     ...find(inUse, unfinished),
     ...find(onKeys, covers),
     ...find(onKeys, replaces),
+    ...references.profiles.filter(({ titleWords }) => titleWords.length).flatMap(missingIn),
     ...find(hotkeys, off),
   ];
 }

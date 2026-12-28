@@ -20,7 +20,7 @@ use crate::history::{Cause, History, Point};
 use crate::label::{self, Labels, Now};
 use crate::layers::{self, Layers};
 use crate::lighting::{self, Lights, Quiet};
-use crate::platform::{self, Awake, Display, SoundOutput};
+use crate::platform::{self, Awake, Display, Legends, SoundOutput};
 use crate::plugins::{self, Host};
 use crate::profiles::Config;
 use crate::typing::{Counts, TypingStats};
@@ -174,6 +174,12 @@ pub fn labels(labels: State<Arc<Labels>>) -> label::Status {
 #[tauri::command(async)]
 pub fn turn_labels(labels: State<Arc<Labels>>, on: bool) -> Answer<()> {
     answer(labels.turn(on))
+}
+
+/// What the keys write with the computer's layout, unless the system does not tell.
+#[tauri::command(async)]
+pub fn key_legends() -> Option<Legends> {
+    platform::legends()
 }
 
 // Typing statistics

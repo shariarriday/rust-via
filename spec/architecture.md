@@ -42,6 +42,7 @@ flowchart LR
 | `plugins/`         | The `Plugin` and `Effect` interfaces, the host, the built-in plugins and external ones. See [plugins.md](plugins.md)                                                                       |
 | `background.rs`    | Follows the app in front, rests in its own window, sets automations off, asks for profile lighting and screen colour, reports status                                                       |
 | `actions.rs`       | What hotkeys can do besides pressing keys: `Act`, carried out by `platform` and `commands`                                                                                                 |
+| `titles.rs`        | Which words of a profile the title of the window in front has. Titles are compared and dropped here                                                                                        |
 | `overlay.rs`       | The window that shows the hotkeys or a layer while a key is held, or a label for a moment                                                                                                  |
 | `label.rs`         | A word on the screen about what a hotkey did or why it failed: what it says, for how long, and whether the user wants it                                                                   |
 | `layers.rs`        | Works out which layer's key is held, and has the overlay show that layer                                                                                                                   |
@@ -63,7 +64,7 @@ flowchart LR
 | `history.rs`       | Restore points: the last 20 copies of the setup, which the UI collects and puts back                                                                                                       |
 | `report.rs`        | The problem report: what it says, and what it leaves out                                                                                                                                   |
 | `store.rs`         | Reads and atomically writes the settings files                                                                                                                                             |
-| `platform/`        | The same small API for Windows and Linux: key watching and typing, the clipboard, the app in front, screen sampling, sound, sensors, what is under way                                     |
+| `platform/`        | The same small API for Windows and Linux: key watching and typing, what keys write, the clipboard, the app in front, screen sampling, sound, sensors, what is under way                    |
 | `tray.rs`          | Tray icon and menu                                                                                                                                                                         |
 
 ### Interfaces
@@ -245,6 +246,7 @@ The UI reaches the core through Tauri commands (`src/lib/native/index.ts`):
 | `fix_double_presses`                                        | Holds back the second press of keys that fire twice, or lets it through again                          |
 | `overlay_view`                                              | What the overlay's window shows: hotkeys, a layer, a label or nothing                                  |
 | `labels`, `turn_labels`                                     | Whether a [label](profiles.md#labels) says what a hotkey did; turns that on and off                    |
+| `key_legends`                                               | What the keys write with the layout in use, plain and with Shift, by keycode; `null` if unknown        |
 | `about`, `start_at_login`                                   | The version, and whether the app starts at login; changes that, also in the tray                       |
 | `problem_report`                                            | Plain text to pass on when [something is wrong](configurator.md#settings)                              |
 | `open_page`                                                 | Opens a page the core knows in the browser; the UI cannot name an address                              |
@@ -309,7 +311,7 @@ The UI is layered so everything above the device can run against a simulated key
 ```text
 components/          tabs and widgets
 lib/state            KeyboardController, LiveLighting, ProfilesStore, PluginsStore, RestorePointsStore,
-                     AppStore, toasts, confirmations
+                     LegendsStore, AppStore, toasts, confirmations
 lib/backup           backup files: what they hold, collecting it, and what restoring one would do
 lib/lighting         what each LED shows: QMK's effects, the preview, the light bar
 lib/device           KeyboardModel: what is special about a model; SimulatedKeyboard

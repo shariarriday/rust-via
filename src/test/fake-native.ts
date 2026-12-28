@@ -1,6 +1,7 @@
 import type { About, LabelStatus, Page } from '$lib/app/model';
 import type { SimulatedKeyboard } from '$lib/device/simulated-keyboard';
 import type { Cause, RestorePoint } from '$lib/backup/history';
+import type { Legends } from '$lib/keycodes/legends';
 import type { LayerOverlaySettings, LayerOverlayStatus, OverlayView } from '$lib/layers/model';
 import type { KeyboardRefusal, Native, NativeKeyboardInfo } from '$lib/native';
 import { DemoPlugins } from '$lib/plugins/demo';
@@ -36,6 +37,7 @@ class Listeners<T> {
 export const newProfile = (name: string, change: Partial<Profile> = {}): Profile => ({
   name,
   apps: [],
+  titleWords: [],
   bindings: [],
   lighting: [],
   matchScreen: false,
@@ -100,6 +102,8 @@ export class FakeNative extends DemoPlugins implements Native {
   shown: OverlayView | null = { show: 'hotkeys' };
   startsAtLogin = true;
   labelStatus: LabelStatus = { on: true, takesFocus: false };
+  /** What the keys write, or null as on Wayland. */
+  legends: Legends | null = null;
   report = 'rust-via 1.2.3\nProblems: none';
   /** What was opened in the browser. */
   readonly pages: Page[] = [];
@@ -271,6 +275,10 @@ export class FakeNative extends DemoPlugins implements Native {
   async turnLabels(on: boolean): Promise<void> {
     this.failIfAsked();
     this.labelStatus = { ...this.labelStatus, on };
+  }
+
+  async keyLegends(): Promise<Legends | null> {
+    return this.legends;
   }
 
   async problemReport(): Promise<string> {

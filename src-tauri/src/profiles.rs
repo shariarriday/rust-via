@@ -1,9 +1,11 @@
 //! Per-app profiles: the settings file, and its checked, ready-to-use form.
 //!
 //! A profile without apps is the default: its bindings and lighting apply
-//! everywhere, and the profile of the app in front adds to or overrides them.
+//! everywhere, and the profile of the app in front adds to or overrides them. That
+//! can be one for windows with certain words in their title only.
 //! Either may have the keyboard follow the screen's colour instead.
 
+use std::cmp::Reverse;
 use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
@@ -19,6 +21,7 @@ use crate::rules::{Rule, Rules};
 use crate::screen::ScreenSettings;
 use crate::snippets::{Snippet, Snippets};
 use crate::talk::Talk;
+use crate::titles::fold;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -82,6 +85,8 @@ pub struct Profile {
     pub name: String,
     /// Program file names it is for, such as `code.exe` or `firefox`.
     pub apps: Vec<String>,
+    /// Only for windows of these apps that have one of these texts in their title.
+    pub title_words: Vec<String>,
     pub bindings: Vec<Binding>,
     pub lighting: Vec<Setting>,
     /// The keyboard's colour follows the screen while this profile is in use.
@@ -209,6 +214,8 @@ impl Combo {
 pub struct Front {
     /// The app in front.
     pub app: Option<String>,
+    /// The words of a profile that its window has in the title. Never the title itself.
+    pub words: Option<String>,
     /// The profile the user chose to stay with, by name.
     pub pinned: Option<String>,
     /// The lighting scene the user chose, by name.
@@ -238,6 +245,8 @@ pub struct Compiled {
 struct Ready {
     name: String,
     apps: Vec<String>,
+    /// None for every window of the apps.
+    words: Vec<String>,
     bindings: HashMap<Combo, Gestures>,
     lighting: Vec<Setting>,
     match_screen: bool,
@@ -245,6 +254,18 @@ struct Ready {
 }
 
 impl Ready {
+    /// The windows it is for, by app and words in the title. Each is empty for any.
+    fn windows(&self) -> impl Iterator<Item = (&str, &str)> {
+        let or_any = |list: &'_ [String]| list.is_empty().then_some("");
+        let words = move || {
+            let words = self.words.iter().map(String::as_str);
+            words.chain(or_any(&self.words))
+        };
+        let apps = self.apps.iter().map(String::as_str);
+        let apps = apps.chain(or_any(&self.apps));
+        apps.flat_map(move |app| words().map(move |words| (app, words)))
+    }
+
     /// Whether a key does something at once.
     fn acts_at_once(&self, combo: Combo) -> bool {
         self.bindings
@@ -272,19 +293,23 @@ impl Config {
                     .with_context(|| format!("profile \"{}\"", p.name))
             })
             .collect::<Result<_>>()?;
-        // Each app, and "every app", may belong to one profile only.
-        let mut owners: HashMap<&str, &str> = HashMap::new();
+        // Each app, and "every app", may belong to one profile only, or to several that
+        // ask for different words.
+        let mut owners: HashMap<(&str, &str), &str> = HashMap::new();
         for profile in &profiles {
-            let apps = profile.apps.iter().map(String::as_str);
-            for app in apps.clone().chain(profile.apps.is_empty().then_some("")) {
-                if let Some(other) = owners.insert(app, &profile.name) {
-                    match app {
-                        "" => bail!(
-                            "\"{other}\" and \"{}\" both have no apps; add the apps each one is for",
-                            profile.name
-                        ),
-                        app => bail!("\"{app}\" is in both \"{other}\" and \"{}\"", profile.name),
-                    }
+            let name = &profile.name;
+            for window in profile.windows() {
+                let Some(other) = owners.insert(window, name) else {
+                    continue;
+                };
+                match window {
+                    ("", _) => bail!(
+                        "\"{other}\" and \"{name}\" both have no apps; add the apps each one is for"
+                    ),
+                    (app, "") => bail!("\"{app}\" is in both \"{other}\" and \"{name}\""),
+                    (app, words) => bail!(
+                        "\"{app}\" with \"{words}\" in the title is in both \"{other}\" and \"{name}\""
+                    ),
                 }
             }
         }
@@ -388,15 +413,32 @@ impl Profile {
             Ok::<_, anyhow::Error>((color, light.only))
         });
         check_lighting(&self.lighting)?;
+        let words = distinct(&self.title_words, fold);
+        ensure!(
+            !words.iter().any(String::is_empty),
+            "the words for the title of a window are empty"
+        );
+        ensure!(
+            words.is_empty() || !self.apps.is_empty(),
+            "words for the title of a window need an app; add the one they are for"
+        );
         Ok(Ready {
             name: self.name.clone(),
-            apps: self.apps.iter().map(|app| app_id(app)).collect(),
+            apps: distinct(&self.apps, app_id),
+            words,
             bindings,
             lighting: self.lighting.clone(),
             match_screen: self.match_screen,
             hotkey_light: hotkey_light.transpose()?,
         })
     }
+}
+
+/// Names in the form they are compared in, each once: `Code.exe` and `code` are the same.
+fn distinct(names: &[String], id: impl Fn(&str) -> String) -> Vec<String> {
+    let mut seen = HashSet::new();
+    let ids = names.iter().map(|name| id(name));
+    ids.filter(|id| seen.insert(id.clone())).collect()
 }
 
 fn check_lighting(lighting: &[Setting]) -> Result<()> {
@@ -557,11 +599,35 @@ impl Compiled {
         !self.paused && (profiles || self.rules.needs().app)
     }
 
+    /// Whether a profile is for some windows only, of this app or of any.
+    pub fn follow_titles(&self, app: Option<&str>) -> bool {
+        let app = app.map(app_id);
+        let of_app = |p: &Ready| app.as_ref().is_none_or(|app| p.apps.contains(app));
+        !self.paused
+            && self
+                .profiles
+                .iter()
+                .any(|p| !p.words.is_empty() && of_app(p))
+    }
+
+    /// The words that profiles ask for and a title has. The longest say most.
+    pub fn words_in(&self, app: &str, title: &str) -> Option<String> {
+        let (app, title) = (app_id(app), fold(title));
+        let of_app = self.profiles.iter().filter(|p| p.apps.contains(&app));
+        let found = of_app
+            .flat_map(|p| &p.words)
+            .filter(|words| title.contains(words.as_str()));
+        found
+            .min_by_key(|words| Reverse(words.chars().count()))
+            .cloned()
+    }
+
     pub fn has_profile(&self, name: &str) -> bool {
         self.profiles.iter().any(|p| p.name == name)
     }
 
-    /// The profile for the app in front, or the one to stay with, and the default one.
+    /// The profile for the window in front, or the one to stay with, and the default one.
+    /// One that asks for words in the title takes the place of the one for the whole app.
     fn matching(&self, front: &Front) -> (Option<&Ready>, Option<&Ready>) {
         let find = |wanted: &dyn Fn(&Ready) -> bool| self.profiles.iter().find(|p| wanted(p));
         let default = find(&|p| p.apps.is_empty());
@@ -570,7 +636,11 @@ impl Compiled {
             Some(pinned) => Some(pinned).filter(|p| !p.apps.is_empty()),
             None => {
                 let app = front.app.as_deref().map(app_id);
-                app.and_then(|app| find(&|p| p.apps.contains(&app)))
+                let of_app = |p: &Ready| app.as_ref().is_some_and(|app| p.apps.contains(app));
+                let has_words =
+                    |p: &Ready| front.words.as_ref().is_some_and(|w| p.words.contains(w));
+                find(&|p| of_app(p) && has_words(p))
+                    .or_else(|| find(&|p| of_app(p) && p.words.is_empty()))
             }
         };
         (own, default)
@@ -1215,6 +1285,60 @@ mod tests {
     }
 
     #[test]
+    fn a_profile_can_be_for_some_windows_of_an_app() {
+        let with = |name: &str, words: &[&str]| Profile {
+            title_words: words.iter().map(|w| w.to_string()).collect(),
+            ..profile(name, &["chrome.exe", "Chrome"], vec![], vec![])
+        };
+        let compile = |profiles: &[Profile]| {
+            let config = Config {
+                profiles: profiles.to_vec(),
+                ..Config::default()
+            };
+            config.compile().map_err(|error| format!("{error:#}"))
+        };
+        let default = profile("Default", &[], vec![], vec![]);
+        let all = [
+            default.clone(),
+            with("Chrome", &[]),
+            with("Video", &["YouTube", "Film"]),
+            with("Music", &[" youtube MUSIC "]),
+        ];
+        let name = |compiled: &Compiled, app: &str, title: &str| {
+            let words = compiled.words_in(app, title);
+            let front = Front {
+                words,
+                ..front(app)
+            };
+            compiled.profile_name(&front).unwrap().to_owned()
+        };
+        // Whatever their order is, words go before none, and longer ones before others.
+        for order in [[0, 1, 2, 3], [3, 2, 1, 0], [1, 0, 3, 2]] {
+            let compiled = compile(&order.map(|at| all[at].clone())).unwrap();
+            assert_eq!(name(&compiled, "chrome", "(3) A YOUTUBE film"), "Video");
+            assert_eq!(name(&compiled, "chrome", "YouTube Music"), "Music");
+            assert_eq!(name(&compiled, "chrome", "News"), "Chrome");
+            assert_eq!(name(&compiled, "code", "YouTube"), "Default");
+            assert!(compiled.follow_titles(Some("CHROME.exe")));
+            assert!(!compiled.follow_titles(Some("code")));
+        }
+        let without = compile(&[default.clone(), with("Video", &["YouTube"])]).unwrap();
+        assert_eq!(name(&without, "chrome", "News"), "Default");
+
+        let error = |profiles: &[Profile]| compile(profiles).unwrap_err();
+        assert_eq!(
+            error(&[with("A", &["Mail", "News"]), with("B", &["news"])]),
+            "\"chrome\" with \"news\" in the title is in both \"A\" and \"B\""
+        );
+        let general = Profile {
+            apps: vec![],
+            ..with("A", &["Mail"])
+        };
+        assert!(error(&[general]).starts_with("profile \"A\": words for the title of a window"));
+        assert!(error(&[with("A", &[" "])]).ends_with("are empty"));
+    }
+
+    #[test]
     fn plays_macros_from_the_library() {
         let mut config = config();
         config.macros.push(Named {
@@ -1254,6 +1378,7 @@ mod tests {
         let config: Config = serde_json::from_str(old).unwrap();
         let hi = binding("F1", Action::Macro, "hi");
         assert_eq!(config.profiles[0].bindings, [hi]);
+        assert!(config.profiles[0].title_words.is_empty());
         assert!(config.macros.is_empty() && config.rules.is_empty());
         assert_eq!(config.tap_time, TAP_TIME);
     }

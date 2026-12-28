@@ -368,3 +368,59 @@ test('sets up a call: push to talk, the volume of the app and an automation', as
     { trigger: { on: 'callBegan' }, action: 'toggle', value: 'awake on', enabled: true },
   ]);
 });
+
+test('makes a profile for one website', async ({ page }) => {
+  await withCore(page);
+  await page.setViewportSize({ width: 720, height: 900 });
+  await page.goto('/');
+  await page.getByRole('tab', { name: 'Profiles' }).click();
+  await page.getByRole('button', { name: 'New profile', exact: true }).click();
+  await page.getByLabel('Name').fill('Videos');
+  await page.getByLabel('App to add').fill('chrome.exe');
+  await page.getByRole('button', { name: 'Add app' }).click();
+  const words = page.getByLabel('Words in the title');
+  await words.fill('YouTube');
+  await words.press('Enter');
+  await expect(words).toHaveValue('');
+  await expect(page.getByRole('button', { name: 'Remove YouTube' })).toBeVisible();
+  const list = page.getByRole('navigation', { name: 'Profiles' });
+  await expect(list).toContainText('chrome.exe with “YouTube” in the title');
+  const wide = await page.evaluate(
+    () => document.documentElement.scrollWidth > document.documentElement.clientWidth,
+  );
+  expect(wide).toBe(false);
+  await page.getByRole('button', { name: 'Save profiles' }).click();
+  await expect(page.getByText('Profiles saved.')).toBeVisible();
+  const saved = await page.evaluate(
+    () => (window as unknown as { saved: (typeof ANSWERS.get_profiles)[] }).saved,
+  );
+  expect(saved[0]?.profiles[1]).toMatchObject({
+    name: 'Videos',
+    apps: ['chrome.exe'],
+    titleWords: ['YouTube'],
+  });
+});
+
+test('draws the keys with the layout in use', async ({ page }) => {
+  await withCore(page, {
+    key_legends: { 28: ['z', 'Z'], 29: ['y', 'Y'], 45: ['ß', '?'], 46: ['´', '`'], 51: ['ö', 'Ö'] },
+  });
+  await page.goto('/');
+  // The keys of this keyboard are in the order of their keycodes.
+  const y = page.getByTestId('key-1-9');
+  await expect(y).toHaveText('Z');
+  await y.click();
+  await expect(page.getByText('KC_Y: Z (Y on a US keyboard)')).toBeVisible();
+  const search = page.getByLabel('Search keycodes');
+  const found = page.getByRole('group', { name: 'Keycodes', exact: true });
+  for (const query of ['ö', ';']) {
+    await search.fill(query);
+    await expect(found.getByRole('button', { name: /^KC_SCLN: Ö/ })).toBeVisible();
+  }
+  await page.getByRole('tab', { name: 'Settings' }).click();
+  await page.getByRole('switch', { name: "Draw the keys with your computer's layout" }).uncheck();
+  await page.getByRole('tab', { name: 'Keymap' }).click();
+  await expect(y).toHaveText('Y');
+  await page.reload();
+  await expect(y).toHaveText('Y');
+});

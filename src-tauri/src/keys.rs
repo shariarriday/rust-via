@@ -81,6 +81,11 @@ impl Key {
         writes && self.0 != ESC || matches!(self.0, 0x4C | 0x4F..=0x52)
     }
 
+    /// Whether it writes something that depends on the layout. The keypad's do not count.
+    fn writes(self) -> bool {
+        matches!(self.0, 0x04..=0x27 | 0x2D..=0x38 | 0x64 | 0x87 | 0x89)
+    }
+
     #[cfg(any(target_os = "linux", test))]
     pub fn from_evdev(code: u16) -> Option<Key> {
         KEYS.iter().find(|e| e.2 == code).map(|e| Key(e.0))
@@ -119,6 +124,13 @@ impl Key {
 /// Every key the app knows.
 pub fn all() -> impl Iterator<Item = Key> {
     KEYS.iter().map(|entry| Key(entry.0))
+}
+
+/// The keys that write something else in each layout.
+pub fn writing() -> impl Iterator<Item = Key> {
+    KEYS.iter()
+        .map(|entry| Key(entry.0))
+        .filter(|key| key.writes())
 }
 
 /// The character a key types on a US layout, if any; the opposite of `ascii`.

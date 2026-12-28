@@ -27,6 +27,7 @@ mod snippets;
 mod store;
 mod talk;
 mod text;
+mod titles;
 mod tray;
 mod typing;
 mod worker;
@@ -207,6 +208,7 @@ fn main() {
             commands::end_scene,
             commands::screen_displays,
             commands::lights_status,
+            commands::key_legends,
             commands::typing_stats,
             commands::enable_typing_stats,
             commands::clear_typing_stats,

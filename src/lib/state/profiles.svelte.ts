@@ -8,6 +8,8 @@ import type { SharedProfile } from '$lib/profiles/share';
 import {
   appId,
   DEFAULT_SCREEN,
+  sameWindows,
+  wordsId,
   type Binding,
   type DisplayInfo,
   type Macro,
@@ -42,6 +44,7 @@ function general(profiles: Profile[]): Profile {
   profiles.push({
     name,
     apps: [],
+    titleWords: [],
     bindings: [],
     lighting: [],
     matchScreen: false,
@@ -193,12 +196,15 @@ export class ProfilesStore {
 
   /**
    * Adds somebody's profile at once, and leaves unsaved edits as they are. Its apps no
-   * longer belong to other profiles. @throws the engine's explanation when it is invalid.
+   * longer belong to others for the same windows. @throws the engine's explanation when it is invalid.
    */
   async addShared({ profile, macros, scenes }: SharedProfile): Promise<void> {
     const ids = profile.apps.map(appId);
     await this.saveScenes([...this.scenes, ...scenes], (edited) => {
-      for (const other of edited.profiles)
+      const rivals = edited.profiles.filter(({ titleWords }) =>
+        sameWindows(titleWords, profile.titleWords),
+      );
+      for (const other of rivals)
         other.apps = other.apps.filter((app) => !ids.includes(appId(app)));
       edited.profiles.push(structuredClone(profile));
       edited.macros.push(...structuredClone([...macros]));
@@ -265,6 +271,7 @@ export class ProfilesStore {
     const profile = {
       name,
       apps: app ? [app] : [],
+      titleWords: [],
       bindings: [],
       lighting: [],
       matchScreen: false,
@@ -291,6 +298,12 @@ export class ProfilesStore {
   addApp(app: string): void {
     const name = app.trim();
     if (name && this.current && !this.current.apps.includes(name)) this.current.apps.push(name);
+  }
+
+  /** Has the selected profile ask for words in the title of the window. */
+  addTitleWords(text: string): void {
+    const known = this.current?.titleWords.map(wordsId) ?? [];
+    if (text.trim() && !known.includes(wordsId(text))) this.current?.titleWords.push(text.trim());
   }
 
   addBinding(profile = this.current): void {

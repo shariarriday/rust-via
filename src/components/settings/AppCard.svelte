@@ -28,6 +28,24 @@
     </p>
   </div>
   <Toggle label="Start at login" on={app.startsAtLogin} onturn={app.startAtLogin} />
+  <div class="legends">
+    {#if app.legends.layout}
+      <Toggle
+        label="Draw the keys with your computer's layout"
+        on={!app.legends.us}
+        onturn={app.legends.useLayout}
+      />
+      <p class="muted">
+        Such as Ö where a US keyboard has a semicolon. Only what is drawn changes: keycodes, hotkeys
+        and files keep their US names, and a key's details tell which one it is there.
+      </p>
+    {:else}
+      <p class="muted">
+        Keys are drawn as on a US keyboard, because this desktop does not tell which layout is in
+        use.
+      </p>
+    {/if}
+  </div>
   <div class="row">
     <button class="btn" disabled={task.busy} onclick={write}>Copy a problem report…</button>
     <button class="btn" disabled={task.busy} onclick={() => app.quit()}>Quit</button>
@@ -50,6 +68,15 @@
     flex-wrap: wrap;
     gap: 0.6rem;
     margin-top: 0.9rem;
+  }
+
+  .legends {
+    margin-top: 0.6rem;
+  }
+
+  .legends p {
+    margin: 0.2rem 0 0;
+    font-size: 0.85rem;
   }
 
   p {

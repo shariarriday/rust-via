@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount, untrack } from 'svelte';
   import { WHENS, type References } from '$lib/profiles/actions';
-  import { chooseApps, ownerOf, type Adopted } from '$lib/profiles/adopt';
+  import { chooseApps, outranked, ownersOf, type Adopted } from '$lib/profiles/adopt';
   import { canRun, doingsOf, listens, type Doing } from '$lib/profiles/doings';
   import type { Binding, Profile } from '$lib/profiles/model';
   import type { SharedProfile } from '$lib/profiles/share';
@@ -61,11 +61,12 @@
     },
     { kind: '', title: 'Other hotkeys', hint: '' },
   ];
-  const listed = (all: readonly { readonly name: string }[]) =>
-    all.map(({ name }) => `“${visible(name)}”`).join(', ');
+  const listed = (names: readonly string[], between = ', ') =>
+    names.map((name) => `“${visible(name)}”`).join(between);
+  const namesOf = (all: readonly { readonly name: string }[]) => all.map(({ name }) => name);
   const extras = [
-    macros.length && `Macros for your library: ${listed(macros)}.`,
-    scenes.length && `Lighting scenes: ${listed(scenes)}.`,
+    macros.length && `Macros for your library: ${listed(namesOf(macros))}.`,
+    scenes.length && `Lighting scenes: ${listed(namesOf(scenes))}.`,
     profile.lighting.length && 'Lighting of its own for the keyboard.',
     profile.matchScreen && "The keyboard's colour follows the screen.",
     profile.hotkeyLight && 'Lights the keys that have hotkeys.',
@@ -82,7 +83,17 @@
   /** Apps to take from the profiles they belong to. */
   let taken = $state<string[]>([]);
   let named = $state('');
-  const choice = $derived(chooseApps(profile.apps, profiles, taken, named));
+  const choice = $derived(chooseApps(profile, profiles, taken, named));
+
+  const before = $derived(
+    outranked({ titleWords: profile.titleWords, apps: choice.apps }, profiles),
+  );
+  /** Names each once: a profile is here as it was saved and as it is being edited. */
+  const yours = (some: readonly Profile[]) => {
+    const names = [...new Set(some.map(({ name }) => `“${name}”`))];
+    const all = new Intl.ListFormat('en-GB').format(names);
+    return `your ${names.length > 1 ? 'profiles' : 'profile'} ${all}`;
+  };
 
   let dialog = $state<HTMLDialogElement>();
   onMount(() => dialog?.showModal());
@@ -117,20 +128,28 @@
 
   <h3>Apps</h3>
   {#each profile.apps as app (app)}
-    {@const owner = ownerOf(app, profiles)}
-    {#if owner}
+    {@const owners = ownersOf(app, profile.titleWords, profiles)}
+    {#if owners.length}
       <label class="check">
         <input type="checkbox" value={app} bind:group={taken} />
-        Take {visible(app)} from your profile “{owner.name}”
+        Take {visible(app)} from {yours(owners)}
       </label>
     {:else}
       <p>{visible(app)}</p>
     {/if}
   {:else}
-    <p>
-      It is for every app{choice.needsApp ? ', and you have a profile for that already.' : '.'}
-    </p>
+    {#if !profile.titleWords.length}
+      <p>
+        It is for every app{choice.needsApp ? ', and you have a profile for that already.' : '.'}
+      </p>
+    {/if}
   {/each}
+  {#if profile.titleWords.length}
+    <p>
+      Only in windows with {listed(profile.titleWords, ' or ')} in the title.
+      {#if before.length}There it goes before {yours(before)}.{/if}
+    </p>
+  {/if}
   {#if choice.needsApp}
     <label class="named">
       App it is for

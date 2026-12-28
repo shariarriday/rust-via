@@ -41,7 +41,7 @@ pub use audio::Recording;
 pub use clipboard::{Clipboard, Contents};
 pub use desktop::{Foreground, app_in_front, place_window, raise, start};
 pub use hook::watch_keys;
-pub use language::{Languages, caps_lock};
+pub use language::{Languages, caps_lock, legends};
 pub use power::{Awake, power};
 pub use presence::{Presence, clock};
 pub use sensors::{CPU_TEMPERATURE_HELP, Sensors};

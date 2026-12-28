@@ -13,17 +13,30 @@ use zbus::blocking::{Connection, connection};
 use super::{Desktop, program, program_of};
 use crate::actions::{Move, Turn};
 use crate::lock;
+use crate::platform::Title;
 
 const KWIN: &str = "org.kde.KWin";
 const PATH: &str = "/io/github/rustvia";
 const PATIENCE: Duration = Duration::from_millis(500);
 
-/// Tells which window is in front, now and whenever that changes. Plasma 5 has
-/// other names for the same things.
+/// Tells which window is in front, now and whenever that changes: its class, how many
+/// were in front until then and, if `TITLED`, its title. Plasma 5 has other names for the
+/// same things.
 const FOLLOW: &str = "
-const tell = (w) => answer(w ? String(w.resourceClass) : '', w ? w.pid : 0);
-(workspace.windowActivated || workspace.clientActivated).connect(tell);
-tell(front());
+const titled = TITLED;
+const heard = {};
+let count = 0;
+const tell = (w) =>
+  answer(w ? [w.resourceClass, count, titled ? w.caption : ''].join('\\n') : '', w ? w.pid : 0);
+const follow = (w) => {
+  count += 1;
+  tell(w);
+  if (!titled || !w || heard[w.internalId]) return;
+  heard[w.internalId] = true;
+  w.captionChanged.connect(() => { if (w.active) tell(w); });
+};
+(workspace.windowActivated || workspace.clientActivated).connect(follow);
+follow(front());
 ";
 
 /// What every script starts with. `BUS` is this program's name on the bus.
@@ -111,18 +124,46 @@ impl Drop for Script {
     }
 }
 
+/// The window in front.
+#[derive(Default)]
+struct Front {
+    app: Option<String>,
+    /// How many were in front until then.
+    count: u64,
+    title: String,
+}
+
+impl Front {
+    fn read((text, pid): (String, i32)) -> Self {
+        let mut parts = text.splitn(3, '\n');
+        let mut part = || parts.next().unwrap_or_default().to_owned();
+        Self {
+            app: name((part(), pid)),
+            count: part().parse().unwrap_or_default(),
+            title: part(),
+        }
+    }
+}
+
 pub struct KWin {
     follow: Script,
-    app: Option<String>,
+    /// Titles are private, so the script only tells them once they matter.
+    titled: bool,
+    front: Front,
 }
 
 impl KWin {
     pub fn connect() -> Result<Self> {
-        let follow = Script::run(FOLLOW)?;
-        let front = follow.answer()?;
+        Self::listen(false)
+    }
+
+    fn listen(titled: bool) -> Result<Self> {
+        let follow = Script::run(&FOLLOW.replace("TITLED", &titled.to_string()))?;
+        let front = Front::read(follow.answer()?);
         Ok(Self {
             follow,
-            app: name(front),
+            titled,
+            front,
         })
     }
 }
@@ -137,9 +178,28 @@ fn name((class, pid): (String, i32)) -> Option<String> {
 impl Desktop for KWin {
     fn app(&mut self) -> Option<String> {
         if let Some(front) = self.follow.answers.try_iter().last() {
-            self.app = name(front);
+            self.front = Front::read(front);
         }
-        self.app.clone()
+        self.front.app.clone()
+    }
+
+    fn title(&mut self) -> Option<Title> {
+        if !self.titled {
+            *self = Self::listen(true).ok()?;
+        }
+        Some(Title {
+            window: self.front.count,
+            text: self.front.title.clone(),
+        })
+    }
+
+    fn forget_titles(&mut self) {
+        // While the old script goes on, it is tried again.
+        if self.titled
+            && let Ok(without) = Self::listen(false)
+        {
+            *self = without;
+        }
     }
 
     fn raise(&mut self, app: &str) -> Result<bool> {
@@ -194,5 +254,19 @@ impl Desktop for KWin {
         let (done, _) = Script::run(&script)?.answer()?;
         ensure!(!done.is_empty(), "no window is in front");
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reads_what_the_script_tells() {
+        let front = Front::read(("org.kde.kate\n3\nnotes\nand more".into(), 0));
+        assert_eq!(front.app.as_deref(), Some("kate"));
+        assert_eq!((front.count, front.title.as_str()), (3, "notes\nand more"));
+        let nothing = Front::read((String::new(), 0));
+        assert_eq!((nothing.app, nothing.title.as_str()), (None, ""));
     }
 }

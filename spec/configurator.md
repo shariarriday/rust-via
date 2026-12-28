@@ -43,6 +43,7 @@ local storage, so whoever used the app before there was this card sees it once, 
 - **Layout:** the keyboard is drawn from the definition's KLE layout, in the selected layout
   option. The layer selector switches between layers, and says what the maker made each one for
   where the app knows it, such as _Mac Fn_ on the NUT65.
+- **Legends** are what the keys write in [your layout](#legends).
 - **Assigning a key:** select a key, then choose a keycode in one of these ways:
   - **picker:** categories with search: basic, media and mouse, layers, lighting, macros,
     special, extended and the keyboard's own custom keycodes;
@@ -72,6 +73,26 @@ local storage, so whoever used the app before there was this card sees it once, 
 - **Copy layer to…** makes another layer the same as this one, and shows it. It is one step to undo.
 - **Encoding:** QMK keycodes are encoded for the keyboard's protocol: the legacy layout below
   protocol 12, the QMK 0.19 layout from 12. Unknown values are shown in hex and kept as they are.
+
+#### Legends
+
+A keyboard sends the same code for `Z` on a US keyboard and `Y` on a German one: the computer's layout decides
+what is written. In the desktop app the keys show that, wherever they are drawn: in the keymap, the picker, the
+key tester, the lighting preview and the overlay.
+
+- **What shows:** what the key writes by itself, and above it with Shift. A letter shows once, as a capital.
+  A key that puts an accent on the next letter shows that accent. AltGr is left out, and so is the keypad.
+- **The US key** is in the key's details, such as _KC_Y: Z (Y on a US keyboard)_, so that guides written for US names
+  still help. The search in the picker finds a key by what is on it here and there, with and without Shift.
+- **Only what is drawn** changes. Keycodes, what is written to the keyboard, and the names of keys in hotkeys
+  and files stay as they are.
+- **Which layout:** the one in use when the window gets the focus, or when the overlay appears.
+  - Windows is asked what each key writes in the window that has the keys (`ToUnicodeEx`), without disturbing an accent
+    that waits for its letter. Windows before 10 (1607) cannot do that.
+  - X11 tells through XKB.
+  - Wayland tells only the window that has the keys, not this app's core. There, and in the browser, the keys
+    are those of a US keyboard. The Settings tab says so.
+- **The switch** in the Settings tab brings the US legends back. It is remembered in local storage.
 
 #### Keymap check
 
@@ -187,7 +208,8 @@ Only in the desktop app. See [profiles.md](profiles.md#hotkeys-tab).
 
 - **Keyboard:** name, definition source, VIA protocol, firmware version, vendor and product id,
   and the USB device.
-- **App** (desktop app only): the version, _Start at login_, which is the same as in the tray, and:
+- **App** (desktop app only): the version, _Start at login_, which is the same as in the tray, whether keys are
+  drawn with the [computer's layout](#legends), and:
   - **Quit,** which asks first when hotkeys, profiles or keyboard macros were edited and not saved. Changes still on their way
     to the keyboard are written before.
   - **Copy a problem report…** shows plain text first, and copies it with a second click: the version, the

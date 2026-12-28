@@ -2,6 +2,7 @@ import { invoke, isTauri } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import type { About, AppBackend, LabelStatus } from '$lib/app/model';
 import type { HistoryBackend } from '$lib/backup/history';
+import type { Legends } from '$lib/keycodes/legends';
 import type { LayerBackend, LayerOverlayStatus, OverlayView } from '$lib/layers/model';
 import type { QuietSettings } from '$lib/lighting/quiet';
 import type { LightsStatus, PluginBackend, PluginFolder, PluginStatus } from '$lib/plugins/model';
@@ -139,6 +140,7 @@ export function tauriNative(): Native | null {
     onStartAtLogin: on<boolean>('start-at-login'),
     labels: () => invoke<LabelStatus>('labels'),
     turnLabels: (on) => invoke('turn_labels', { on }),
+    keyLegends: () => invoke<Legends | null>('key_legends'),
     problemReport: () => invoke('problem_report'),
     openPage: (page) => invoke('open_page', { page }),
     noteUnsaved: (unsaved) => invoke('note_unsaved', { unsaved }),

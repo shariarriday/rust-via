@@ -2,7 +2,15 @@ import { BackupError, isRecord } from '$lib/backup/backup';
 import { actsIn } from '$lib/macros/routine';
 import { ACTIONS, MACRO_ACTIONS, splitTurn, WHENS } from './actions';
 import { actsOf } from './doings';
-import { appId, type Binding, type Macro, type Profile, type Scene, type Setting } from './model';
+import {
+  appId,
+  wordsId,
+  type Binding,
+  type Macro,
+  type Profile,
+  type Scene,
+  type Setting,
+} from './model';
 
 /*
  * One profile in a file, to pass on, with the macros and scenes its hotkeys use.
@@ -75,6 +83,13 @@ function readList<T>(
   return value.map((item) => readItem(read(item, isRecord, what)));
 }
 
+/** A list of names, each once however it is written. */
+function readNames(value: unknown, what: string, id: (name: string) => string): string[] {
+  if (!Array.isArray(value)) throw damaged(what);
+  const names = value.map((name) => read(name, isName, what).trim());
+  return names.filter((name, at) => names.findIndex((other) => id(other) === id(name)) === at);
+}
+
 /** Characters in a macro. Nobody would look through more. */
 const LONGEST = 20_000;
 
@@ -112,12 +127,11 @@ const readLighting = (value: unknown, what: string): Setting[] =>
 function readProfile(value: unknown): Profile {
   const item = read(value, isRecord, 'it');
   const light = item.hotkeyLight === null ? null : read(item.hotkeyLight, isRecord, 'its lighting');
-  if (!Array.isArray(item.apps)) throw damaged('the list of its apps');
-  const apps = item.apps.map((app) => read(app, isName, 'the list of its apps').trim());
-  const seen = new Set<string>();
   return {
     name: read(item.name, isName, 'its name').trim(),
-    apps: apps.filter((app) => !seen.has(appId(app)) && seen.add(appId(app))),
+    apps: readNames(item.apps, 'the list of its apps', appId),
+    // A file from before there were any is for every window of its apps.
+    titleWords: readNames(item.titleWords ?? [], 'the words for the title', wordsId),
     bindings: readList(item.bindings, 'a hotkey', readBinding),
     lighting: readLighting(item.lighting, 'its lighting'),
     matchScreen: read(item.matchScreen, isFlag, 'its lighting'),

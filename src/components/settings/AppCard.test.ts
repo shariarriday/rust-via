@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import App from '../../App.svelte';
 import { createDemoKeyboard } from '$lib/device/demo';
 import { FakeNative } from '../../test/fake-native';
+import { GERMAN } from '../../test/fixtures';
 
 const tabNames = () => screen.getAllByRole('tab').map((tab) => tab.textContent?.trim());
 
@@ -104,6 +105,44 @@ describe('the app itself', () => {
     native.report = 'rust-via 1.2.3\nProblems: some';
     await fireEvent.click(screen.getByRole('button', { name: 'Copy a problem report…' }));
     await waitFor(() => expect(screen.queryByText('Copied.')).not.toBeInTheDocument());
+  });
+
+  it('draws the keys with the layout in use, unless the user prefers a US keyboard', async () => {
+    const native = new FakeNative();
+    native.legends = GERMAN;
+    native.plug(createDemoKeyboard());
+    const { unmount } = render(App, { props: { native } });
+    const y = () => screen.findByTestId('key-1-6');
+    expect(await y()).toHaveTextContent('Z');
+    expect(await y()).toHaveAccessibleName('KC_Y: Z (Y on a US keyboard)');
+
+    // Another layout while another window was in front.
+    native.legends = { ...GERMAN, 0x1c: ['н', 'Н'] };
+    await fireEvent.focus(window);
+    await waitFor(async () => expect(await y()).toHaveTextContent('Н'));
+
+    const settings = async () => {
+      await fireEvent.click(screen.getByRole('tab', { name: 'Settings' }));
+      return screen.findByRole('switch', { name: "Draw the keys with your computer's layout" });
+    };
+    const box = await settings();
+    expect(box).toBeChecked();
+    await fireEvent.click(box);
+    await fireEvent.click(screen.getByRole('tab', { name: 'Keymap' }));
+    expect(await y()).toHaveAccessibleName('KC_Y: Y');
+    unmount();
+    render(App, { props: { native } });
+    expect(await y()).toHaveTextContent('Y');
+    await fireEvent.focus(window);
+    expect(await settings()).not.toBeChecked();
+  });
+
+  it('says why the keys are those of a US keyboard where nobody tells the layout', async () => {
+    render(App, { props: { native: new FakeNative() } });
+    await fireEvent.click(await screen.findByRole('tab', { name: 'Settings' }));
+    const app = await screen.findByRole('region', { name: 'App' });
+    expect(app).toHaveTextContent('this desktop does not tell which layout is in use');
+    expect(within(app).queryByRole('switch', { name: /layout/ })).not.toBeInTheDocument();
   });
 
   it('has hotkeys say what they did, unless that is turned off', async () => {

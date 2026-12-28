@@ -274,6 +274,10 @@ mod tests {
                 "unknown variant `mail jane@example.com`, expected `open` or `remap` at line 3",
                 "unknown variant `…` at line 3",
             ),
+            (
+                r#""chrome" with "jane doe" in the title is in both "Jane" and "Mail""#,
+                r#""…""#,
+            ),
             // Cut off, so nobody knows where it ends.
             (r#"unknown key "nope"#, r#"unknown key "…""#),
         ] {

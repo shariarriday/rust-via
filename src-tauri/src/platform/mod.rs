@@ -10,9 +10,10 @@
 //!   `usual_microphones`, `is_muted` and `mute_microphone`;
 //! - the end: `on_ending`, on Linux only;
 //! - the computer: `Sensors`, `Watcher` for what is under way, `Alerts` for programs
-//!   that want attention, `Presence`, `clock`, `caps_lock`, `Languages`, `power`,
-//!   `Awake` and `on_wayland`.
+//!   that want attention, `Presence`, `clock`, `caps_lock`, `Languages`, `legends`,
+//!   `power`, `Awake` and `on_wayland`.
 
+use std::collections::BTreeMap;
 use std::ffi::OsStr;
 use std::process::Command;
 use std::sync::mpsc::Sender;
@@ -25,6 +26,7 @@ use serde::Serialize;
 
 use crate::actions::{self, Act, Move, Part};
 use crate::engine::Step;
+use crate::keys::{self, Key};
 use crate::macros::Fill;
 use crate::profiles::app_id;
 use crate::worker::{Asker, Task};
@@ -52,6 +54,14 @@ mod hardware_monitor;
 mod line;
 #[cfg(any(windows, test))]
 mod store_apps;
+
+/// The title of the window in front. It may name people, mails and pages, so it is only
+/// compared: it has no `Debug` and no `Serialize`, so that it gets into no message or file.
+pub struct Title {
+    /// Tells windows apart.
+    pub window: u64,
+    pub text: String,
+}
 
 /// Why key bindings cannot work right now, for the UI.
 pub type Problem = Arc<Mutex<Option<String>>>;
@@ -129,6 +139,22 @@ pub struct Language {
     /// Such as `en-US`, or `us` on Linux.
     pub code: String,
     pub name: String,
+}
+
+/// What the keys write with the layout in use, by QMK keycode: by themselves, and with
+/// Shift. One that puts an accent on the next letter has that accent.
+pub type Legends = BTreeMap<u8, [String; 2]>;
+
+/// Asks what each key writes. Those that write nothing are left out.
+fn legends_by(writes: impl Fn(Key, bool) -> Option<String>) -> Legends {
+    let written = |key, shift| {
+        let text = writes(key, shift).unwrap_or_default();
+        text.replace(char::is_control, "")
+    };
+    keys::writing()
+        .map(|key| (key.0, [false, true].map(|shift| written(key, shift))))
+        .filter(|(_, [plain, _])| !plain.is_empty())
+        .collect()
 }
 
 /// The time here and now.

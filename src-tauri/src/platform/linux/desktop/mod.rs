@@ -13,12 +13,16 @@ use anyhow::{Context, Result, bail};
 
 use super::on_wayland;
 use crate::actions::Move;
-use crate::platform::{background_command, spawn};
+use crate::platform::{Title, background_command, spawn};
 
 /// A desktop this app can ask about its windows.
 trait Desktop {
     /// The program in front, such as `firefox`.
     fn app(&mut self) -> Option<String>;
+    /// The title of its window; `None` where the desktop does not tell.
+    fn title(&mut self) -> Option<Title>;
+    /// Listens for titles no longer, on desktops that tell them by themselves.
+    fn forget_titles(&mut self) {}
     /// Brings the last used window of a program to the front. `false` when it
     /// has none, or the desktop does not say.
     fn raise(&mut self, _app: &str) -> Result<bool> {
@@ -69,6 +73,18 @@ impl Foreground {
     /// The program file name of the app in front, such as `firefox`.
     pub fn app(&mut self) -> Option<String> {
         self.0.as_mut().ok()?.app()
+    }
+
+    /// The title of its window; `None` where the desktop does not tell.
+    pub fn title(&mut self) -> Option<Title> {
+        self.0.as_mut().ok()?.title()
+    }
+
+    /// No title is wanted any more.
+    pub fn forget_titles(&mut self) {
+        if let Ok(desktop) = &mut self.0 {
+            desktop.forget_titles();
+        }
     }
 
     /// Why the app in front cannot be told.

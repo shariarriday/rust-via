@@ -19,6 +19,7 @@
   import { AppStore } from '$lib/state/app.svelte';
   import { ConfirmStore } from '$lib/state/confirm.svelte';
   import { KeyboardController } from '$lib/state/keyboard-controller.svelte';
+  import { LegendsStore } from '$lib/state/legends.svelte';
   import { PluginsStore } from '$lib/state/plugins.svelte';
   import { ProfilesStore } from '$lib/state/profiles.svelte';
   import { RestorePointsStore } from '$lib/state/restore-points.svelte';
@@ -36,7 +37,12 @@
   const toasts = new ToastStore();
   const confirm = new ConfirmStore();
   const registry = new DefinitionRegistry(browserStorage(), BUILTIN_DEFINITIONS);
-  const controller = new KeyboardController({ registry, notify: toasts.push });
+  const legends = untrack(() => new LegendsStore(native, browserStorage()));
+  const controller = new KeyboardController({
+    registry,
+    notify: toasts.push,
+    legends: legends.shown,
+  });
   // Lives as long as the app, so unsaved profile edits survive switching tabs.
   const profiles = untrack(() => native && new ProfilesStore(native));
   const nativePlugins = untrack(() => native && new PluginsStore(native));
@@ -47,7 +53,15 @@
     () =>
       native &&
       profiles &&
-      new AppStore({ native, profiles, controller, toasts, confirm, storage: browserStorage() }),
+      new AppStore({
+        native,
+        profiles,
+        legends,
+        controller,
+        toasts,
+        confirm,
+        storage: browserStorage(),
+      }),
   );
   const demoPlugins = new PluginsStore(new DemoPlugins());
   const plugins = $derived(controller.isDemo || !nativePlugins ? demoPlugins : nativePlugins);
@@ -99,6 +113,7 @@
         .then((stop) => void stops.push(stop))
         .catch((error) => toasts.push('error', `Could not load ${what}: ${errorMessage(error)}`));
 
+    void legends.refresh();
     void follow('the demo', demoPlugins.load());
     if (native && profiles && nativePlugins && restorePoints && app) {
       void follow('what starts at login', app.load());
@@ -130,7 +145,10 @@
 </script>
 
 <!-- Saves edits before the keys show a profile again: later it would make them flicker. -->
-<svelte:window onblur={() => void controller.flushPendingWrites()} />
+<svelte:window
+  onblur={() => void controller.flushPendingWrites()}
+  onfocus={() => void legends.refresh()}
+/>
 
 <div class="app">
   <AppHeader {controller} {plugins} {toasts} {keyboards} {plugged} onchoose={choose} />

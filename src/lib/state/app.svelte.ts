@@ -1,4 +1,5 @@
 import type { AppBackend, LabelStatus, Page } from '$lib/app/model';
+import type { LegendsStore } from './legends.svelte';
 import type { ConfirmStore } from './confirm.svelte';
 import type { KeyboardController } from './keyboard-controller.svelte';
 import type { ProfilesStore } from './profiles.svelte';
@@ -11,6 +12,7 @@ const WELCOMED = 'rust-via.welcomed';
 interface Deps {
   readonly native: AppBackend;
   readonly profiles: Pick<ProfilesStore, 'dirty'>;
+  readonly legends: LegendsStore;
   readonly controller: Pick<KeyboardController, 'flushPendingWrites' | 'macroDraft'>;
   readonly toasts: ToastStore;
   readonly confirm: ConfirmStore;
@@ -43,6 +45,11 @@ export class AppStore {
     this.labels = await native.labels();
     this.welcome = !storage?.getItem(WELCOMED);
     return () => stops.forEach((stop) => stop());
+  }
+
+  /** What the keys are drawn with. */
+  get legends(): LegendsStore {
+    return this.deps.legends;
   }
 
   welcomed(): void {

@@ -5,7 +5,8 @@ import type { LightingControls } from '$lib/lighting/preview';
 /*
  * Per-app profiles, as the desktop app stores them (src-tauri/src/profiles.rs).
  * A profile without apps is the default: it applies everywhere, and the
- * profile of the app in front adds to it.
+ * profile of the app in front adds to it. One that names words for the title goes
+ * before that of the whole app.
  */
 
 export type Action =
@@ -91,6 +92,8 @@ export interface Profile {
   name: string;
   /** Program file names, such as `code.exe` or `firefox`. */
   apps: string[];
+  /** Only for windows of these apps that have one of these texts in their title. */
+  titleWords: string[];
   bindings: Binding[];
   lighting: Setting[];
   /** The keyboard's colour follows the screen while this profile is in use. */
@@ -188,6 +191,29 @@ export function appId(name: string): string {
     .trim()
     .toLowerCase()
     .replace(/\.exe$/, '');
+}
+
+/**
+ * Words are found anywhere in a title, ignoring case and characters that nobody sees, as in
+ * the desktop app (`fold` in src-tauri/src/titles.rs).
+ */
+export const wordsId = (words: string): string =>
+  words
+    .toLowerCase()
+    .replace(/[\u0307\u00ad\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+/** Whether two profiles for one app are for the same windows: with the same words, or all. */
+export const sameWindows = (a: readonly string[], b: readonly string[]): boolean =>
+  a.some((words) => b.some((other) => wordsId(other) === wordsId(words))) ||
+  (!a.length && !b.length);
+
+/** What a profile is for, such as `chrome.exe with “YouTube” in the title`. */
+export function describeUse({ apps, titleWords }: Pick<Profile, 'apps' | 'titleWords'>): string {
+  if (!apps.length) return 'Every app';
+  const words = titleWords.map((text) => `“${text}”`).join(' or ');
+  return apps.join(', ') + (words && ` with ${words} in the title`);
 }
 
 const MODIFIER_CODE = /^(Control|Shift|Alt|Meta|OS)(Left|Right)$/;

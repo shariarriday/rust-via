@@ -7,10 +7,11 @@
   import Icon from '../common/Icon.svelte';
   import { collectControls } from '$lib/definition/menus';
   import { findLightingControls } from '$lib/lighting/preview';
+  import { ownersOf } from '$lib/profiles/adopt';
   import {
-    appId,
     currentLighting,
     describeSettings,
+    describeUse,
     displayLabel,
     screenCommands,
     type Profile,
@@ -39,10 +40,10 @@
   const lightingNow = $derived(currentLighting(lighting, controller.menuValues));
   /** The keyboard's settings that show one colour; null when it cannot follow the screen. */
   const colourCommands = $derived(screenCommands(lighting));
-  /** Recently used apps that have no profile yet. */
+  /** Recently used apps that have no profile yet for all their windows. */
   const suggestions = $derived(
     (store.status?.recentApps ?? [])
-      .filter((app) => !store.profiles.some((p) => p.apps.some((a) => appId(a) === appId(app))))
+      .filter((app) => !ownersOf(app, [], store.profiles).length)
       .slice(0, 6),
   );
 
@@ -56,6 +57,7 @@
   const LIGHT = { color: '#ffffff', only: true };
 
   let newApp = $state('');
+  let newWords = $state('');
 
   onMount(() => {
     void store.loadDisplays();
@@ -111,7 +113,24 @@
     store.addApp(newApp);
     newApp = '';
   }
+
+  function addWords(event: SubmitEvent) {
+    event.preventDefault();
+    store.addTitleWords(newWords);
+    newWords = '';
+  }
 </script>
+
+{#snippet chips(names: string[])}
+  <div class="chip-tabs">
+    {#each names as name, index (index)}
+      <span class="chip app">
+        {name}
+        <button aria-label="Remove {name}" onclick={() => names.splice(index, 1)}>×</button>
+      </span>
+    {/each}
+  </div>
+{/snippet}
 
 {#if store.loaded}
   <section class="card">
@@ -168,7 +187,7 @@
         >
           <span class="name">{profile.name || 'Unnamed'}</span>
           <span class="muted small">
-            {profile.apps.length ? profile.apps.join(', ') : 'Every app'}
+            {describeUse(profile)}
           </span>
         </button>
       {/each}
@@ -212,16 +231,7 @@
 
         <h3>Apps</h3>
         {#if profile.apps.length}
-          <div class="chip-tabs">
-            {#each profile.apps as app, index (app)}
-              <span class="chip app">
-                {app}
-                <button aria-label="Remove {app}" onclick={() => profile.apps.splice(index, 1)}>
-                  ×
-                </button>
-              </span>
-            {/each}
-          </div>
+          {@render chips(profile.apps)}
         {:else if store.selected === defaultIndex}
           <p class="muted">No apps: the default profile, used for every other app.</p>
         {:else}
@@ -243,6 +253,30 @@
         <datalist id="recent-apps">
           {#each store.status?.recentApps ?? [] as app (app)}<option value={app}></option>{/each}
         </datalist>
+
+        {#if profile.apps.length || profile.titleWords.length}
+          <h3>Title of the window</h3>
+          {@render chips(profile.titleWords)}
+          <p class="muted small">
+            {#if profile.titleWords.length}
+              Used while one of these is in the title, and then goes before the profile for the
+              whole app. Titles are compared and forgotten: they are never kept or passed on.
+            {:else}
+              Every window. To have a profile for one website or project only, add words from its
+              title, such as YouTube.
+            {/if}
+          </p>
+          <form class="row" onsubmit={addWords}>
+            <input
+              type="text"
+              class="grow"
+              placeholder="Words in the title, e.g. YouTube"
+              aria-label="Words in the title"
+              bind:value={newWords}
+            />
+            <button class="btn btn-sm" type="submit" disabled={!newWords.trim()}>Add words</button>
+          </form>
+        {/if}
 
         <h3>Keys</h3>
         {#each profile.bindings, index (index)}

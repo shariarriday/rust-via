@@ -27,7 +27,7 @@ use windows_sys::w;
 use super::{Output, screens};
 use crate::actions::Move;
 use crate::platform::store_apps::{self, Owned};
-use crate::platform::{Area, destination};
+use crate::platform::{Area, Title, destination};
 use crate::profiles::app_id;
 
 pub struct Foreground;
@@ -42,6 +42,19 @@ impl Foreground {
         // SAFETY: a plain query.
         program(unsafe { GetForegroundWindow() })
     }
+
+    /// The title of its window. Windows always tells.
+    pub fn title(&mut self) -> Option<Title> {
+        // SAFETY: a plain query.
+        let window = unsafe { GetForegroundWindow() };
+        Some(Title {
+            window: window as usize as u64,
+            text: title(window),
+        })
+    }
+
+    /// None is kept.
+    pub fn forget_titles(&mut self) {}
 
     /// Windows always tells.
     pub fn problem(&self) -> Option<String> {
@@ -92,7 +105,8 @@ fn store_app_windows(frame: HWND) -> Vec<Owned> {
 }
 
 fn title(window: HWND) -> String {
-    let mut text = [0u16; 256];
+    // Browsers put the name of the site at the end, after that of the page.
+    let mut text = [0u16; 1024];
     // SAFETY: the buffer and its length match.
     let len = unsafe { GetWindowTextW(window, text.as_mut_ptr(), text.len() as i32) };
     String::from_utf16_lossy(&text[..len.max(0) as usize])

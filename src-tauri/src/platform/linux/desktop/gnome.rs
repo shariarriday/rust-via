@@ -8,6 +8,7 @@ use serde_json::Value;
 use zbus::blocking::{Connection, connection};
 
 use super::{Desktop, program, program_of};
+use crate::platform::Title;
 
 const EXTENSION: &str = "org.gnome.shell.extensions.FocusedWindow";
 
@@ -43,6 +44,19 @@ impl Desktop for Gnome {
     fn app(&mut self) -> Option<String> {
         name(&self.ask().ok()?)
     }
+
+    fn title(&mut self) -> Option<Title> {
+        title(&self.ask().ok()?)
+    }
+}
+
+/// Not every version of the extension tells.
+fn title(window: &str) -> Option<Title> {
+    let window: Value = serde_json::from_str(window).ok()?;
+    Some(Title {
+        text: window["title"].as_str()?.to_owned(),
+        window: window["id"].as_u64().unwrap_or_default(),
+    })
 }
 
 fn name(window: &str) -> Option<String> {
@@ -67,5 +81,8 @@ mod tests {
         let own = format!(r#"{{ "wm_class": "x", "pid": {} }}"#, std::process::id());
         assert!(name(&own).unwrap().starts_with("rust_via"));
         assert_eq!(name("{}"), None);
+        let window = title(r#"{ "title": "Mail", "id": 7 }"#).unwrap();
+        assert_eq!((window.text.as_str(), window.window), ("Mail", 7));
+        assert!(title(nobody).is_none());
     }
 }

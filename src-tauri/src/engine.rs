@@ -195,6 +195,11 @@ impl Engine {
         self.front.app.as_deref().filter(|_| !self.resting)
     }
 
+    /// Sets the words of a profile that the title of the window in front has.
+    pub fn set_words(&mut self, words: Option<String>) {
+        self.front.words = words;
+    }
+
     pub fn set_resting(&mut self, resting: bool) {
         self.resting = resting;
         if resting {
@@ -232,6 +237,21 @@ impl Engine {
     /// Whether it matters which app is in front.
     pub fn follows_apps(&self) -> bool {
         self.profiles.follow_apps()
+    }
+
+    /// Whether any profile is for windows with some title only.
+    pub fn follows_titles(&self) -> bool {
+        self.profiles.follow_titles(None)
+    }
+
+    /// Whether it matters now what the title of this app's window is.
+    pub fn wants_title(&self, app: &str) -> bool {
+        self.pinned().is_none() && self.profiles.follow_titles(Some(app))
+    }
+
+    /// The words that profiles ask for and a title of this app has.
+    pub fn words_in(&self, app: &str, title: &str) -> Option<String> {
+        self.profiles.words_in(app, title)
     }
 
     pub fn profile_name(&self) -> Option<&str> {
@@ -1382,5 +1402,29 @@ mod tests {
             Some(vec![Step::Key(k("F2"), Press::Up)])
         );
         assert_eq!(engine.on_key(k("F1"), true, now()), Some(vec![run("help")]));
+    }
+
+    #[test]
+    fn a_key_held_while_the_title_changes_ends_what_it_began() {
+        let web = |name: &str, words: &[&str], acts_as: &str| Profile {
+            name: name.into(),
+            apps: vec!["web".into()],
+            title_words: words.iter().map(|words| words.to_string()).collect(),
+            bindings: to_bindings(&[("F1", Action::Remap, acts_as)], When::Press),
+            ..Profile::default()
+        };
+        let config = Config {
+            profiles: vec![web("Web", &[], "F2"), web("Video", &["Film"], "F3")],
+            ..Config::default()
+        };
+        let mut engine = Engine::default();
+        engine.set_profiles(config.compile().unwrap());
+        engine.set_app(Some("web".into()));
+        let key = |engine: &mut Engine, down| engine.on_key(k("F1"), down, now()).unwrap();
+        assert_eq!(key(&mut engine, true), [Step::Key(k("F2"), Press::Down)]);
+        engine.set_words(engine.words_in("web", "A film"));
+        assert_eq!(engine.profile_name(), Some("Video"));
+        assert_eq!(key(&mut engine, false), [Step::Key(k("F2"), Press::Up)]);
+        assert_eq!(key(&mut engine, true), [Step::Key(k("F3"), Press::Down)]);
     }
 }

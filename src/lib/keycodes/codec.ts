@@ -2,6 +2,7 @@ import type { CustomKeycodeDef } from '$lib/definition/types';
 import { formatHex } from '$lib/utils/hex';
 import { ProtocolVersion } from '$lib/via/constants';
 import { BASIC_KEYCODES } from './basic';
+import { differs, inLayout, type Legends } from './legends';
 import {
   combineMods,
   formatModMask,
@@ -62,6 +63,8 @@ export interface PickerItem {
   readonly label: string;
   readonly sublabel: string;
   readonly title: string;
+  /** What is on the key of a US keyboard, which may be something else. */
+  readonly us: string;
 }
 
 export interface PickerCategory {
@@ -79,6 +82,8 @@ export interface KeycodeCodecOptions {
   readonly lighting?: boolean;
   /** Label for the keyboard-specific keycode category. */
   readonly keyboardName?: string;
+  /** What the keys write now, if that is not to be as on a US keyboard. Only shown. */
+  readonly legends?: () => Legends | null;
 }
 
 const LAYER_TITLES: Readonly<Record<LayerFunction, string>> = {
@@ -175,6 +180,17 @@ export class KeycodeCodec {
     return this.byCode.get(code);
   }
 
+  /** The same with what the key writes in the layout in use. */
+  shown(code: number, combined = false): KeycodeInfo | undefined {
+    const info = this.byCode.get(code);
+    return info && inLayout(info, this.options.legends?.() ?? null, combined);
+  }
+
+  /** Whether keys are drawn with something else than on a US keyboard, which names them. */
+  get isForeign(): boolean {
+    return differs(this.byCode.values(), this.options.legends?.() ?? null);
+  }
+
   decode(code: number): KeycodeStructure | null {
     return this.byCode.has(code) ? null : this.scheme.decode(code);
   }
@@ -230,7 +246,7 @@ export class KeycodeCodec {
   /** Keycap legend and description for a keycode. */
   describe(code: number): KeyLegend {
     const name = this.format(code);
-    const info = this.byCode.get(code);
+    const info = this.shown(code);
     if (info) {
       if (code === 0x00)
         return { main: '', top: '', title: `${name}: ${info.title}`, kind: 'empty' };
@@ -242,9 +258,8 @@ export class KeycodeCodec {
     }
 
     const s = this.scheme.decode(code);
-    const basic = (key: number) => this.byCode.get(key);
-    const keyLabel = (key: number) => basic(key)?.label || formatHex(key, 2);
-    const keyTitle = (key: number) => basic(key)?.title ?? formatHex(key, 2);
+    const keyLabel = (key: number) => this.shown(key)?.label || formatHex(key, 2);
+    const keyTitle = (key: number) => this.shown(key, true)?.title ?? formatHex(key, 2);
     if (!s)
       return { main: formatHex(code), top: '', title: `Unknown keycode ${name}`, kind: 'unknown' };
 
@@ -364,8 +379,10 @@ export class KeycodeCodec {
   categories(): PickerCategory[] {
     const item = (code: number): PickerItem => {
       const legend = this.describe(code);
+      const { label = '', shifted = '' } = this.byCode.get(code) ?? {};
       return {
         code,
+        us: `${label} ${shifted}`,
         name: this.format(code),
         label: legend.main || 'None',
         sublabel: legend.top,

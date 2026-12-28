@@ -46,8 +46,8 @@ pub use power::{Awake, power};
 pub use presence::{Presence, clock};
 pub use sensors::{CPU_TEMPERATURE_HELP, Sensors};
 pub use sound::{
-    VolumeWatcher, loudness, microphone, set_volume, sound_outputs, turn_microphone,
-    use_sound_output,
+    Stream, VolumeWatcher, is_muted, loudness, microphone, mute_microphone, set_volume,
+    sound_outputs, streams, turn_microphone, use_sound_output, usual_microphones,
 };
 
 pub fn on_wayland() -> bool {

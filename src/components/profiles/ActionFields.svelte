@@ -99,9 +99,23 @@
   />
 {/if}
 
+{#if action === 'talk' && value === 'push'}
+  <p class="hint muted">
+    You are heard until you press this key for the first time. After that the microphone is only on
+    while you hold it, and stays off when the app has quit.
+  </p>
+{/if}
+
 <style>
   .grow {
     flex: 1 1 7rem;
     min-width: 0;
+  }
+
+  .hint {
+    flex-basis: 100%;
+    margin: 0;
+    order: 1;
+    font-size: 0.85rem;
   }
 </style>

@@ -320,6 +320,20 @@ describe('ProfilesTab', () => {
       macros: [{ name: 'Greeting', text: 'Hello{do open https://example.com}' }],
       scenes: [],
     };
+    it('leaves the microphone alone unless the user agrees', async () => {
+      await setup();
+      const bindings = [
+        hotkey('F1', { action: 'talk', value: 'push' }),
+        hotkey('F2', { action: 'talk', value: 'mute' }),
+      ];
+      const profile = newProfile('Calls', { apps: ['zoom'], bindings });
+      await choose(JSON.stringify(shareProfile({ profile, macros: [], scenes: [] })));
+      const dialog = within(await screen.findByRole('dialog'));
+      const microphone = dialog.getByRole('list', { name: 'Turns the microphone on' });
+      expect(within(microphone).getByRole('checkbox')).not.toBeChecked();
+      expect(dialog.getByLabelText(/^F2/)).toBeChecked();
+    });
+
     const choose = (text: string) =>
       fireEvent.change(screen.getByLabelText('Profile file to import'), {
         target: { files: [new File([text], 'code.json')] },

@@ -45,7 +45,7 @@ fn connect() -> Result<Box<dyn Desktop>> {
 
 /// The program a Wayland app id stands for, as far as one can tell:
 /// `org.gnome.Nautilus` is `Nautilus`.
-fn program(id: &str) -> &str {
+pub(super) fn program(id: &str) -> &str {
     let id = id.strip_suffix(".desktop").unwrap_or(id);
     match id.matches('.').count() {
         0 => id,
@@ -54,7 +54,7 @@ fn program(id: &str) -> &str {
 }
 
 /// The file name of a running program.
-fn program_of(pid: u32) -> Option<String> {
+pub(super) fn program_of(pid: u32) -> Option<String> {
     let exe = std::fs::read_link(format!("/proc/{pid}/exe")).ok()?;
     Some(exe.file_name()?.to_string_lossy().into_owned())
 }

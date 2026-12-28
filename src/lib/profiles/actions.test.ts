@@ -43,6 +43,7 @@ describe('hotkey actions', () => {
       'none',
     ]);
     expect(choicesOf('output', to)?.map(({ value }) => value)).toEqual(['next', 'Headset']);
+    expect(choicesOf('talk', to)?.map(({ value }) => value)).toEqual(['push', 'mute']);
     expect(choicesOf('run', to)).toBeNull();
     expect(ACTIONS.map(({ value }) => firstValue(value, to)).filter(Boolean)).toEqual([
       'Greeting',
@@ -52,6 +53,7 @@ describe('hotkey actions', () => {
       'lock',
       'plain',
       'rgb',
+      'push',
       'none',
       'next',
     ]);
@@ -87,8 +89,8 @@ describe('hotkey actions', () => {
   it('leaves out what needs a key or a selection, and macros in macros', () => {
     const left = (some: typeof ACTIONS) =>
       ACTIONS.filter((action) => !some.includes(action)).map(({ value }) => value);
-    expect(left(RULE_ACTIONS)).toEqual(['remap', 'text', 'overlay']);
-    expect(left(MACRO_ACTIONS)).toEqual(['remap', 'macro', 'play', 'overlay']);
+    expect(left(RULE_ACTIONS)).toEqual(['remap', 'text', 'talk', 'overlay']);
+    expect(left(MACRO_ACTIONS)).toEqual(['remap', 'macro', 'play', 'talk', 'overlay']);
   });
 
   it.each([
@@ -101,6 +103,11 @@ describe('hotkey actions', () => {
     ['volume', 'mute on', 'Mute'],
     ['volume', 'mute off', 'Unmute'],
     ['volume', '+5', 'Volume +5%'],
+    ['volume', 'app +5', 'App volume +5%'],
+    ['volume', 'app mute', 'Mute the app in front'],
+    ['volume', 'app mute off', 'Unmute the app in front'],
+    ['talk', 'push', 'Push to talk'],
+    ['talk', 'mute', 'Mute while held'],
     ['output', 'next', 'Next sound output'],
     ['output', 'Headset', 'Sound to Headset'],
     ['window', 'left', 'Left half'],

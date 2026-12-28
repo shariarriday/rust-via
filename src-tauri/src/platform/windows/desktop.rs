@@ -7,8 +7,13 @@ use windows_sys::Win32::Foundation::{CloseHandle, HWND, LPARAM, RECT};
 use windows_sys::Win32::Graphics::Dwm::{
     DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS, DwmGetWindowAttribute,
 };
+use windows_sys::Win32::Security::{
+    GetSidSubAuthority, GetSidSubAuthorityCount, GetTokenInformation, TOKEN_MANDATORY_LABEL,
+    TOKEN_QUERY, TokenIntegrityLevel,
+};
 use windows_sys::Win32::System::Threading::{
-    OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
+    GetCurrentProcessId, OpenProcess, OpenProcessToken, PROCESS_QUERY_LIMITED_INFORMATION,
+    QueryFullProcessImageNameW,
 };
 use windows_sys::Win32::UI::Shell::ShellExecuteW;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
@@ -112,6 +117,57 @@ fn owner(window: HWND) -> Option<String> {
         CloseHandle(process);
         let path = String::from_utf16_lossy(&path[..len as usize]);
         found.then(|| path.rsplit('\\').next().unwrap_or_default().to_owned())
+    }
+}
+
+/// Whether the program in front has more rights than this one, such as one that runs as
+/// administrator: Windows does not tell about the keys it gets then.
+pub(super) fn front_is_out_of_reach() -> bool {
+    let mut process = 0;
+    // SAFETY: plain queries.
+    let own = unsafe {
+        let window = GetForegroundWindow();
+        // Only for a moment, while another one takes its place.
+        if window.is_null() {
+            return false;
+        }
+        GetWindowThreadProcessId(window, &mut process);
+        GetCurrentProcessId()
+    };
+    let (Some(own), front) = (rights(own), rights(process)) else {
+        return false;
+    };
+    // Windows may refuse to answer about just such a program.
+    front.is_none_or(|front| front > own)
+}
+
+/// How much a program may do: its integrity level.
+fn rights(process: u32) -> Option<u32> {
+    // SAFETY: plain Win32 calls, and each handle is closed. The buffer is aligned for the
+    // label, and large enough for it and the longest SID. That lives in the buffer, and its
+    // last part exists.
+    unsafe {
+        let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, process);
+        if process.is_null() {
+            return None;
+        }
+        let mut token = ptr::null_mut();
+        let opened = OpenProcessToken(process, TOKEN_QUERY, &mut token) != 0;
+        CloseHandle(process);
+        if !opened {
+            return None;
+        }
+        let mut buffer = [0_u64; 16];
+        let size = size_of_val(&buffer) as u32;
+        let into = buffer.as_mut_ptr().cast();
+        let told = GetTokenInformation(token, TokenIntegrityLevel, into, size, &mut 0) != 0;
+        CloseHandle(token);
+        if !told {
+            return None;
+        }
+        let sid = (*buffer.as_ptr().cast::<TOKEN_MANDATORY_LABEL>()).Label.Sid;
+        let last = u32::from(*GetSidSubAuthorityCount(sid)).checked_sub(1)?;
+        Some(*GetSidSubAuthority(sid, last))
     }
 }
 

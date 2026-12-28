@@ -73,8 +73,11 @@ rust-via --signal off
 ### Microphone
 
 `microphone` shows one colour while a program listens, and another while it listens but the microphone
-is muted. A hotkey can [mute it](profiles.md#actions).
+is muted. A hotkey can [mute it](profiles.md#actions), or do so [while it is held](profiles.md#push-to-talk).
 
+- **One look for all:** [automations about calls](profiles.md#automations) want to know the same, so
+  `src-tauri/src/listening.rs` looks for both, once a second and more often while a program listens. It
+  stops a few seconds after nobody has asked.
 - **Windows:** a running recording session on any microphone (WASAPI). Windows' own notice can
   differ: some games and chat programs keep a session running without being listed there.
 - **Linux:** `pactl` (package `pulseaudio-utils`) lists who records. Recordings of the computer's own

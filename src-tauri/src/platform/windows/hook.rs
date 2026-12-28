@@ -27,6 +27,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 use windows_sys::core::BOOL;
 
 use super::Output;
+use super::desktop::front_is_out_of_reach;
 use crate::device::Connection;
 use crate::engine::{Engine, Press, Step};
 use crate::keys::Key;
@@ -42,7 +43,8 @@ const RETRY: u32 = 1_000;
 /// After so many tries it is renewed although a key seems to be down. Some keys, such as
 /// the one that switches to Japanese, look like that for ever.
 const TRIES: u32 = 30;
-/// How often to look whether a macro has ended that modifiers were let go for.
+/// How often to look whether a macro has ended that modifiers were let go for, and whether
+/// this app still hears the keys while one of them holds the microphone.
 const LOOK: Duration = Duration::from_millis(200);
 
 struct Hook {
@@ -55,6 +57,8 @@ static HOOK: OnceLock<Hook> = OnceLock::new();
 thread_local! {
     /// Wakes the hook's thread when a key is due, once it was needed.
     static TIMER: Cell<usize> = const { Cell::new(0) };
+    /// The timer that puts the hook in place anew.
+    static RENEWAL: Cell<usize> = const { Cell::new(0) };
     static LINE: RefCell<Line> = RefCell::default();
     /// Windows may tell about a key while others are being typed.
     static TYPING: Cell<bool> = const { Cell::new(false) };
@@ -95,6 +99,7 @@ fn watch(mut hook: HHOOK) {
     unsafe {
         let mut tries = 0;
         let renewal = SetTimer(ptr::null_mut(), 0, RENEW, None);
+        RENEWAL.set(renewal);
         let switch = EVENT_SYSTEM_DESKTOPSWITCH;
         let proc = Some(on_desktop_switch as _);
         SetWinEventHook(switch, switch, None, proc, 0, 0, WINEVENT_OUTOFCONTEXT);
@@ -103,9 +108,11 @@ fn watch(mut hook: HHOOK) {
             match msg.message {
                 WM_APP => type_on(),
                 WM_TIMER if msg.wParam == renewal => {
-                    let renewed = renew(&mut hook, tries >= TRIES);
+                    // Better that a key repeats like a new one than that the microphone stays on.
+                    let at_any_rate = tries >= TRIES || talks();
+                    let renewed = renew(&mut hook, at_any_rate);
                     tries = if renewed { 0 } else { tries + 1 };
-                    let next = if renewed { RENEW } else { RETRY };
+                    let next = if renewed && !talks() { RENEW } else { RETRY };
                     SetTimer(ptr::null_mut(), renewal, next, None);
                 }
                 WM_TIMER => on_time(),
@@ -235,14 +242,29 @@ fn set_timer(deadline: Instant) {
     TIMER.set(unsafe { SetTimer(ptr::null_mut(), TIMER.get(), ms + 1, None) });
 }
 
+fn talks() -> bool {
+    HOOK.get().is_some_and(|hook| lock(&hook.engine).talks())
+}
+
+/// Whether Windows tells about keys now: not on the lock screen, and not while a program
+/// with more rights than this one is in front.
+fn hears_keys() -> bool {
+    is_on_screen() && !front_is_out_of_reach()
+}
+
 /// When something is due without another key.
 fn next_look(engine: &Engine) -> Option<Instant> {
-    let macros = engine.has_lifted().then(|| Instant::now() + LOOK);
-    engine.deadline().into_iter().chain(macros).min()
+    let looks = engine.has_lifted() || engine.talks();
+    let look = looks.then(|| Instant::now() + LOOK);
+    engine.deadline().into_iter().chain(look).min()
 }
 
 fn on_time() {
     let Some(hook) = HOOK.get() else { return };
+    // Asked before the engine is locked, as Windows may take its time.
+    if talks() && !hears_keys() {
+        lock(&hook.engine).stop_talking();
+    }
     let steps = lock(&hook.engine).on_time(Instant::now());
     carry_out(steps);
     let next = next_look(&lock(&hook.engine));
@@ -263,17 +285,22 @@ fn handle(info: &KBDLLHOOKSTRUCT, down: bool) -> bool {
     let (Some(hook), Some(key)) = (HOOK.get(), key) else {
         return false;
     };
-    let (steps, next) = {
+    let (steps, next, talks) = {
         let mut engine = lock(&hook.engine);
         // While something waits to be typed, Windows does not know yet what is down.
         if down && !is_typing() {
             engine.forget_released(is_down);
         }
         let steps = engine.on_key(key, down, Instant::now());
-        (steps, next_look(&engine))
+        (steps, next_look(&engine), engine.talks())
     };
     if let Some(next) = next {
         set_timer(next);
+    }
+    if talks {
+        // Once no key has come for a moment, see whether Windows has dropped the hook.
+        // SAFETY: moves this thread's own timer.
+        unsafe { SetTimer(ptr::null_mut(), RENEWAL.get(), RETRY, None) };
     }
     let itself = || {
         let press = if down { Press::Down } else { Press::Up };

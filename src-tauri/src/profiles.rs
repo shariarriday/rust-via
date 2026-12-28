@@ -18,6 +18,7 @@ use crate::macros;
 use crate::rules::{Rule, Rules};
 use crate::screen::ScreenSettings;
 use crate::snippets::{Snippet, Snippets};
+use crate::talk::Talk;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -151,6 +152,8 @@ pub enum Bound {
     Act(Act),
     /// Shows the hotkeys while the key is held.
     Overlay,
+    /// Turns the microphone on or mutes it while the key is held.
+    Talk(Talk),
 }
 
 /// What a trigger does, by how it is pressed.
@@ -351,6 +354,11 @@ impl Profile {
             let bound = known
                 .bind(binding.action, &binding.value)
                 .with_context(|| format!("binding \"{}\"", binding.trigger))?;
+            ensure!(
+                binding.when != When::Tap || !matches!(bound, Bound::Talk(_)),
+                "\"{}\" has to be held for the microphone; let it act when pressed or held",
+                binding.trigger
+            );
             if !binding.enabled {
                 continue;
             }
@@ -421,6 +429,11 @@ impl Known<'_> {
                     .cloned()
                     .ok_or_else(|| anyhow!("there is no macro called \"{value}\""))?,
             ),
+            Action::Talk => {
+                let talk = Talk::parse(value);
+                let unknown = || anyhow!("say what the key does to the microphone: push or mute");
+                Bound::Talk(talk.ok_or_else(unknown)?)
+            }
             _ => Bound::Overlay,
         })
     }
@@ -430,7 +443,7 @@ impl Known<'_> {
         match self.bind(action, value)? {
             Bound::Macro(steps) => Ok(steps),
             Bound::Act(act) => Ok(vec![Step::Act(act)]),
-            Bound::Remap(_) | Bound::Overlay => bail!("only a key can do that"),
+            Bound::Remap(_) | Bound::Overlay | Bound::Talk(_) => bail!("only a key can do that"),
         }
     }
 }
@@ -740,6 +753,38 @@ mod tests {
         );
         assert!(compile("Ctrl+CAPS", When::Tap).is_ok());
         assert!(compile("CAPS", When::Press).is_ok(), "without Ctrl");
+    }
+
+    #[test]
+    fn only_a_key_that_is_held_can_hold_the_microphone() {
+        let compile = |value: &str, when| {
+            let talk = Binding {
+                when,
+                ..binding("F13", Action::Talk, value)
+            };
+            let mut config = config();
+            config.profiles[0].bindings = vec![talk];
+            config.compile().map(drop).map_err(|e| format!("{e:#}"))
+        };
+        for when in [When::Press, When::Hold, When::Double] {
+            assert_eq!(compile("push", when), Ok(()));
+            assert_eq!(compile("mute", when), Ok(()));
+        }
+        let error = compile("push", When::Tap).unwrap_err();
+        assert!(error.contains("\"F13\" has to be held for the microphone"));
+        let error = compile("on", When::Press).unwrap_err();
+        assert!(error.ends_with("the microphone: push or mute"));
+
+        // Without a key, nobody would let go.
+        let steps = Config::default().steps(Action::Talk, "push");
+        assert_eq!(steps.unwrap_err().to_string(), "only a key can do that");
+        let mut config = config();
+        config.macros = vec![Named {
+            name: "Talk".into(),
+            text: "{do talk push}".into(),
+        }];
+        let error = format!("{:#}", config.compile().unwrap_err());
+        assert!(error.contains("only works for a key, not in a macro"));
     }
 
     #[test]

@@ -38,6 +38,7 @@ export const ACTIONS: readonly {
   { value: 'system', label: 'Lock, sleep, screen off' },
   { value: 'text', label: 'Change the selected text' },
   { value: 'toggle', label: 'Turn on or off' },
+  { value: 'talk', label: 'Microphone while held' },
   { value: 'profile', label: 'Stay with a profile' },
   { value: 'scene', label: 'Show a lighting scene' },
   { value: 'overlay', label: 'Show my hotkeys' },
@@ -46,10 +47,10 @@ export const ACTIONS: readonly {
 const without = (...left: Action[]) => ACTIONS.filter(({ value }) => !left.includes(value));
 
 /** What can happen by itself: some actions follow a key, or change what the user selected. */
-export const RULE_ACTIONS = without('remap', 'overlay', 'text');
+export const RULE_ACTIONS = without('remap', 'overlay', 'talk', 'text');
 
 /** What a macro can do besides typing. It cannot play another one. */
-export const MACRO_ACTIONS = without('remap', 'overlay', 'macro', 'play');
+export const MACRO_ACTIONS = without('remap', 'overlay', 'talk', 'macro', 'play');
 
 /** The end of a value that says which way to turn something, as in `rgb on`. */
 export type Turn = '' | ' on' | ' off';
@@ -71,6 +72,12 @@ export const turns = (action: Action, value: string): boolean =>
   action === 'toggle' ||
   (action === 'scene' && value !== 'next' && value !== 'none') ||
   (action === 'profile' && value !== 'none');
+
+/** Tells whether a volume is that of the app in front, as in `app +5`, and how loud. */
+export function splitVolume(value: string): [ofApp: boolean, level: string] {
+  const level = value.replace(/^app /, '');
+  return [level !== value, level];
+}
 
 /** How a hotkey is pressed. */
 export const WHENS: readonly { readonly value: When; readonly label: string }[] = [
@@ -113,6 +120,11 @@ const TEXTS: readonly Choice[] = [
   { value: 'join', label: 'Trim and join lines' },
 ];
 
+const TALK: readonly Choice[] = [
+  { value: 'push', label: 'On: push to talk' },
+  { value: 'mute', label: 'Muted, as for a cough' },
+];
+
 const NEXT: Choice = { value: 'next', label: 'The next one' };
 
 const byName = ({ name }: { readonly name: string }): Choice => ({ value: name, label: name });
@@ -141,6 +153,8 @@ export function choicesOf(action: Action, to: References): readonly Choice[] | n
       return SYSTEM;
     case 'text':
       return TEXTS;
+    case 'talk':
+      return TALK;
     case 'toggle':
       return [
         { value: 'rgb', label: 'All lights' },
@@ -181,9 +195,11 @@ export function describeBinding({ action, value }: Binding, to: References): str
         ?.replace(/\.exe$/i, '')}`;
     case 'run':
       return `Run ${value}`;
-    case 'volume':
-      if (value === 'mute off') return 'Unmute';
-      return value.startsWith('mute') ? 'Mute' : `Volume ${value}%`;
+    case 'volume': {
+      const [ofApp, level] = splitVolume(value);
+      if (!level.startsWith('mute')) return `${ofApp ? 'App volume' : 'Volume'} ${level}%`;
+      return (level === 'mute off' ? 'Unmute' : 'Mute') + (ofApp ? ' the app in front' : '');
+    }
     case 'output':
       return value === 'next' ? 'Next sound output' : `Sound to ${value}`;
     case 'toggle':
@@ -197,6 +213,8 @@ export function describeBinding({ action, value }: Binding, to: References): str
       return `${turn === ' off' ? 'End scene' : 'Scene'} ${name}`;
     case 'overlay':
       return 'Show my hotkeys';
+    case 'talk':
+      return value === 'mute' ? 'Mute while held' : 'Push to talk';
     case 'play':
     case 'window':
     case 'system':

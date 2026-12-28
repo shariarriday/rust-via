@@ -329,3 +329,42 @@ test('says which hotkeys are worth a look, and finds one by its keys', async ({ 
   await page.getByRole('button', { name: 'Show all hotkeys' }).click();
   await expect(triggers).toHaveCount(5);
 });
+
+test('sets up a call: push to talk, the volume of the app and an automation', async ({ page }) => {
+  await withCore(page);
+  await page.goto('/');
+  await page.getByRole('tab', { name: 'Hotkeys' }).click();
+  const hotkeys = page.getByRole('region', { name: 'Hotkeys', exact: true });
+  const add = async (key: string, action: string) => {
+    await hotkeys.getByRole('button', { name: 'Add hotkey' }).click();
+    await hotkeys.getByLabel('Key or shortcut').last().fill(key);
+    await hotkeys.getByLabel('Action', { exact: true }).last().selectOption(action);
+  };
+  await add('F14', 'Microphone while held');
+  await expect(hotkeys.getByLabel('Action value').last()).toHaveValue('push');
+  await add('F15', 'Set the volume');
+  await hotkeys.getByLabel('Whose volume').last().selectOption('The app in front');
+  await hotkeys.getByLabel('Action value').last().selectOption('Exactly');
+  await hotkeys.getByLabel('Volume in percent').last().fill('40');
+
+  const automations = page.getByRole('region', { name: 'Automations' });
+  await automations.getByRole('button', { name: 'New automation' }).click();
+  await automations.getByLabel('When').selectOption('A call begins');
+  const action = automations.getByLabel('Action', { exact: true });
+  await expect(action.getByRole('option', { name: 'Microphone while held' })).toHaveCount(0);
+  await action.selectOption('toggle');
+  await automations.getByLabel('Action value').selectOption('Stay awake');
+  await page.getByRole('button', { name: 'Save hotkeys' }).click();
+  await expect(page.getByText('Hotkeys saved.')).toBeVisible();
+  const saved = await page.evaluate(
+    () => (window as unknown as { saved: (typeof ANSWERS.get_profiles)[] }).saved,
+  );
+  const common = { when: 'press', enabled: true };
+  expect(saved[0]?.profiles[0]?.bindings.slice(-2)).toEqual([
+    { trigger: 'F14', action: 'talk', value: 'push', ...common },
+    { trigger: 'F15', action: 'volume', value: 'app 40', ...common },
+  ]);
+  expect(saved[0]?.rules).toEqual([
+    { trigger: { on: 'callBegan' }, action: 'toggle', value: 'awake on', enabled: true },
+  ]);
+});

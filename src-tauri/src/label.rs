@@ -33,6 +33,8 @@ pub enum Told {
 #[derive(Debug, PartialEq)]
 pub enum Now {
     Volume(Loudness),
+    /// How loud one app is.
+    App(String, Loudness),
     /// The device that plays sound.
     Output(String),
     Microphone {
@@ -55,6 +57,8 @@ impl fmt::Display for Now {
         match self {
             Self::Volume(now) if now.muted => write!(f, "Sound muted"),
             Self::Volume(now) => write!(f, "Volume {}%", now.percent),
+            Self::App(app, now) if now.muted => write!(f, "{} muted", app_name(app)),
+            Self::App(app, now) => write!(f, "{} {}%", app_name(app), now.percent),
             Self::Output(name) => write!(f, "Sound: {name}"),
             Self::Microphone { muted: true } => write!(f, "Microphone muted"),
             Self::Microphone { muted: false } => write!(f, "Microphone on"),
@@ -69,6 +73,18 @@ impl fmt::Display for Now {
             Self::NoText => write!(f, "No text is selected"),
         }
     }
+}
+
+/// A program as people call it: `firefox.exe` is Firefox.
+pub fn app_name(program: &str) -> String {
+    let program = program.trim();
+    let bare = match program.to_ascii_lowercase().strip_suffix(".exe") {
+        Some(name) => &program[..name.len()],
+        None => program,
+    };
+    let mut letters = bare.chars();
+    let first = letters.next().into_iter().flat_map(char::to_uppercase);
+    first.chain(letters).collect()
 }
 
 /// What is on the screen for a moment.
@@ -219,9 +235,12 @@ mod tests {
     #[test]
     fn says_how_things_are_now() {
         let loud = |muted| Now::Volume(Loudness { percent: 40, muted });
+        let app = |name: &str, muted| Now::App(name.into(), Loudness { percent: 40, muted });
         for (now, words) in [
             (loud(false), "Volume 40%"),
             (loud(true), "Sound muted"),
+            (app("firefox.exe", false), "Firefox 40%"),
+            (app("Zoom", true), "Zoom muted"),
             (Now::Output("Headset".into()), "Sound: Headset"),
             (Now::Microphone { muted: true }, "Microphone muted"),
             (Now::Lights(false), "Keyboard lights off"),

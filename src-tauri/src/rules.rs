@@ -17,6 +17,10 @@ use crate::worker::{Asker, Task};
 const APP_STAYS: Duration = Duration::from_millis(400);
 /// The same for the keyboard, which may be gone for a moment when the computer wakes up.
 const KEYBOARD_STAYS: Duration = Duration::from_secs(3);
+/// Programs try out the microphone when they start, which is no call yet.
+const CALL_BEGINS: Duration = Duration::from_secs(2);
+/// One that drops for a few seconds, or changes the microphone, is the same call.
+const CALL_ENDS: Duration = Duration::from_secs(10);
 /// For this long after an automation that opens or moves something, other apps come to
 /// the front because of it, not because of the user: programs can take their time.
 const ECHO: Duration = Duration::from_secs(10);
@@ -65,6 +69,9 @@ pub enum Trigger {
     /// The keyboard.
     Plugged,
     Unplugged,
+    /// A program begins to listen to the microphone, or none does any more.
+    CallBegan,
+    CallEnded,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -104,6 +111,8 @@ impl fmt::Display for Trigger {
             Self::Unlocked => write!(f, "when the computer is unlocked"),
             Self::Plugged => write!(f, "when the keyboard is plugged in"),
             Self::Unplugged => write!(f, "when the keyboard is unplugged"),
+            Self::CallBegan => write!(f, "when a call begins"),
+            Self::CallEnded => write!(f, "when a call ends"),
         }
     }
 }
@@ -118,6 +127,7 @@ enum Event {
     Left(String),
     Locked(bool),
     Plugged(bool),
+    Call(bool),
 }
 
 impl Trigger {
@@ -146,6 +156,8 @@ impl Trigger {
             (Self::Unlocked, Event::Locked(locked)) => !locked,
             (Self::Plugged, Event::Plugged(there)) => *there,
             (Self::Unplugged, Event::Plugged(there)) => !there,
+            (Self::CallBegan, Event::Call(on)) => *on,
+            (Self::CallEnded, Event::Call(on)) => !on,
             _ => false,
         }
     }
@@ -170,6 +182,7 @@ pub struct Needs {
     pub app: bool,
     pub locked: bool,
     pub keyboard: bool,
+    pub microphone: bool,
     pub clock: bool,
 }
 
@@ -202,6 +215,7 @@ impl Rules {
             app: any(Trigger::follows_apps),
             locked: any(|t| matches!(t, Trigger::Locked | Trigger::Unlocked)),
             keyboard: any(|t| matches!(t, Trigger::Plugged | Trigger::Unplugged)),
+            microphone: any(|t| matches!(t, Trigger::CallBegan | Trigger::CallEnded)),
             clock: any(|t| matches!(t, Trigger::Time { .. })),
         }
     }
@@ -244,6 +258,8 @@ pub struct Seen {
     pub locked: Option<bool>,
     /// Whether there is a keyboard.
     pub keyboard: Option<bool>,
+    /// Whether a program listens to the microphone.
+    pub listening: Option<bool>,
     pub clock: Option<Clock>,
     /// When an automation last did something that may bring another app to the front.
     pub switched: Option<Instant>,
@@ -316,6 +332,7 @@ pub struct Watcher {
     app: Steady<Option<String>>,
     locked: Steady<bool>,
     keyboard: Steady<bool>,
+    call: Steady<bool>,
     /// The latest minute seen, counted since 1970.
     minute: Option<i64>,
     /// The time of the last look.
@@ -365,7 +382,8 @@ impl Watcher {
         trigger.follows_apps() && (self.echo || is_spent)
     }
 
-    /// Begins anew after the computer slept: what changed meanwhile was nobody's doing.
+    /// Begins anew after the computer slept: what changed meanwhile was nobody's doing. Only
+    /// a call that ended has ended, or what goes with it would never stop.
     fn notice_sleep(&mut self, at: Instant, time: SystemTime) {
         let last = self.looked.replace(time);
         let gap = last.and_then(|last| time.duration_since(last).ok());
@@ -388,6 +406,13 @@ impl Watcher {
         let keyboard = seen.keyboard.filter(|_| !waking);
         if let Some((_, there, _)) = self.keyboard.look(keyboard, at, KEYBOARD_STAYS) {
             events.push(Event::Plugged(there));
+        }
+        let stays = match self.call.now {
+            Some(true) => CALL_ENDS,
+            _ => CALL_BEGINS,
+        };
+        if let Some((_, on, _)) = self.call.look(seen.listening, at, stays) {
+            events.push(Event::Call(on));
         }
         if seen.app.is_none() {
             // The user may be anywhere by the time somebody looks again.
@@ -723,6 +748,41 @@ mod tests {
     }
 
     #[test]
+    fn acts_when_a_call_begins_and_ends() {
+        let mut desk = Desk::new(&[
+            rule(Trigger::CallBegan, "hello "),
+            rule(Trigger::CallEnded, "bye "),
+        ]);
+        let mut now = |on, ms| desk.after(ms, |seen| seen.listening = Some(on));
+        assert_eq!(now(false, 3000), "");
+        assert_eq!(now(true, 1000), "", "only trying the microphone");
+        assert_eq!(now(false, 3000), "");
+        assert_eq!(now(true, 3000), "hello ");
+        assert_eq!(now(false, 9000), "", "it dropped for a moment");
+        assert_eq!(now(true, 60_000), "");
+        assert_eq!(now(false, 11_000), "bye ");
+        assert_eq!(now(true, 3000), "hello ", "the next one");
+
+        // Asleep in the middle of it, it has ended after waking up, or goes on.
+        desk.sleep();
+        let mut now = |on, ms| desk.after(ms, |seen| seen.listening = Some(on));
+        assert_eq!(now(false, 20_000), "bye ");
+        assert_eq!(now(true, 3000), "hello ");
+        desk.sleep();
+        let mut now = |on, ms| desk.after(ms, |seen| seen.listening = Some(on));
+        assert_eq!(now(true, 20_000), "");
+
+        // One that goes on when the app starts has no beginning, but an end.
+        let mut desk = Desk::new(&[
+            rule(Trigger::CallBegan, "hello "),
+            rule(Trigger::CallEnded, "bye "),
+        ]);
+        let mut now = |on, ms| desk.after(ms, |seen| seen.listening = Some(on));
+        assert_eq!(now(true, 20_000), "");
+        assert_eq!(now(false, 11_000), "bye ");
+    }
+
+    #[test]
     fn begins_anew_after_a_time_without_looking() {
         let mut desk = Desk::new(&[
             rule(Trigger::Locked, "locked "),
@@ -799,8 +859,9 @@ mod tests {
             time("09:00", &WEEK, ""),
             rule(Trigger::Unlocked, ""),
             rule(Trigger::Plugged, ""),
+            rule(Trigger::CallEnded, ""),
         ]);
-        assert!(all.app && all.clock && all.locked && all.keyboard);
+        assert!(all.app && all.clock && all.locked && all.keyboard && all.microphone);
 
         assert!(compile(&[front("a", "hi")]).unwrap().press_keys());
         let acts = compile(&[front("a", "{do volume 40}{50}")]).unwrap();
@@ -847,7 +908,8 @@ mod tests {
             { "trigger": { "on": "time", "at": "7:05" }, "action": "run", "value": "a" },
             { "trigger": { "on": "appFront", "app": "zoom" },
               "action": "window", "value": "left", "enabled": false },
-            { "trigger": { "on": "unlocked" }, "action": "run", "value": "b" }
+            { "trigger": { "on": "unlocked" }, "action": "run", "value": "b" },
+            { "trigger": { "on": "callBegan" }, "action": "toggle", "value": "awake on" }
         ]"#;
         let rules: Vec<Rule> = serde_json::from_str(text).unwrap();
         let days = vec![Day::Mon, Day::Sun];
@@ -859,6 +921,7 @@ mod tests {
         assert_eq!(rules[1].trigger, Trigger::Time { at, days });
         assert!(!rules[2].enabled);
         assert_eq!(rules[3].trigger, Trigger::Unlocked);
+        assert_eq!(rules[4].trigger, Trigger::CallBegan);
         let again = serde_json::to_string(&rules).unwrap();
         assert_eq!(serde_json::from_str::<Vec<Rule>>(&again).unwrap(), rules);
     }

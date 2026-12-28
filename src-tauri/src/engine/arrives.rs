@@ -156,7 +156,7 @@ impl Desk {
     fn is_clean(&self) -> bool {
         let engine = &self.engine;
         let done = engine.held.is_empty() && engine.leaders.is_empty() && engine.waiting.is_none();
-        done && self.down.is_empty()
+        done && self.down.is_empty() && engine.microphone.held().is_none()
     }
 }
 
@@ -592,6 +592,180 @@ fn recovers_from_releases_nobody_saw() {
     assert!(desk.engine.holds(Key::parse("LCTL").unwrap()) && !desk.engine.holds(caps));
 }
 
+const PUSH: (&str, When, Action, &str) = ("F13", PRESS, Action::Talk, "push");
+const COUGH: (&str, When, Action, &str) = ("F14", PRESS, Action::Talk, "mute");
+
+#[test]
+fn the_microphone_is_on_only_while_its_key_is_held() {
+    let mut desk = Desk::new(&[PUSH, COUGH]);
+    let mut after = |keys: &str| {
+        assert_eq!(desk.play(keys), "", "the app in front gets nothing of it");
+        desk.engine.microphone.held()
+    };
+    let (on, off) = (Some(Talk::On), Some(Talk::Off));
+    assert_eq!(after("F13+ 500 F13+ 30 F13+"), on);
+    assert_eq!(after("F13-"), None);
+    // A cough in the middle of a sentence.
+    assert_eq!(after("F13+ F14+"), off);
+    assert_eq!(after("F14-"), on);
+    assert_eq!(after("F13-"), None);
+    assert_eq!(after("F14+ F13+ F14-"), on);
+    assert_eq!(after("F13-"), None);
+    assert!(desk.is_clean());
+
+    // Other keys go on as ever, and repeat instead of it.
+    assert_eq!(desk.play("F13+ 500 F13+ 30 A+ A- 60000 B"), "A B");
+    assert_eq!(desk.engine.microphone.held(), on, "however long it takes");
+    assert_eq!(desk.play("F13-"), "");
+    assert_eq!(desk.engine.microphone.held(), None);
+    assert!(desk.is_clean());
+}
+
+#[test]
+fn the_microphone_key_waits_only_when_it_has_to() {
+    let mut desk = Desk::new(&[
+        ("CAPS", When::Hold, Action::Talk, "push"),
+        ("CAPS", When::Tap, Action::Remap, "ESC"),
+        ("Win+F1", PRESS, Action::Talk, "push"),
+    ]);
+    assert_eq!(desk.play("CAPS"), "ESC");
+    assert_eq!(desk.engine.microphone.held(), None);
+    desk.play("CAPS+ 200");
+    assert_eq!(desk.engine.microphone.held(), Some(Talk::On));
+    desk.play("CAPS-");
+    assert_eq!(desk.engine.microphone.held(), None);
+    // Its modifiers may be let go first, and open no menu.
+    assert_eq!(desk.play("LGUI+ F1+ LGUI-"), "");
+    assert_eq!(desk.engine.microphone.held(), Some(Talk::On));
+    desk.play("F1-");
+    assert_eq!(desk.engine.microphone.held(), None);
+    assert!(desk.is_clean());
+}
+
+/// The microphone key is held while something happens. Is the microphone still on, and after
+/// the key is let go?
+fn talk_through(happens: impl FnOnce(&mut Desk)) -> [bool; 2] {
+    let mut config = config(&[]);
+    config.profiles.push(Profile {
+        name: "Game".into(),
+        apps: vec!["game".into()],
+        bindings: self::config(&[PUSH]).profiles[0].bindings.clone(),
+        ..Profile::default()
+    });
+    let mut desk = Desk::with(&config);
+    desk.engine.set_app(Some("game".into()));
+    desk.play("F13+ 500 F13+");
+    assert!(desk.engine.talks());
+    happens(&mut desk);
+    let during = desk.engine.microphone.held().is_some();
+    desk.play("F13-");
+    let after = desk.engine.microphone.held().is_some();
+    assert!(desk.is_clean());
+    [during, after]
+}
+
+#[test]
+fn the_microphone_never_stays_on() {
+    let goes_on = [true, false];
+    // The key belongs to another profile by now, to none, or this window is in front.
+    let apps = |app: Option<&str>| {
+        let app = app.map(str::to_owned);
+        talk_through(|desk| desk.engine.set_app(app))
+    };
+    assert_eq!([apps(Some("code")), apps(None)], [goes_on; 2]);
+    assert_eq!(talk_through(|desk| desk.engine.set_resting(true)), goes_on);
+    let pin = |desk: &mut Desk| desk.engine.pin(Some("Default".into()));
+    assert_eq!(talk_through(pin), goes_on);
+    let save = |desk: &mut Desk| {
+        let edited = Config::default().compile().unwrap();
+        desk.engine.set_profiles(edited);
+    };
+    assert_eq!(talk_through(save), goes_on, "its hotkey was deleted");
+
+    let ends = [false, false];
+    let pause = |desk: &mut Desk| {
+        let paused = Config {
+            paused: true,
+            ..Config::default()
+        };
+        desk.engine.set_profiles(paused.compile().unwrap());
+    };
+    assert_eq!(talk_through(pause), ends);
+    // The lock screen has gone, or Windows had dropped the hook.
+    let unseen = |desk: &mut Desk| _ = desk.engine.let_go_of_all(desk.now);
+    assert_eq!(talk_through(unseen), ends);
+    // Linux lets go of the keyboard, or it is unplugged.
+    assert_eq!(talk_through(|desk| desk.engine.forget_held()), ends);
+    // Elsewhere: unplugged, locked, or an administrator's window in front. The key may still
+    // be held and repeat, but it has to be pressed again.
+    let hidden = |desk: &mut Desk| {
+        desk.engine.stop_talking();
+        desk.play("F13+ 30 F13+");
+    };
+    assert_eq!(talk_through(hidden), ends);
+    // It stops to repeat although no other key was pressed.
+    assert_eq!(talk_through(|desk| desk.wait(2900)), goes_on);
+    assert_eq!(talk_through(|desk| desk.wait(3000)), ends);
+    // Another key that comes up ends the repeating on Linux, and says nothing about this one.
+    let mut desk = Desk::new(&[PUSH]);
+    desk.play("W+ 100 F13+ 500 F13+ 30 W-");
+    desk.wait(60_000);
+    assert!(desk.engine.talks());
+    desk.play("F13-");
+    assert_eq!(desk.engine.microphone.held(), None);
+}
+
+#[test]
+fn a_key_that_is_still_undecided_does_not_turn_the_microphone_on_later() {
+    let mut desk = Desk::new(&[
+        ("CAPS", When::Hold, Action::Talk, "push"),
+        ("CAPS", When::Tap, Action::Remap, "ESC"),
+    ]);
+    desk.play("CAPS+ 100");
+    // Unplugged, or paused.
+    desk.engine.stop_talking();
+    assert_eq!(desk.play("500"), "");
+    assert_eq!(desk.engine.microphone.held(), None);
+    assert_eq!(desk.play("CAPS- CAPS"), "ESC");
+    desk.play("CAPS+ 300");
+    assert_eq!(
+        desk.engine.microphone.held(),
+        Some(Talk::On),
+        "the next time"
+    );
+}
+
+#[test]
+fn a_microphone_key_works_where_it_is_held_for_others_too() {
+    let mut config = config(&[("CAPS", PRESS, Action::Talk, "push")]);
+    config.profiles.push(Profile {
+        name: "Code".into(),
+        apps: vec!["code".into()],
+        bindings: self::config(&[CAPS_T]).profiles[0].bindings.clone(),
+        ..Profile::default()
+    });
+    let mut desk = Desk::with(&config);
+    desk.engine.set_app(Some("code".into()));
+    assert_eq!(desk.play("CAPS+ 50 T CAPS-"), "calc");
+    assert_eq!(desk.play("CAPS+ 200"), "");
+    assert!(desk.engine.talks());
+    assert_eq!(desk.play("CAPS-"), "");
+    assert!(desk.is_clean());
+}
+
+#[test]
+fn a_microphone_key_works_again_after_a_release_nobody_saw() {
+    let mut desk = Desk::new(&[PUSH, ("F1", PRESS, Action::Macro, "a{60000}b")]);
+    desk.play("F13+ 500 F13+ 5000");
+    assert_eq!(desk.engine.microphone.held(), None);
+    desk.play("F13+");
+    assert_eq!(desk.engine.microphone.held(), Some(Talk::On));
+    // The worker is busy for a minute, which does not hold up the microphone.
+    desk.play("F1 F13-");
+    assert_eq!(desk.engine.microphone.held(), None);
+    assert!(!desk.todo.is_empty() && desk.is_clean());
+}
+
 /// Numbers that look random, the same each time.
 struct Dice(u64);
 
@@ -620,6 +794,8 @@ fn no_key_gets_lost_or_stuck_whatever_happens() {
         ("Win+J", When::Hold, Action::Remap, "LCTL"),
         ("T", When::Double, Action::Run, "calc"),
         ("J+T", PRESS, Action::Remap, "DOWN"),
+        ("Shift+J", PRESS, Action::Talk, "push"),
+        ("Win+T", When::Hold, Action::Talk, "mute"),
     ]);
     let paused = Config {
         paused: true,
@@ -662,6 +838,8 @@ fn no_key_gets_lost_or_stuck_whatever_happens() {
             let got = desk.play(&word);
             story.push(word);
             desk.got.push(got);
+            let talks = desk.engine.microphone.held() == Some(Talk::On);
+            assert!(!talks || held.contains(&"J"), "{seed}: {}", story.join(" "));
         }
         for name in held {
             story.push(format!("{name}-"));

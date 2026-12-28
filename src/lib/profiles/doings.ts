@@ -73,6 +73,15 @@ const startsPlugin = ({ action, value }: Asked, { plugins }: Pick<References, 'p
   action === 'toggle' &&
   plugins.some(({ id, program }) => program && splitTurn(value, [])[0] === `plugin:${id}`);
 
+/** Whether a hotkey turns the microphone on, so that others may hear the user. */
+export function listens(binding: Binding, { macros }: Pick<References, 'macros'>): boolean {
+  return actsOf(binding, macros).some(
+    ({ action, value }) =>
+      (action === 'talk' && value === 'push') ||
+      (action === 'toggle' && ['microphone', 'microphone on'].includes(value)),
+  );
+}
+
 /**
  * Whether a hotkey could run a command: it says so, opens a file from somewhere, or presses
  * keys in what it has opened. Shortcuts open things too: Win+R, a name and Enter are a command.

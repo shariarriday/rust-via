@@ -430,6 +430,10 @@ pub fn act(app: &AppHandle, act: Act) -> anyhow::Result<()> {
         Act::Toggle(Switch::Plugin(id), turn) => app.state::<Arc<Host>>().turn(&id, turn),
         Act::Toggle(Switch::Microphone, turn) => platform::turn_microphone(turn),
         Act::Toggle(Switch::Awake, turn) => turn_awake(app, turn),
+        Act::AppVolume(volume) => {
+            let front = app.state::<Arc<Background>>().app_in_front()?;
+            platform::set_app_volume(&front, volume)
+        }
         Act::Scene(wish) => {
             app.state::<Arc<Background>>().show_scene(&wish);
             Ok(())
@@ -451,6 +455,11 @@ pub fn came_of(app: &AppHandle, act: &Act) -> anyhow::Result<Option<Now>> {
     let engine = || app.state::<Arc<Background>>().engine();
     Ok(match act {
         Act::Volume(_) => Some(Now::Volume(platform::loudness()?)),
+        Act::AppVolume(_) => {
+            let front = app.state::<Arc<Background>>().app_in_front()?;
+            let now = platform::app_loudness(&front)?;
+            Some(Now::App(front, now))
+        }
         Act::Output(_) => {
             thread::sleep(OUTPUT_SETTLES);
             let mut outputs = platform::sound_outputs()?.into_iter();

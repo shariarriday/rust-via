@@ -12,6 +12,7 @@ mod keys;
 mod label;
 mod layers;
 mod lighting;
+mod listening;
 mod macros;
 mod overlay;
 mod paste;
@@ -24,6 +25,7 @@ mod rules;
 mod screen;
 mod snippets;
 mod store;
+mod talk;
 mod text;
 mod tray;
 mod typing;
@@ -39,6 +41,7 @@ use history::History;
 use label::Labels;
 use layers::Layers;
 use lighting::Lights;
+use listening::Listening;
 use plugins::{Context, Host};
 use typing::TypingStats;
 
@@ -97,6 +100,7 @@ fn start(app: &AppHandle, connection: Arc<Connection>) -> anyhow::Result<()> {
     );
     app.manage(labels.clone());
 
+    let listening = Listening::default();
     let for_layers = connection.clone();
     let presser = app.clone();
     let background = Background::start(
@@ -104,6 +108,7 @@ fn start(app: &AppHandle, connection: Arc<Connection>) -> anyhow::Result<()> {
         path("profiles.json")?,
         connection,
         lights.clone(),
+        listening.clone(),
         move |act| commands::act(&presser, act),
         move |told| labels.tell(told),
     );
@@ -119,6 +124,7 @@ fn start(app: &AppHandle, connection: Arc<Connection>) -> anyhow::Result<()> {
                 app: status.app,
                 paused: status.paused,
                 dark: !seen.visible(),
+                listening: listening.clone(),
             }
         },
     );
@@ -263,6 +269,7 @@ fn main() {
 
     app.run(move |app, event| {
         if let RunEvent::Exit = event {
+            app.state::<Arc<Background>>().let_go_of_microphone();
             app.state::<Arc<Lights>>().stop(&for_exit);
             app.state::<Arc<Background>>().give_back_clipboard();
             let _ = app.state::<Arc<TypingStats>>().save();

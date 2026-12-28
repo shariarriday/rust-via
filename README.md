@@ -34,6 +34,9 @@ definition. It is not affiliated with the VIA project.
   and if a keyboard may not be opened, the app says why and what to do.
 - **Typing statistics,** if you want them: a heatmap of your keys, and which ones fire twice. The app can
   ignore those second presses until you have cleaned or replaced the switch.
+- **Push to talk:** hold a key to talk, or to mute yourself for a cough. Automations can act when a call begins
+  or ends, such as keeping the computer awake.
+- **Volume of one app:** a hotkey can turn just the app in front up or down.
 - **Changes the selected text:** a key turns it into upper, lower, title or sentence case, joins its lines, or
   pastes without formatting. Your clipboard is put back afterwards.
 - **Writes any character on Linux too:** macros and text shortcuts can contain `é`, `→` or an emoji.

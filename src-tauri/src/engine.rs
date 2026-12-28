@@ -16,6 +16,7 @@ use crate::profiles::{Bound, Combo, Compiled, Front, Gestures, Setting};
 use crate::rules::Rules;
 use crate::screen::ScreenSettings;
 use crate::snippets::Typed;
+use crate::talk::{Button, Talk};
 use crate::typing::Typing;
 
 /// A held key repeats at least this often, until another key is pressed. It never
@@ -89,6 +90,12 @@ enum Held {
     Swallowed,
     /// Shows the hotkeys until it is let go.
     Overlay,
+    /// Turns the microphone on or mutes it until it is let go. `repeats` once it has
+    /// done so.
+    Talk {
+        talk: Talk,
+        repeats: bool,
+    },
     /// See `Waiting`.
     Undecided,
 }
@@ -158,6 +165,8 @@ pub struct Engine {
     leaders: Vec<Leader>,
     /// Shared with the macros that still play without the modifiers held for them.
     playing: Arc<()>,
+    /// Hears which keys are held for the microphone.
+    pub microphone: Arc<Button>,
     pub typing: Typing,
     typed: Typed,
 }
@@ -165,6 +174,9 @@ pub struct Engine {
 impl Engine {
     pub fn set_profiles(&mut self, profiles: Compiled) {
         self.profiles = profiles;
+        if self.profiles.paused {
+            self.stop_talking();
+        }
     }
 
     /// Sets the app in front.
@@ -285,6 +297,7 @@ impl Engine {
         self.held.clear();
         self.waiting = None;
         self.leaders.clear();
+        self.tell_microphone();
     }
 
     /// Lets go of every key: they came up where nobody saw it.
@@ -307,6 +320,7 @@ impl Engine {
             let up = || vec![Step::Key(key, Press::Up)];
             steps.extend(self.release(key, now).unwrap_or_else(up));
         }
+        self.tell_microphone();
         steps
     }
 
@@ -329,16 +343,62 @@ impl Engine {
         let twice = (another || !down) && self.typing.note(key, down, now);
         if twice && !self.profiles.paused {
             self.held.insert(key, Held::Swallowed);
+            self.tell_microphone();
             return Some(missed);
         }
         let press = self.kind(key, down);
         let own = self.handle(key, down, now);
+        self.tell_microphone();
         after(missed, own, key, press)
     }
 
     /// When to call `on_time`, unless another key comes first.
     pub fn deadline(&self) -> Option<Instant> {
-        self.waiting.as_ref().map(|waiting| waiting.until)
+        let decided = self.waiting.as_ref().map(|waiting| waiting.until);
+        decided.into_iter().chain(self.falls_silent()).min()
+    }
+
+    /// Whether a key holds the microphone.
+    #[cfg(any(windows, test))]
+    pub fn talks(&self) -> bool {
+        self.held_for_microphone().is_some()
+    }
+
+    /// Takes the microphone from the keys that hold it, as if they were let go: nobody
+    /// may see that they are. They have to be pressed again.
+    pub fn stop_talking(&mut self) {
+        for held in self.held.values_mut() {
+            if matches!(held, Held::Talk { .. }) {
+                *held = Held::Swallowed;
+            }
+        }
+        // Nor may one begin that is still undecided.
+        let waiting = self.waiting.as_mut();
+        if let Some(hold @ Bound::Talk(_)) = waiting.and_then(|it| it.gestures.hold.as_mut()) {
+            *hold = Bound::Macro(Vec::new());
+        }
+        self.tell_microphone();
+    }
+
+    fn tell_microphone(&self) {
+        self.microphone.hold(self.held_for_microphone());
+    }
+
+    /// With several keys, muting goes first.
+    fn held_for_microphone(&self) -> Option<Talk> {
+        let is_held = |wanted: &Talk| {
+            let mut all = self.held.values();
+            all.any(|held| matches!(held, Held::Talk { talk, .. } if talk == wanted))
+        };
+        [Talk::Off, Talk::On].into_iter().find(is_held)
+    }
+
+    /// When a key that holds the microphone counts as let go. Once it repeats, it goes on
+    /// doing so until something happens to another key: if it stops, its release went unseen.
+    fn falls_silent(&self) -> Option<Instant> {
+        let (key, last) = self.downs.iter().max_by_key(|(_, at)| **at)?;
+        let repeats = matches!(self.held.get(key), Some(Held::Talk { repeats: true, .. }));
+        repeats.then(|| *last + REPEATS)
     }
 
     /// Whether modifiers are to be pressed again as soon as nothing goes without them.
@@ -349,8 +409,12 @@ impl Engine {
 
     /// Decides about a key that has been held, or let go, for long enough.
     pub fn on_time(&mut self, now: Instant) -> Vec<Step> {
+        if self.falls_silent().is_some_and(|at| now >= at) {
+            self.stop_talking();
+        }
         let mut steps = self.restore();
         steps.extend(self.due(now));
+        self.tell_microphone();
         steps
     }
 
@@ -371,6 +435,14 @@ impl Engine {
 
     fn handle(&mut self, key: Key, down: bool, now: Instant) -> Option<Vec<Step>> {
         let press = self.kind(key, down);
+        if press == Press::Up {
+            // Linux stops to repeat the key that is still held when any other one comes up.
+            for held in self.held.values_mut() {
+                if let Held::Talk { repeats, .. } = held {
+                    *repeats = false;
+                }
+            }
+        }
         // A modifier that is let go now must not come back first.
         let mut steps = match self.held.get(&key) {
             Some(Held::Lifted(_)) => Vec::new(),
@@ -403,7 +475,7 @@ impl Engine {
 
     fn due(&mut self, now: Instant) -> Vec<Step> {
         let mut steps = Vec::new();
-        while self.deadline().is_some_and(|until| now >= until) {
+        while self.waiting.as_ref().is_some_and(|it| now >= it.until) {
             steps.extend(self.decide(false, now));
         }
         steps
@@ -553,8 +625,11 @@ impl Engine {
     }
 
     fn press(&mut self, key: Key, now: Instant) -> Option<Vec<Step>> {
-        if let Some(&held) = self.held.get(&key) {
-            return match held {
+        if let Some(held) = self.held.get_mut(&key) {
+            if let Held::Talk { repeats, .. } = held {
+                *repeats = true;
+            }
+            return match *held {
                 Held::Passed => {
                     // Nobody counts how often it repeats.
                     if key.modifier().is_none() {
@@ -590,7 +665,13 @@ impl Engine {
         };
         if leads {
             // What another profile has it do at once has to wait, too.
-            gestures.tap = gestures.tap.or(gestures.press.take());
+            let press = gestures.press.take();
+            let later = match press {
+                // Nobody can talk in a tap.
+                Some(Bound::Talk(_)) => &mut gestures.hold,
+                _ => &mut gestures.tap,
+            };
+            *later = later.take().or(press);
         }
         if let Some(bound) = &gestures.press {
             return Some(self.begin(key, Some(bound), now));
@@ -690,6 +771,10 @@ impl Engine {
                 steps.push(Step::Later(vec![Step::Act(Act::Overlay(true))]));
                 Held::Overlay
             }
+            Bound::Talk(talk) => Held::Talk {
+                talk: *talk,
+                repeats: false,
+            },
             Bound::Act(act) => {
                 steps.push(Step::Later(vec![Step::Act(act.clone())]));
                 Held::Swallowed

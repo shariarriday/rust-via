@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { canRun, doingsOf } from './doings';
+import { canRun, doingsOf, listens } from './doings';
 import type { Action, Binding } from './model';
 
 const hotkey = (action: Action, value: string): Binding => ({
@@ -95,6 +95,23 @@ describe('what a hotkey does to the computer', () => {
     expect(doingsOf(hotkey('volume', 'mute off '), to)).not.toEqual(
       doingsOf(hotkey('volume', 'mute'), to),
     );
+  });
+
+  it('tells what turns the microphone on', () => {
+    for (const [action, value] of [
+      ['talk', 'push'],
+      ['toggle', 'microphone'],
+      ['macro', 'Hi{do toggle microphone on }'],
+    ] as const) {
+      expect(listens(hotkey(action, value), to), value).toBe(true);
+    }
+    for (const [action, value] of [
+      ['talk', 'mute'],
+      ['toggle', 'microphone off'],
+      ['toggle', 'rgb'],
+    ] as const) {
+      expect(listens(hotkey(action, value), to), value).toBe(false);
+    }
   });
 
   it('is found out at once, however the file is made', () => {

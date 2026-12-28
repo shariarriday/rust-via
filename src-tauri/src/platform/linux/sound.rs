@@ -9,8 +9,9 @@ use std::thread;
 
 use anyhow::{Context, Result, bail, ensure};
 
+use super::desktop;
 use crate::actions::{Turn, Volume};
-use crate::platform::{Loudness, Microphone, SoundOutput, background_command};
+use crate::platform::{Loudness, Microphone, SoundOutput, background_command, program_behind};
 
 /// How many seconds the sound server has to answer. Whoever waits must not hang with it.
 const PATIENCE: &str = "3";
@@ -126,6 +127,83 @@ fn percent(answer: &str) -> Option<u8> {
     Some(number.min(100) as u8)
 }
 
+/// Something a program plays.
+pub struct Stream {
+    id: String,
+    /// What its program is called, in more than one way.
+    pub programs: Vec<String>,
+    pub now: Loudness,
+}
+
+impl Stream {
+    pub fn set(&self, to: Loudness) -> Result<()> {
+        let muted = if to.muted { "1" } else { "0" };
+        pactl(&[
+            "set-sink-input-volume",
+            &self.id,
+            &format!("{}%", to.percent),
+        ])?;
+        pactl(&["set-sink-input-mute", &self.id, muted]).map(drop)
+    }
+}
+
+/// Everything that programs play now.
+pub fn streams() -> Result<Vec<Stream>> {
+    let mut found = read_streams(&pactl(&["list", "sink-inputs"])?);
+    for (stream, process) in &mut found {
+        // The number means nothing here when the program has a system of its own, as with Flatpak.
+        stream.programs.extend(process.and_then(engine_owner));
+    }
+    Ok(found.into_iter().map(|(stream, _)| stream).collect())
+}
+
+/// The program behind a browser that another one has inside.
+fn engine_owner(process: u32) -> Option<String> {
+    let look = |process| {
+        let status = std::fs::read_to_string(format!("/proc/{process}/status")).ok()?;
+        let parent = status.lines().find_map(|line| line.strip_prefix("PPid:"))?;
+        Some((parent.trim().parse().ok()?, desktop::program_of(process)?))
+    };
+    program_behind(process, look)
+}
+
+/// Each with the process that plays it, if that is known.
+fn read_streams(list: &str) -> Vec<(Stream, Option<u32>)> {
+    let read = |text: &str| {
+        let after = |label: &str| {
+            let lines = text.lines().map(str::trim);
+            let mut found = lines.filter_map(|line| line.strip_prefix(label));
+            found.next().map(str::trim)
+        };
+        let property = |name: &str| {
+            let value = after(&format!("{name} = "))?;
+            Some(value.trim_matches('"').to_owned())
+        };
+        let app_id = property("pipewire.access.portal.app_id");
+        let programs = [
+            property("application.process.binary"),
+            property("application.name"),
+            app_id.map(|id| desktop::program(&id).to_owned()),
+        ];
+        let stream = Stream {
+            id: text.lines().next()?.trim().to_owned(),
+            programs: programs.into_iter().flatten().collect(),
+            now: Loudness {
+                percent: percent(after("Volume:")?)?,
+                muted: after("Mute:") == Some("yes"),
+            },
+        };
+        let process = property("application.process.id").and_then(|id| id.parse().ok());
+        Some((stream, process))
+    };
+    // Only at the beginning of a line: a song may be called anything.
+    let list = format!("\n{list}");
+    list.split("\nSink Input #")
+        .skip(1)
+        .filter_map(read)
+        .collect()
+}
+
 /// The devices that can play sound.
 pub fn sound_outputs() -> Result<Vec<SoundOutput>> {
     let current = pactl(&["get-default-sink"])?;
@@ -150,6 +228,28 @@ fn outputs(sinks: &str, current: &str) -> Vec<SoundOutput> {
         current: id == current,
     };
     described.map(output).collect()
+}
+
+/// The microphone programs use, by its name, if there is any.
+pub fn usual_microphones() -> Result<Vec<String>> {
+    let name = pactl(&["get-default-source"])?.trim().to_owned();
+    // Without a microphone it is the computer's own sound.
+    let is_one = !name.is_empty() && !name.ends_with(".monitor");
+    Ok(is_one.then_some(name).into_iter().collect())
+}
+
+pub fn is_muted(microphone: &str) -> Result<bool> {
+    let answer = pactl(&["get-source-mute", microphone])?;
+    Ok(answer.trim().ends_with("yes"))
+}
+
+/// Tells whether it is there.
+pub fn mute_microphone(microphone: &str, muted: bool) -> Result<bool> {
+    let how = if muted { "1" } else { "0" };
+    match pactl(&["set-source-mute", microphone, how]) {
+        Err(error) if error.to_string().contains("No such entity") => Ok(false),
+        answer => answer.map(|_| true),
+    }
 }
 
 /// Switched off, the microphone is muted.
@@ -216,6 +316,37 @@ mod tests {
         let names: Vec<_> = found.iter().map(|o| (o.name.as_str(), o.current)).collect();
         assert_eq!(names, [("Speakers", false), ("My headset", true)]);
         assert_eq!(found[1].id, "bluez.headset");
+    }
+
+    #[test]
+    fn reads_what_programs_play() {
+        let list = "Sink Input #123\n\tDriver: PipeWire\n\tCorked: no\n\tMute: no\n\
+                    \tVolume: front-left: 45875 /  70% / -9.29 dB,   front-right: 45875 /  70% / -9.29 dB\n\
+                    \t        balance 0.00\n\tProperties:\n\
+                    \t\tapplication.name = \"Firefox\"\n\
+                    \t\tmedia.name = \"Sink Input #9\"\n\
+                    \t\tapplication.process.id = \"3031\"\n\
+                    \t\tapplication.process.binary = \"firefox-bin\"\n\n\
+                    Sink Input #130\n\tMute: yes\n\tVolume: mono: 65536 / 100% / 0.00 dB\n\
+                    \tProperties:\n\t\tapplication.name = \"spotify\"\n\
+                    \t\tpipewire.access.portal.app_id = \"com.spotify.Client\"\n\n\
+                    Sink Input #131\n\tMute: no\n\tVolume: (none)\n";
+        let found = read_streams(list);
+        let [(firefox, Some(3031)), (spotify, None)] = &found[..] else {
+            panic!("{} found", found.len());
+        };
+        assert_eq!(firefox.programs, ["firefox-bin", "Firefox"]);
+        assert_eq!((firefox.id.as_str(), firefox.now.percent), ("123", 70));
+        assert_eq!(spotify.programs, ["spotify", "Client"]);
+        assert_eq!((spotify.id.as_str(), spotify.now.muted), ("130", true));
+        assert!(read_streams("").is_empty());
+    }
+
+    #[test]
+    fn finds_out_who_plays() {
+        let own = engine_owner(std::process::id()).unwrap();
+        assert!(own.starts_with("rust_via"), "{own}");
+        assert_eq!(engine_owner(u32::MAX), None);
     }
 
     #[test]

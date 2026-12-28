@@ -86,7 +86,7 @@
   <button class="btn btn-sm add" onclick={() => store.addRule()}>New automation</button>
   <p class="muted small">
     For several things at once, play a macro from the library below. This window does not count as
-    an app in front.
+    an app in front. A call is when a program listens to the microphone for more than a moment.
   </p>
 </section>
 

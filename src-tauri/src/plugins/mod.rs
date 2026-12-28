@@ -31,6 +31,7 @@ use serde_json::Value;
 use crate::color::{self, Rgb};
 use crate::keys::Key;
 use crate::lighting::{Marks, Meter, Paint};
+use crate::listening::Listening;
 use fields::Field;
 pub use host::{Folder, Host, Status};
 
@@ -112,7 +113,7 @@ pub struct Manifest {
 }
 
 /// What is going on around the keyboard.
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Clone, Default)]
 pub struct Context {
     /// The program in front, such as `Code.exe`.
     pub app: Option<String>,
@@ -120,6 +121,8 @@ pub struct Context {
     pub paused: bool,
     /// Nothing a plugin paints can be seen: the lights are off, or there is no keyboard.
     pub dark: bool,
+    /// Tells whether a program listens to the microphone.
+    pub listening: Listening,
 }
 
 /// What a plugin wants for now, and when to ask it again.

@@ -5,7 +5,9 @@
 //! - windows: `Foreground`, `app_in_front`, `raise`, `start` and `place_window`;
 //! - the screen: `monitors` and `Capture`;
 //! - sound: `Recording`, `set_volume`, `loudness`, `VolumeWatcher`, `sound_outputs`,
-//!   `use_sound_output`, `microphone` and `turn_microphone`;
+//!   `use_sound_output`, and `streams` for what each program plays;
+//! - the microphone: `microphone`, `turn_microphone`, and for a certain one
+//!   `usual_microphones`, `is_muted` and `mute_microphone`;
 //! - the end: `on_ending`, on Linux only;
 //! - the computer: `Sensors`, `Watcher` for what is under way, `Alerts` for programs
 //!   that want attention, `Presence`, `clock`, `caps_lock`, `Languages`, `power`,
@@ -38,6 +40,9 @@ mod windows;
 pub use windows::*;
 
 pub mod about;
+mod app_sound;
+use app_sound::program_behind;
+pub use app_sound::{app_loudness, set_app_volume};
 mod audio;
 pub use audio::Audio;
 

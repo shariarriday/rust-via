@@ -3,22 +3,24 @@
 Profiles change what keys do and how the keyboard lights up, depending on the app in front. They
 run in the Rust core, in the background, while the window is closed.
 
-| Part                             | Code                                                                                                           |
-| -------------------------------- | -------------------------------------------------------------------------------------------------------------- |
-| Settings file and checking       | `src-tauri/src/profiles.rs`, `src-tauri/src/profiles_file.rs`                                                  |
-| Key logic                        | `src-tauri/src/engine.rs`; whole sequences of keys are tested in `src-tauri/src/engine/arrives.rs`             |
-| What hotkeys can do              | `src-tauri/src/actions.rs`                                                                                     |
-| Overlay                          | `src-tauri/src/overlay.rs`, `src-tauri/src/layers.rs`, `src/components/overlay/`                               |
-| Labels                           | `src-tauri/src/label.rs`, `src-tauri/src/overlay.rs`                                                           |
-| Key names                        | `src-tauri/src/keys.rs`                                                                                        |
-| Macro text                       | `src-tauri/src/macros.rs`                                                                                      |
-| Typing, pasting, changing text   | `src-tauri/src/paste.rs`, `src-tauri/src/text.rs`, `src-tauri/src/platform/*/clipboard*`                       |
-| Automations                      | `src-tauri/src/rules.rs`                                                                                       |
-| What takes time, and what failed | `src-tauri/src/worker.rs`                                                                                      |
-| Lighting                         | `src-tauri/src/lighting/`                                                                                      |
-| Background service               | `src-tauri/src/background.rs`                                                                                  |
-| Platform input and app tracking  | `src-tauri/src/platform/`                                                                                      |
-| UI                               | `src/components/profiles/`, `src/components/hotkeys/`, `src/lib/profiles/`, `src/lib/state/profiles.svelte.ts` |
+| Part                               | Code                                                                                                           |
+| ---------------------------------- | -------------------------------------------------------------------------------------------------------------- |
+| Settings file and checking         | `src-tauri/src/profiles.rs`, `src-tauri/src/profiles_file.rs`                                                  |
+| Key logic                          | `src-tauri/src/engine.rs`; whole sequences of keys are tested in `src-tauri/src/engine/arrives.rs`             |
+| What hotkeys can do                | `src-tauri/src/actions.rs`                                                                                     |
+| Overlay                            | `src-tauri/src/overlay.rs`, `src-tauri/src/layers.rs`, `src/components/overlay/`                               |
+| Labels                             | `src-tauri/src/label.rs`, `src-tauri/src/overlay.rs`                                                           |
+| Key names                          | `src-tauri/src/keys.rs`                                                                                        |
+| Macro text                         | `src-tauri/src/macros.rs`                                                                                      |
+| Typing, pasting, changing text     | `src-tauri/src/paste.rs`, `src-tauri/src/text.rs`, `src-tauri/src/platform/*/clipboard*`                       |
+| Automations                        | `src-tauri/src/rules.rs`                                                                                       |
+| The microphone while a key is held | `src-tauri/src/talk.rs`                                                                                        |
+| The volume of an app               | `src-tauri/src/platform/app_sound.rs`                                                                          |
+| What takes time, and what failed   | `src-tauri/src/worker.rs`                                                                                      |
+| Lighting                           | `src-tauri/src/lighting/`                                                                                      |
+| Background service                 | `src-tauri/src/background.rs`                                                                                  |
+| Platform input and app tracking    | `src-tauri/src/platform/`                                                                                      |
+| UI                                 | `src/components/profiles/`, `src/components/hotkeys/`, `src/lib/profiles/`, `src/lib/state/profiles.svelte.ts` |
 
 ## Settings file
 
@@ -220,7 +222,7 @@ Lock is held, T then does its hotkey. This uses the same waiting as a tap or a h
 - **Text shortcuts and typing statistics** see each key once, when it is clear what it was.
 - **Refused:** two ordinary keys as modifiers, a modifier as the last key, `LCTL+T` instead of `Ctrl+T`, and
   a key that also acts at once (`press`) in the same profile. When the default profile has it act at
-  once, that comes when it is tapped. When the app's profile does, it is no modifier in that app.
+  once, that comes when it is tapped. [The microphone](#push-to-talk) comes when it is held. When the app's profile does, it is no modifier in that app.
 
 ### Triggers
 
@@ -247,22 +249,23 @@ A trigger is a key, optionally with modifiers: `CAPS`, `F13`, `Ctrl+Shift+F1`, `
 
 ### Actions
 
-| Action    | Value                                                                                                                                                           | Effect                                                                                                                                    |
-| --------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
-| `remap`   | A key name                                                                                                                                                      | The key acts as that key: down, repeat and up follow the physical key. It comes [without the shortcut's modifiers](#how-keys-are-handled) |
-| `macro`   | Macro text                                                                                                                                                      | Plays the macro once per press; the key itself is swallowed                                                                               |
-| `run`     | A command line                                                                                                                                                  | Starts it without waiting: `cmd /C` with no console window on Windows, `sh -c` on Linux                                                   |
-| `play`    | The name of a macro in the library                                                                                                                              | Plays that macro, as `macro` does                                                                                                         |
-| `open`    | A program's name or path, or a link                                                                                                                             | Brings the last used window of that program to the front, or else starts it                                                               |
-| `volume`  | `30`, `+5`, `-5`, `mute`, `mute on` or `mute off`                                                                                                               | Sets, raises or lowers the computer's volume in percent, or mutes it and back                                                             |
-| `output`  | A device's name, or `next`                                                                                                                                      | Plays sound through that device, or the next one. Calls keep the device chosen for them                                                   |
-| `system`  | `lock`, `sleep` or `screen-off`                                                                                                                                 | Locks the computer, sends it to sleep, or turns the screen off until a key or the mouse is used                                           |
-| `text`    | `plain`, `upper`, `lower`, `words`, `sentence` or `join`                                                                                                        | [Changes the selected text](#changing-the-selected-text); `plain` pastes without formatting                                               |
-| `window`  | `left`, `right`, `top`, `bottom`, `top-left`, `top-right`, `bottom-left`, `bottom-right`, `maximize`, `maximize on`, `maximize off`, `minimize`, `next-display` | Moves the window in front. A half or quarter leaves room for the taskbar; `maximize` again puts it back                                   |
-| `toggle`  | `rgb`, `microphone`, `awake` or `plugin:<id>`, and [which way](#on-off-or-the-other-way)                                                                        | Turns [every light](architecture.md#lights), the computer's microphone, staying awake or a [plugin](plugins.md) off or back on            |
-| `scene`   | The name of a scene and [which way](#on-off-or-the-other-way), `next` or `none`                                                                                 | Shows a [lighting scene](#lighting-scenes) until pressed again                                                                            |
-| `profile` | The name of a profile and [which way](#on-off-or-the-other-way), or `none`                                                                                      | Stays with that profile until pressed again                                                                                               |
-| `overlay` | None                                                                                                                                                            | Shows the [overlay](#overlay) while the key is held                                                                                       |
+| Action    | Value                                                                                                                                                           | Effect                                                                                                                                                                           |
+| --------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `remap`   | A key name                                                                                                                                                      | The key acts as that key: down, repeat and up follow the physical key. It comes [without the shortcut's modifiers](#how-keys-are-handled)                                        |
+| `macro`   | Macro text                                                                                                                                                      | Plays the macro once per press; the key itself is swallowed                                                                                                                      |
+| `run`     | A command line                                                                                                                                                  | Starts it without waiting: `cmd /C` with no console window on Windows, `sh -c` on Linux                                                                                          |
+| `play`    | The name of a macro in the library                                                                                                                              | Plays that macro, as `macro` does                                                                                                                                                |
+| `open`    | A program's name or path, or a link                                                                                                                             | Brings the last used window of that program to the front, or else starts it                                                                                                      |
+| `volume`  | `30`, `+5`, `-5`, `mute`, `mute on` or `mute off`                                                                                                               | Sets, raises or lowers the computer's volume in percent, or mutes it and back. With `app` before it, as in `app +5`, that of [the app in front](#the-volume-of-the-app-in-front) |
+| `output`  | A device's name, or `next`                                                                                                                                      | Plays sound through that device, or the next one. Calls keep the device chosen for them                                                                                          |
+| `system`  | `lock`, `sleep` or `screen-off`                                                                                                                                 | Locks the computer, sends it to sleep, or turns the screen off until a key or the mouse is used                                                                                  |
+| `text`    | `plain`, `upper`, `lower`, `words`, `sentence` or `join`                                                                                                        | [Changes the selected text](#changing-the-selected-text); `plain` pastes without formatting                                                                                      |
+| `window`  | `left`, `right`, `top`, `bottom`, `top-left`, `top-right`, `bottom-left`, `bottom-right`, `maximize`, `maximize on`, `maximize off`, `minimize`, `next-display` | Moves the window in front. A half or quarter leaves room for the taskbar; `maximize` again puts it back                                                                          |
+| `toggle`  | `rgb`, `microphone`, `awake` or `plugin:<id>`, and [which way](#on-off-or-the-other-way)                                                                        | Turns [every light](architecture.md#lights), the computer's microphone, staying awake or a [plugin](plugins.md) off or back on                                                   |
+| `scene`   | The name of a scene and [which way](#on-off-or-the-other-way), `next` or `none`                                                                                 | Shows a [lighting scene](#lighting-scenes) until pressed again                                                                                                                   |
+| `profile` | The name of a profile and [which way](#on-off-or-the-other-way), or `none`                                                                                      | Stays with that profile until pressed again                                                                                                                                      |
+| `overlay` | None                                                                                                                                                            | Shows the [overlay](#overlay) while the key is held                                                                                                                              |
+| `talk`    | `push` or `mute`                                                                                                                                                | Turns the microphone on, or mutes it, [while the key is held](#push-to-talk)                                                                                                     |
 
 An action that fails, such as a program that does not exist, is reported in the Profiles tab until the
 next one works, and for a moment [on the screen](#labels).
@@ -282,6 +285,62 @@ next one works, and for a moment [on the screen](#labels).
   tool that switches devices uses it, and it has kept its form since Windows 7.
 - **Screen off on Linux** needs X11. On Wayland only the desktop itself can do that, and the action
   says so.
+
+### Push to talk
+
+`talk` turns the computer's microphone on while a key is held (`push`), or mutes it that long (`mute`), as
+for a cough. In the UI it is called _Microphone while held_.
+
+- **Before:** the microphone is as the user left it, so with `push` they are heard until they press the key for
+  the first time. The hotkey's row says so.
+- **Afterwards:** after `push` the microphone is off, however it was before, and stays so when the app quits.
+  After `mute` it is as it was. Whoever mutes themself in another way meanwhile is not noticed, as it is muted
+  already. With both keys held it is muted.
+- **How it is pressed:** at once, held or double-tapped. `tap` is refused, as nobody can talk in it.
+- **Which microphone:** the one the system uses for input, for every program, like _Turn on or off →
+  Microphone_. On Windows also the one chosen for calls, where that is another. They are muted again, and also
+  those in use by then, should others have taken their place. One that was unplugged meanwhile is muted once
+  it is back.
+
+**When the key is let go, it goes off.** The key that is held is remembered by the engine, not its profile or
+the app in front, so letting go counts whatever has changed since. Where nobody can see the key come up, it
+counts as let go, and has to be pressed again:
+
+| What happens                                      | The microphone goes back                                                           |
+| ------------------------------------------------- | ---------------------------------------------------------------------------------- |
+| Another app or profile, a deleted hotkey, resting | When the key is let go                                                             |
+| Pausing                                           | At once                                                                            |
+| The VIA keyboard is unplugged, or another is used | Within about a second                                                              |
+| Lock screen, a question for the administrator     | Within a fifth of a second on Windows. Linux still tells about the key             |
+| An app with more rights than rust-via is in front | The same: Windows does not tell about the keys it gets                             |
+| Windows drops the keyboard hook                   | After a second or two without a key, when a new hook takes its place               |
+| Any other release that goes unseen                | Three seconds after the key stopped to repeat, if no other key moved meanwhile     |
+| Quitting, also by `SIGTERM` on Linux              | Before the app ends, which waits up to four seconds for that                       |
+| The sound service hangs or fails                  | As soon as it answers. Until then it is tried again and again, and the tabs say so |
+
+- **On a thread of its own:** the engine leaves word of what the keys want, and `talk.rs` does it. So
+  neither a macro that waits nor another action that takes long comes in between.
+- **When the app is killed** or crashes while the key is held, or Windows ends it at sign-out, the microphone
+  stays on until the app starts again. Then it is muted: which one it was is noted in `microphone.json` meanwhile,
+  beside the profiles.
+- **What it cannot catch:** a release that goes unseen while other keys are used, or before the key began to
+  repeat. That takes Windows not telling about it just then, or another keyboard that is unplugged while its
+  key is held. Pressing the key once more ends it.
+
+### The volume of the app in front
+
+`volume` with `app` before its value, such as `app 40`, `app -5` or `app mute`, changes how loud one app is
+and leaves the others alone. The app is the one in front, or the last one while rust-via's own window is.
+
+- **Everything it plays** is changed: on Windows its audio sessions on every output, on Linux its streams
+  (`pactl list sink-inputs`). Processes with the same program name count, as browsers have, and so do the
+  browsers that other programs have inside (WebView2, WebKit, Qt WebEngine): they count as the program that
+  started them.
+- **On Linux** a program goes by different names, so the front app's is compared with the file name, the
+  name the program gives itself and its Flatpak id, ignoring case, spaces and dashes.
+- **An app that plays nothing** has no volume to set, and the action says so. On Linux that is already so a
+  little after it pauses.
+- **Up to 100%,** and louder also unmutes, as for the whole computer.
 
 ### On, off, or the other way
 
@@ -311,7 +370,7 @@ rust-via --do scene none
 ```
 
 - The words after the action are its value, so names with spaces need no quotes.
-- Every action works except `remap` and `overlay`, which follow a key.
+- Every action works except `remap`, `overlay` and `talk`, which follow a key.
 - An unknown action is explained right away. A value that does not work is explained in the Profiles
   tab and in a [label](#labels), because the running app finds out. When the app is not running, the command says so and fails;
   it does not start the app.
@@ -338,8 +397,8 @@ This is the same syntax as the keyboard's own macros:
 `{do open zoom}{800}{do window left}{do scene Red on}{do volume 40}`. It works wherever macro text
 does: in hotkeys, the library, text shortcuts, automations and `rust-via --do`.
 
-- Every action works except `remap` and `overlay`, which follow a key, and `macro` and `play`, so that
-  no macro can play itself.
+- Every action works except `remap`, `overlay` and `talk`, which follow a key, and `macro` and `play`,
+  so that no macro can play itself.
 - `\}` puts a brace into a value. Any other `\` is itself, so paths are written as usual; after a last
   one, a space keeps it from the brace: `{do open C:\Games\ }`.
 - Names of scenes and profiles are checked when saving, and follow when one is renamed. Spaces around
@@ -435,12 +494,13 @@ address, `;now` the date and time. `text` is [macro text](#macro-text).
 "When this happens, do that", without a key. An automation has a trigger, and an action with a value
 like a hotkey; for several things at once it plays a macro.
 
-| `trigger.on`           | Also                                              | When                                                   |
-| ---------------------- | ------------------------------------------------- | ------------------------------------------------------ |
-| `time`                 | `at`, such as `09:00`, and `days`, `mon` to `sun` | That minute begins. Without `days`, every day          |
-| `appFront`, `appLeft`  | `app`, a program name like those of profiles      | The app comes to the front, or another takes its place |
-| `locked`, `unlocked`   |                                                   | The computer is locked or unlocked                     |
-| `plugged`, `unplugged` |                                                   | There is a keyboard to use, or none any more           |
+| `trigger.on`             | Also                                              | When                                                                |
+| ------------------------ | ------------------------------------------------- | ------------------------------------------------------------------- |
+| `time`                   | `at`, such as `09:00`, and `days`, `mon` to `sun` | That minute begins. Without `days`, every day                       |
+| `appFront`, `appLeft`    | `app`, a program name like those of profiles      | The app comes to the front, or another takes its place              |
+| `locked`, `unlocked`     |                                                   | The computer is locked or unlocked                                  |
+| `plugged`, `unplugged`   |                                                   | There is a keyboard to use, or none any more                        |
+| `callBegan`, `callEnded` |                                                   | A program begins to listen to the microphone, or none does any more |
 
 - **Only changes count.** Whatever is so when the app starts, when profiles are resumed or when an
   automation is saved sets nothing off. Nothing happens while profiles are paused.
@@ -454,6 +514,13 @@ like a hotkey; for several things at once it plays a macro.
 - **A moment counts as nothing:** an app has to stay in front for 0.4 s, since switching shows others
   on the way, and the keyboard has to be there or gone for 3 s, since it may vanish for a moment when
   the computer wakes up. Whether the computer is locked is read once a second.
+- **A call** is when a program listens to the microphone, muted or not, as the
+  [microphone light](plugins.md#microphone) sees it. It begins after two seconds, since programs try the
+  microphone when they start, and ends after ten without: one that drops for a moment is the same call. A
+  program that always listens is one long call. One that was over when the computer woke up ends then.
+- **When nobody can tell,** as on Linux without `pactl`, the Hotkeys tab says so.
+- **For calls:** _Turn on or off → Stay awake_, a [lighting scene](#lighting-scenes), or a macro such as
+  `{KC_MSTP}`, which stops the music.
 - **rust-via's own window** does not count as an app in front, as for profiles. Automations go on while
   it is.
 - **No endless rounds:** two rules keep automations about apps from setting each other, or themselves,
@@ -474,7 +541,7 @@ like a hotkey; for several things at once it plays a macro.
 - **Not locked out:** locking the computer and sending it to sleep are refused when the trigger is
   `unlocked`, `plugged` or `appFront`, because it would happen again each time the user comes back.
 - **Only what is needed is read:** without an automation about it, nobody asks whether the computer is
-  locked, for example.
+  locked, for example, and nobody looks at the microphone.
 
 `Background` tells `rules.rs` how things are, at each look at the app in front; the rules are pure
 logic, tested with a clock that only moves when told.
@@ -586,7 +653,7 @@ is at most 2000 ms and `base` at most 31. Entries that make no sense are ignored
 
 Many actions give no sign: which sound output is the next one, or whether the microphone is muted now. After
 those, the overlay's window shows a few words for a second and a half, near the bottom of the display the
-mouse is on: _Sound: Headset_, _Volume 40%_, _Microphone muted_, _Keyboard lights off_, _Scene: Film night_,
+mouse is on: _Sound: Headset_, _Volume 40%_, _Firefox 40%_, _Microphone muted_, _Keyboard lights off_, _Scene: Film night_,
 _Profile: Work_, _Staying awake_, _Plugin Music light: on_.
 
 - **It tells what came of it,** not what was asked for: the core looks at the volume, the output in use and
@@ -787,6 +854,8 @@ that the user has not seen and agreed to:
   - pressing any key in the same macro that opens something, or typing in one that presses keys which do not
     write. `Win+R`, a name and Enter run a command, too;
   - switching a plugin that is a program of its own.
+- **The microphone stays off,** too: hotkeys that turn it on, also from inside a macro, are listed apart and come
+  in switched off.
 - **What is typed** goes to whatever app is in front, which may be a terminal. The dialog says so; it cannot
   tell which text is harmful there.
 - **The core has the last word.** The profile is saved at once, together with its macros and scenes, and
@@ -820,6 +889,7 @@ Errors name the place at fault, so they can be shown as they are:
 | `profile "Code": binding "F1": there is no macro called "Hi"`                 | `play` with an unknown name                  |
 | `profile "Code": binding "F1": the volume can be 0 to 100, +5, -5 or mute`    | A `volume` that means nothing                |
 | `profile "Code": binding "F1": there is no lighting scene called "Calm"`      | `scene` with an unknown name                 |
+| `profile "Code": "F1" has to be held for the microphone; …`                   | `talk` on a key that is tapped               |
 | `profile "Code": binding "F1": a macro cannot play another one`               | `{do play …}` in a macro                     |
 | `profile "Code": binding "F1": cannot change text to "bold"`                  | A `text` that means nothing                  |
 | `automation "at 09:00": choose at least one day`                              | A time without days                          |

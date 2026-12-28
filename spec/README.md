@@ -80,15 +80,18 @@ The status table below is the source of truth for what is done.
 | 50  | Hotkeys worth a look, and finding one by its keys                | Done. See [profiles.md](profiles.md). What Windows keeps to itself was not tried live.                                                                                                                                       |
 | 51  | Changing the selected text                                       | Done. See [profiles.md](profiles.md#changing-the-selected-text). Tried with a stand-in for apps, and the clipboard itself in containers (X11, Sway, Wine); not in real apps.                                                 |
 | 52  | Any character on Linux, through the borrowed clipboard           | Done. See [profiles.md](profiles.md#borrowing-the-clipboard). Not tried on GNOME and KDE.                                                                                                                                    |
+| 53  | Push to talk, and muting while a key is held                     | Done. See [profiles.md](profiles.md#push-to-talk). Tried with a stand-in for the sound service; not with a real microphone.                                                                                                  |
+| 54  | Automations when a call begins or ends                           | Done. See [profiles.md](profiles.md#automations). Not tried in a real call.                                                                                                                                                  |
+| 55  | The volume of the app in front                                   | Done. See [profiles.md](profiles.md#the-volume-of-the-app-in-front). Not tried live.                                                                                                                                         |
 
 ### Verified so far
 
 All of this runs in Docker and on CI:
 
-- 645 UI unit and component tests, at about 95% statement coverage;
-- 25 Playwright end-to-end tests;
+- 653 UI unit and component tests, at about 95% statement coverage;
+- 26 Playwright end-to-end tests;
 - a standalone C test for the optional firmware extension;
-- 316 Rust unit tests;
+- 346 Rust unit tests;
 - clippy with warnings as errors for Linux and Windows;
 - Linux deb and rpm packages build.
 

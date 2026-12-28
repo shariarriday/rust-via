@@ -1,22 +1,30 @@
-//! The computer's volume and microphone, as the taskbar's settings show them.
+//! The computer's volume, that of single programs and the microphone, as the taskbar's
+//! settings show them.
 
+use std::collections::HashMap;
 use std::ffi::c_void;
-use std::ptr;
+use std::{mem, ptr};
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, ensure};
 use windows::Win32::Devices::FunctionDiscovery::PKEY_Device_FriendlyName;
 use windows::Win32::Media::Audio::Endpoints::IAudioEndpointVolume;
 use windows::Win32::Media::Audio::{
-    AudioSessionStateActive, DEVICE_STATE_ACTIVE, EDataFlow, IAudioSessionManager2, IMMDevice,
-    IMMDeviceEnumerator, MMDeviceEnumerator, eCapture, eConsole, eMultimedia, eRender,
+    AudioSessionStateActive, AudioSessionStateExpired, DEVICE_STATE_ACTIVE, EDataFlow,
+    IAudioSessionControl, IAudioSessionControl2, IAudioSessionManager2, IMMDevice,
+    IMMDeviceEnumerator, ISimpleAudioVolume, MMDeviceEnumerator, eCapture, eCommunications,
+    eConsole, eMultimedia, eRender,
 };
 use windows::Win32::System::Com::{
     CLSCTX_ALL, CoCreateInstance, CoIncrementMTAUsage, CoTaskMemFree, STGM_READ,
 };
 use windows::core::{BOOL, GUID, HRESULT, HSTRING, IUnknown, Interface, PCWSTR};
+use windows_sys::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};
+use windows_sys::Win32::System::Diagnostics::ToolHelp::{
+    CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS,
+};
 
 use crate::actions::{Turn, Volume};
-use crate::platform::{Loudness, Microphone, SoundOutput};
+use crate::platform::{Loudness, Microphone, SoundOutput, program_behind};
 
 fn devices() -> Result<IMMDeviceEnumerator> {
     // SAFETY: plain COM calls. The apartment is never let go of, so no object
@@ -78,6 +86,85 @@ impl VolumeWatcher {
     pub fn read(&mut self) -> Result<Loudness> {
         loudness()
     }
+}
+
+/// Something a program plays, or has played and may go on with.
+pub struct Stream {
+    volume: ISimpleAudioVolume,
+    pub programs: Vec<String>,
+    pub now: Loudness,
+}
+
+impl Stream {
+    pub fn set(&self, to: Loudness) -> Result<()> {
+        // SAFETY: plain COM calls; the context may be null.
+        unsafe {
+            let level = f32::from(to.percent) / 100.0;
+            self.volume.SetMasterVolume(level, ptr::null())?;
+            self.volume.SetMute(to.muted, ptr::null())?;
+        }
+        Ok(())
+    }
+}
+
+/// What programs play, on whatever device.
+pub fn streams() -> Result<Vec<Stream>> {
+    let processes = processes();
+    let mut found = Vec::new();
+    // SAFETY: plain COM calls.
+    unsafe {
+        let all = devices()?.EnumAudioEndpoints(eRender, DEVICE_STATE_ACTIVE)?;
+        for i in 0..all.GetCount()? {
+            // One that goes away meanwhile plays nothing.
+            let sessions = all.Item(i).and_then(|device| sessions(&device));
+            let sessions = sessions.unwrap_or_default();
+            found.extend(sessions.iter().filter_map(|s| stream(s, &processes).ok()));
+        }
+    }
+    Ok(found)
+}
+
+fn stream(
+    session: &IAudioSessionControl,
+    processes: &HashMap<u32, (u32, String)>,
+) -> windows::core::Result<Stream> {
+    // SAFETY: plain COM calls.
+    unsafe {
+        let process = session.cast::<IAudioSessionControl2>()?.GetProcessId()?;
+        let program = program_behind(process, |process| processes.get(&process).cloned());
+        let volume: ISimpleAudioVolume = session.cast()?;
+        Ok(Stream {
+            programs: program.into_iter().collect(),
+            now: Loudness {
+                percent: (volume.GetMasterVolume()? * 100.0).round() as u8,
+                muted: volume.GetMute()?.as_bool(),
+            },
+            volume,
+        })
+    }
+}
+
+/// The parent of each process, and the file name of its program.
+fn processes() -> HashMap<u32, (u32, String)> {
+    let mut found = HashMap::new();
+    // SAFETY: plain Win32 calls; the structure knows its size, and the handle is closed.
+    unsafe {
+        let all = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+        if all == INVALID_HANDLE_VALUE {
+            return found;
+        }
+        let mut process: PROCESSENTRY32W = mem::zeroed();
+        process.dwSize = size_of::<PROCESSENTRY32W>() as u32;
+        let mut more = Process32FirstW(all, &mut process);
+        while more != 0 {
+            let name = String::from_utf16_lossy(&process.szExeFile);
+            let name = name.split('\0').next().unwrap_or_default().to_owned();
+            found.insert(process.th32ProcessID, (process.th32ParentProcessID, name));
+            more = Process32NextW(all, &mut process);
+        }
+        CloseHandle(all);
+    }
+    found
 }
 
 /// The devices that can play sound.
@@ -146,10 +233,73 @@ pub fn use_sound_output(output: &SoundOutput) -> Result<()> {
     Ok(())
 }
 
+/// The microphones programs use, by their ids. The user can choose another one for calls.
+pub fn usual_microphones() -> Result<Vec<String>> {
+    let devices = devices()?;
+    let mut ids = Vec::new();
+    for role in [eConsole, eCommunications] {
+        // SAFETY: a plain COM call.
+        match unsafe { devices.GetDefaultAudioEndpoint(eCapture, role) } {
+            Err(error) if error.code() == NOT_FOUND => {}
+            microphone => ids.push(id_of(&microphone?)?),
+        }
+    }
+    ids.dedup();
+    Ok(ids)
+}
+
+/// `ERROR_NOT_FOUND`, for a device that Windows does not know, or not any more.
+const NOT_FOUND: HRESULT = HRESULT::from_win32(1168);
+
+/// A microphone by its id, unless it is gone or unplugged.
+fn microphone_called(id: &str) -> Result<Option<IAudioEndpointVolume>> {
+    // SAFETY: plain COM calls.
+    unsafe {
+        let device = match devices()?.GetDevice(&HSTRING::from(id)) {
+            Err(error) if error.code() == NOT_FOUND => return Ok(None),
+            device => device?,
+        };
+        if device.GetState()? != DEVICE_STATE_ACTIVE {
+            return Ok(None);
+        }
+        Ok(Some(device.Activate(CLSCTX_ALL, None)?))
+    }
+}
+
+pub fn is_muted(microphone: &str) -> Result<bool> {
+    let microphone = microphone_called(microphone)?.context("the microphone is gone")?;
+    // SAFETY: a plain COM call.
+    Ok(unsafe { microphone.GetMute() }?.as_bool())
+}
+
+/// Tells whether it is there.
+pub fn mute_microphone(microphone: &str, muted: bool) -> Result<bool> {
+    let Some(microphone) = microphone_called(microphone)? else {
+        return Ok(false);
+    };
+    // SAFETY: a plain COM call; the context may be null.
+    unsafe { microphone.SetMute(muted, ptr::null()) }?;
+    Ok(true)
+}
+
+/// Whether nobody can be heard. It is not enough that one of them is muted.
+fn all_muted(microphones: &[String]) -> Result<bool> {
+    let muted: Vec<bool> = microphones
+        .iter()
+        .map(|id| is_muted(id))
+        .collect::<Result<_>>()?;
+    Ok(!muted.is_empty() && !muted.contains(&false))
+}
+
 /// Switched off, the microphone is muted.
 pub fn turn_microphone(turn: Turn) -> Result<()> {
-    let microphone = volume_of(eCapture).context("there is no microphone")?;
-    mute(&microphone, turn.other_way())
+    let microphones = usual_microphones()?;
+    ensure!(!microphones.is_empty(), "there is no microphone");
+    let muted = turn.other_way().after(all_muted(&microphones)?);
+    for microphone in &microphones {
+        mute_microphone(microphone, muted)?;
+    }
+    Ok(())
 }
 
 fn mute(endpoint: &IAudioEndpointVolume, turn: Turn) -> Result<()> {
@@ -174,7 +324,7 @@ pub fn microphone() -> Result<Microphone> {
                 .and_then(|device| recording(&device))
                 .unwrap_or(false);
         }
-        let muted = volume_of(eCapture).and_then(|volume| Ok(volume.GetMute()?.as_bool()));
+        let muted = usual_microphones().and_then(|usual| all_muted(&usual));
         Ok(Microphone {
             used,
             muted: muted.unwrap_or(false),
@@ -183,15 +333,28 @@ pub fn microphone() -> Result<Microphone> {
 }
 
 fn recording(device: &IMMDevice) -> windows::core::Result<bool> {
+    for session in sessions(device)? {
+        // SAFETY: a plain COM call.
+        if unsafe { session.GetState()? } == AudioSessionStateActive {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// What programs play or record on a device. Those whose program is gone are left out.
+fn sessions(device: &IMMDevice) -> windows::core::Result<Vec<IAudioSessionControl>> {
     // SAFETY: plain COM calls.
     unsafe {
         let manager: IAudioSessionManager2 = device.Activate(CLSCTX_ALL, None)?;
         let sessions = manager.GetSessionEnumerator()?;
+        let mut found = Vec::new();
         for i in 0..sessions.GetCount()? {
-            if sessions.GetSession(i)?.GetState()? == AudioSessionStateActive {
-                return Ok(true);
+            let session = sessions.GetSession(i)?;
+            if session.GetState()? != AudioSessionStateExpired {
+                found.push(session);
             }
         }
+        Ok(found)
     }
-    Ok(false)
 }

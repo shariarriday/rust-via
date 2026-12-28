@@ -11,6 +11,8 @@ export const TRIGGERS: readonly { readonly value: RuleTrigger['on']; readonly la
   { value: 'unlocked', label: 'Computer is unlocked' },
   { value: 'plugged', label: 'Keyboard is plugged in' },
   { value: 'unplugged', label: 'Keyboard is unplugged' },
+  { value: 'callBegan', label: 'A call begins' },
+  { value: 'callEnded', label: 'A call ends' },
 ];
 
 export const DAYS: readonly (Choice & { readonly value: Day })[] = [

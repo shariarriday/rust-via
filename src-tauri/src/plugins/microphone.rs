@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use anyhow::Result;
+use anyhow::{Error, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -11,9 +11,8 @@ use crate::color;
 use crate::lighting::{Frame, Paint};
 use crate::platform;
 
-const LOOK: Duration = Duration::from_secs(1);
-/// While it is in use, so muting shows soon.
-const LOOK_IN_USE: Duration = Duration::from_millis(400);
+/// How often to ask what was heard. Looking is up to `Listening`.
+const ASK: Duration = Duration::from_millis(200);
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -54,10 +53,11 @@ impl Effect for Microphone {
     const DESCRIPTION: &'static str =
         "The lights turn red while a program listens to your microphone.";
 
-    fn tick(&mut self, settings: &MicrophoneSettings, _: &Context) -> Result<Tick> {
-        self.now = platform::microphone()?;
-        let next = if self.now.used { LOOK_IN_USE } else { LOOK };
-        Ok(Tick::new(draw(self.now, settings), next))
+    fn tick(&mut self, settings: &MicrophoneSettings, context: &Context) -> Result<Tick> {
+        if let Some(heard) = context.listening.now() {
+            self.now = heard.map_err(Error::msg)?;
+        }
+        Ok(Tick::new(draw(self.now, settings), ASK))
     }
 
     fn readings(&self) -> Value {

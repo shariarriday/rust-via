@@ -2,8 +2,8 @@
   import { onMount, untrack } from 'svelte';
   import { WHENS, type References } from '$lib/profiles/actions';
   import { chooseApps, ownerOf, type Adopted } from '$lib/profiles/adopt';
-  import { canRun, doingsOf } from '$lib/profiles/doings';
-  import type { Profile } from '$lib/profiles/model';
+  import { canRun, doingsOf, listens, type Doing } from '$lib/profiles/doings';
+  import type { Binding, Profile } from '$lib/profiles/model';
   import type { SharedProfile } from '$lib/profiles/share';
   import { visible } from '$lib/utils/visible';
 
@@ -31,12 +31,16 @@
     profiles: [profile, ...references.profiles],
     scenes: [...scenes, ...references.scenes],
   });
+  const kindOf = (binding: Binding, doings: readonly Doing[]) => {
+    if (canRun(binding, to)) return 'runs';
+    if (listens(binding, to)) return 'listens';
+    return doings.some(({ verb }) => verb) ? 'acts' : '';
+  };
   const hotkeys = $derived(
     profile.bindings.map((binding, index) => {
       const doings = doingsOf(binding, to);
       const how = WHENS.find(({ value }) => value === binding.when)!.label;
-      const kind = canRun(binding, to) ? 'runs' : doings.some(({ verb }) => verb) ? 'acts' : '';
-      return { trigger: binding.trigger, index, how, doings, kind };
+      return { trigger: binding.trigger, index, how, doings, kind: kindOf(binding, doings) };
     }),
   );
   const GROUPS = [
@@ -44,6 +48,11 @@
       kind: 'runs',
       title: 'Can run commands',
       hint: 'These run a command, open a file, or press shortcuts and type, which can do anything on this computer. They are off unless you tick them.',
+    },
+    {
+      kind: 'listens',
+      title: 'Turns the microphone on',
+      hint: 'Whoever you are in a call with can hear you then. They are off unless you tick them.',
     },
     {
       kind: 'acts',
@@ -63,7 +72,12 @@
   ].filter(Boolean);
 
   const on = $state(
-    untrack(() => profile.bindings.map((binding) => binding.enabled && !canRun(binding, to))),
+    untrack(() =>
+      hotkeys.map(
+        ({ kind, index }) =>
+          profile.bindings[index]!.enabled && kind !== 'runs' && kind !== 'listens',
+      ),
+    ),
   );
   /** Apps to take from the profiles they belong to. */
   let taken = $state<string[]>([]);

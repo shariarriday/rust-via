@@ -22,7 +22,8 @@ export type Action =
   | 'toggle'
   | 'profile'
   | 'scene'
-  | 'overlay';
+  | 'overlay'
+  | 'talk';
 
 /** How a hotkey is pressed. Only `press` acts at once. */
 export type When = 'press' | 'tap' | 'hold' | 'double';
@@ -63,7 +64,7 @@ export type Day = 'mon' | 'tue' | 'wed' | 'thu' | 'fri' | 'sat' | 'sun';
 export type RuleTrigger =
   | { on: 'time'; /** Such as `09:00`. */ at: string; days: Day[] }
   | { on: 'appFront' | 'appLeft'; app: string }
-  | { on: 'locked' | 'unlocked' | 'plugged' | 'unplugged' };
+  | { on: 'locked' | 'unlocked' | 'plugged' | 'unplugged' | 'callBegan' | 'callEnded' };
 
 /** Something that happens by itself, without a key: see rules.ts. */
 export interface Rule {

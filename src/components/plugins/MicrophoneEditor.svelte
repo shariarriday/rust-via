@@ -25,7 +25,10 @@
     <input type="checkbox" bind:checked={settings.keys} /> Light the keys too
   </label>
 </div>
-<p class="muted">To mute with a key, add a hotkey that turns "Microphone" on or off.</p>
+<p class="muted">
+  To mute with a key, add a hotkey that turns "Microphone" on or off, or one that does so while it
+  is held.
+</p>
 
 <style>
   p {

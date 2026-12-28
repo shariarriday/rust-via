@@ -19,6 +19,7 @@ use crate::device::Connection;
 use crate::engine::{Engine, Step};
 use crate::label::Told;
 use crate::lighting::{Lights, Look, Marks};
+use crate::listening::{Heard, Listening};
 use crate::lock;
 use crate::paste::{Lender, Writer};
 use crate::platform::{self, Capture, Foreground, Presence, Problem};
@@ -26,6 +27,7 @@ use crate::profiles::{Config, Setting, app_id, overlay};
 use crate::profiles_file::ProfilesFile;
 use crate::rules::{Needs, Seen, Watcher};
 use crate::screen::{GRID, Matcher, ScreenSettings};
+use crate::talk;
 use crate::worker::{Asker, Report, Task, Worker};
 
 const POLL: Duration = Duration::from_millis(250);
@@ -78,15 +80,17 @@ pub struct Background {
 
 impl Background {
     /// Starts the profiles in `path`. `act` does what hotkeys ask of the app itself, and
-    /// `tell` hears what became of what they do.
+    /// `tell` hears what became of what they do. `listening` knows about calls.
     pub fn start(
         app: &AppHandle,
         path: PathBuf,
         keyboard: Arc<Connection>,
         lights: Arc<Lights>,
+        listening: Listening,
         act: impl Fn(Act) -> Result<()> + Clone + Send + 'static,
         tell: impl Fn(Told) + Send + Sync + 'static,
     ) -> Arc<Self> {
+        let note = talk::Note(path.with_file_name("microphone.json"));
         let (file, loaded) = ProfilesFile::open(path);
         // First launch: the app is meant to keep running, so start it at login.
         if loaded.first && !cfg!(debug_assertions) {
@@ -120,6 +124,13 @@ impl Background {
             Ok(())
         };
 
+        let tell = Arc::new(tell);
+        let (microphone, told) = (lock(&engine).microphone.clone(), tell.clone());
+        // Its own thread, so that nothing comes between a key that is let go and the microphone.
+        thread::spawn(move || {
+            talk::follow(&microphone, talk::Computer, note, move |news| told(news));
+        });
+
         let (window, own) = (app.clone(), app.clone());
         let this = Arc::new(Self {
             tell: Box::new(move |status| _ = window.emit("profiles-status", status)),
@@ -132,13 +143,13 @@ impl Background {
             engine,
             lights,
             keys_problem,
-            worker: Worker::start(later, todo, perform, tell),
+            worker: Worker::start(later, todo, perform, move |news| tell(news)),
             found_no_text,
             clipboard,
         });
         let watcher = this.clone();
         thread::spawn(move || {
-            watcher.watch(&keyboard, || crate::main_window_in_front(&own));
+            watcher.watch(&keyboard, listening, || crate::main_window_in_front(&own));
         });
         this
     }
@@ -146,6 +157,18 @@ impl Background {
     /// Decides about every key, and so sees them all.
     pub fn engine(&self) -> Arc<Mutex<Engine>> {
         self.engine.clone()
+    }
+
+    /// Turns off what a key turned on, when the app quits.
+    pub fn let_go_of_microphone(&self) {
+        let microphone = lock(&self.engine).microphone.clone();
+        microphone.close();
+    }
+
+    /// The last app in front other than this one.
+    pub fn app_in_front(&self) -> Result<String> {
+        let app = self.status().app;
+        app.context("this computer does not tell which app is in front")
     }
 
     pub fn config(&self) -> Config {
@@ -246,13 +269,22 @@ impl Background {
 
     /// Follows the app in front and the screen, asking for lighting as they change.
     /// Wayland does not always tell which app is in front, but the own window knows.
-    fn watch(&self, keyboard: &Connection, own_window_in_front: impl Fn() -> bool) {
+    fn watch(
+        &self,
+        keyboard: &Connection,
+        listening: Listening,
+        own_window_in_front: impl Fn() -> bool,
+    ) {
         let mut foreground = Foreground::new();
         let own = std::env::current_exe()
             .ok()
             .and_then(|exe| Some(app_id(&exe.file_name()?.to_string_lossy())));
         let mut front = None;
-        let mut senses = Senses::default();
+        let mut used = None;
+        let mut senses = Senses {
+            listening,
+            ..Senses::default()
+        };
         let mut watcher = Watcher::default();
         let mut screen = Screen::default();
         loop {
@@ -265,6 +297,13 @@ impl Background {
                 front = now;
                 self.follow(front.clone());
             }
+
+            // Nobody sees the keys of a keyboard come up that is gone.
+            let connected = keyboard.info();
+            if used.is_some() && used != connected {
+                lock(&self.engine).stop_talking();
+            }
+            used = connected;
 
             let needs = lock(&self.engine).rules().needs();
             let mut seen = senses.look(needs, front.as_deref(), keyboard);
@@ -311,12 +350,15 @@ impl Background {
 
             let needed = lock(&self.engine).follows_apps();
             let [asked, by_itself] = self.worker.problems();
+            let microphone = lock(&self.engine).microphone.clone();
             let problems = [
                 foreground.problem().filter(|_| needed),
                 lock(&self.file).problem.clone(),
                 lock(&self.keys_problem).clone(),
                 asked,
                 by_itself,
+                microphone.problem(),
+                senses.deaf.clone(),
                 self.lights.status().problem,
                 screen.problem.clone(),
             ];
@@ -369,6 +411,11 @@ struct Senses {
     /// Whether the computer is locked, and when that was read. What was so before the
     /// computer slept is out of date, and not every clock tells.
     locked: Option<(bool, SystemTime)>,
+    listening: Listening,
+    /// Whether a program listens to the microphone, as far as is known.
+    in_use: Option<bool>,
+    /// Why nobody can tell.
+    deaf: Option<String>,
 }
 
 impl Senses {
@@ -377,9 +424,29 @@ impl Senses {
             app: needs.app.then(|| front.map(app_id)),
             locked: needs.locked.then(|| self.is_locked()),
             keyboard: needs.keyboard.then(|| keyboard.info().is_some()),
+            listening: match needs.microphone {
+                true => self.is_in_use(self.listening.now()),
+                false => {
+                    (self.in_use, self.deaf) = Default::default();
+                    None
+                }
+            },
             clock: needs.clock.then(platform::clock),
             switched: None,
         }
+    }
+
+    /// While the sound service does not answer, a call goes on. So it does right after the
+    /// computer slept, when nobody has looked yet.
+    fn is_in_use(&mut self, heard: Option<Heard>) -> Option<bool> {
+        match heard {
+            None => {}
+            Some(Ok(now)) => (self.in_use, self.deaf) = (Some(now.used), None),
+            Some(Err(error)) => {
+                self.deaf = Some(format!("Automations do not notice calls: {error}"));
+            }
+        }
+        self.in_use
     }
 
     fn is_locked(&mut self) -> bool {
@@ -444,6 +511,7 @@ mod tests {
     use std::fs;
 
     use super::*;
+    use crate::platform::Microphone;
 
     #[test]
     fn pauses_even_when_nothing_can_be_saved() {
@@ -496,6 +564,26 @@ mod tests {
         assert!(typed.recv().is_err(), "stopped before the rest");
 
         fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_call_goes_on_while_the_sound_service_does_not_answer() {
+        let mut senses = Senses::default();
+        let heard = |used| {
+            let muted = false;
+            Some(Ok(Microphone { used, muted }))
+        };
+        assert_eq!(senses.is_in_use(None), None);
+        assert_eq!(senses.is_in_use(heard(true)), Some(true));
+        assert_eq!(senses.is_in_use(Some(Err("no answer".into()))), Some(true));
+        let problem = "Automations do not notice calls: no answer";
+        assert_eq!(senses.deaf.as_deref(), Some(problem));
+        assert_eq!(senses.is_in_use(None), Some(true), "right after sleep");
+        assert_eq!(senses.is_in_use(heard(false)), Some(false));
+        assert_eq!(senses.deaf, None);
+        // Nobody wants to know any more.
+        let seen = senses.look(Needs::default(), None, &Connection::default());
+        assert_eq!((seen.listening, senses.in_use), (None, None));
     }
 
     #[test]

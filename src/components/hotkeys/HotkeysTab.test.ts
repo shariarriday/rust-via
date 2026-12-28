@@ -225,6 +225,42 @@ describe('HotkeysTab', () => {
     ]);
   });
 
+  it('has a key hold the microphone, and another one change the volume of the app', async () => {
+    const { native, save } = await setup();
+    const [first, second] = hotkeys().getAllByLabelText('Action');
+    await fireEvent.change(first!, { target: { value: 'talk' } });
+    const talk = hotkeys().getAllByLabelText('Action value')[0]!;
+    expect(talk).toHaveValue('push');
+    expect(hotkeys().getByText(/You are heard until you press this key/)).toBeInTheDocument();
+    await fireEvent.change(talk, { target: { value: 'mute' } });
+    expect(hotkeys().queryByText(/You are heard until/)).not.toBeInTheDocument();
+
+    await fireEvent.change(second!, { target: { value: 'volume' } });
+    const whose = hotkeys().getByLabelText('Whose volume');
+    expect(whose).toHaveValue('all');
+    await fireEvent.change(whose, { target: { value: 'app' } });
+    await fireEvent.input(hotkeys().getByLabelText('Volume in percent'), {
+      target: { value: '10' },
+    });
+    const kind = hotkeys().getAllByLabelText('Action value')[1]!;
+    await save();
+    const saved = () =>
+      native.profiles.profiles.map(({ bindings }) => [bindings[0]?.action, bindings[0]?.value]);
+    await waitFor(() =>
+      expect(saved()).toEqual([
+        ['talk', 'mute'],
+        ['volume', 'app +10'],
+      ]),
+    );
+    await fireEvent.change(kind, { target: { value: 'mute' } });
+    expect(whose).toHaveValue('app');
+    await save();
+    await waitFor(() => expect(saved()[1]).toEqual(['volume', 'app mute']));
+    await fireEvent.change(whose, { target: { value: 'all' } });
+    await save();
+    await waitFor(() => expect(saved()[1]).toEqual(['volume', 'mute']));
+  });
+
   it('records a macro and renames it everywhere', async () => {
     const { native, save } = await setup();
     await fireEvent.input(macros().getByLabelText('Macro name'), { target: { value: 'Hi' } });

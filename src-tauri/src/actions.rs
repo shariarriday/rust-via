@@ -20,7 +20,8 @@ pub enum Action {
     Run,
     /// Brings a program's window to the front, or starts it.
     Open,
-    /// Changes how loud the computer is: `30`, `+5`, `-5`, or `mute` and which way.
+    /// Changes how loud the computer is: `30`, `+5`, `-5`, or `mute` and which way. With
+    /// `app` before it, the app in front.
     Volume,
     /// Plays sound through another device: its name, or `next`.
     Output,
@@ -38,6 +39,8 @@ pub enum Action {
     Scene,
     /// Shows the hotkeys on the screen while the key is held.
     Overlay,
+    /// Turns the microphone on or mutes it while the key is held: `push` or `mute`.
+    Talk,
 }
 
 impl Action {
@@ -61,6 +64,8 @@ pub enum Act {
     Run(String),
     Open(String),
     Volume(Volume),
+    /// The same for the app in front.
+    AppVolume(Volume),
     Output(String),
     Window(Move),
     System(Power),
@@ -77,7 +82,9 @@ impl Act {
     pub fn parse(action: Action, value: &str, names: &Names) -> Result<Option<Self>> {
         let value = value.trim();
         Ok(Some(match action {
-            Action::Remap | Action::Macro | Action::Play | Action::Overlay => return Ok(None),
+            Action::Remap | Action::Macro | Action::Play | Action::Overlay | Action::Talk => {
+                return Ok(None);
+            }
             Action::Run => {
                 ensure!(!value.is_empty(), "the command is empty");
                 Self::Run(value.into())
@@ -86,10 +93,15 @@ impl Act {
                 ensure!(!value.is_empty(), "choose the program to open");
                 Self::Open(value.into())
             }
-            Action::Volume => Self::Volume(
-                Volume::parse(value)
-                    .ok_or_else(|| anyhow!("the volume can be 0 to 100, +5, -5 or mute"))?,
-            ),
+            Action::Volume => {
+                let app = value.strip_prefix("app ");
+                let volume = Volume::parse(app.unwrap_or(value).trim_start())
+                    .ok_or_else(|| anyhow!("the volume can be 0 to 100, +5, -5 or mute"))?;
+                match app {
+                    Some(_) => Self::AppVolume(volume),
+                    None => Self::Volume(volume),
+                }
+            }
             Action::Output => {
                 ensure!(!value.is_empty(), "choose where sound should play");
                 Self::Output(value.into())
@@ -129,6 +141,7 @@ impl Act {
             self,
             Self::Toggle(_, Turn::Flip)
                 | Self::Volume(Volume::Mute(Turn::Flip))
+                | Self::AppVolume(Volume::Mute(Turn::Flip))
                 | Self::Window(Move::Maximize(Turn::Flip))
                 | Self::Profile(Wish::One(_, Turn::Flip))
                 | Self::Scene(Wish::One(_, Turn::Flip))
@@ -373,6 +386,20 @@ mod tests {
         assert_eq!(Volume::parse("mute on"), Some(Volume::Mute(Turn::On)));
         for wrong in ["", "loud", "101", "-101", "+", "1.5", "loud on"] {
             assert_eq!(Volume::parse(wrong), None, "{wrong}");
+        }
+    }
+
+    #[test]
+    fn sets_the_volume_of_everything_or_of_the_app_in_front() {
+        let parse = |value| Act::parse(Action::Volume, value, &Names::default());
+        let is = |value, act| assert_eq!(parse(value).unwrap(), Some(act), "{value}");
+        is("40", Act::Volume(Volume::To(40)));
+        is("app 40", Act::AppVolume(Volume::To(40)));
+        is("app -5%", Act::AppVolume(Volume::By(-5)));
+        is("app mute", Act::AppVolume(Volume::Mute(Turn::Flip)));
+        assert!(parse("app mute").unwrap().unwrap().flips());
+        for wrong in ["app", "app ", "app loud", "apps 40", "40 app"] {
+            assert!(parse(wrong).is_err(), "{wrong}");
         }
     }
 

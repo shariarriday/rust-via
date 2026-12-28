@@ -28,7 +28,7 @@ async function setup(prepare: (native: FakeNative) => void = () => {}) {
   const plugins = new PluginsStore(native);
   await Promise.all([store.load(), plugins.load()]);
   render(HotkeysTab, { props: { store, plugins, toasts, confirm } });
-  const save = () => fireEvent.click(screen.getByRole('button', { name: 'Save hotkeys' }));
+  const save = () => fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
   return { native, toasts, confirm, save };
 }
 
@@ -97,6 +97,41 @@ describe('HotkeysTab', () => {
     await save();
   });
 
+  it('says where hotkeys and text shortcuts rest', async () => {
+    await setup((native) => {
+      native.profiles.profiles[1]!.onlyOwnHotkeys = true;
+    });
+    const where = /rest in Code, where only its own hotkeys work/;
+    expect(hotkeys().getByText(where)).toBeInTheDocument();
+    const shortcuts = within(screen.getByRole('region', { name: 'Text shortcuts' }));
+    expect(shortcuts.getByText(where)).toBeInTheDocument();
+    expect(hotkeys().queryByText('Replaces the one in Default')).not.toBeInTheDocument();
+    await fireEvent.click(hotkeys().getByRole('button', { name: 'Press its keys' }));
+    const button = hotkeys().getByRole('button', { name: 'Press keys…' });
+    await fireEvent.keyDown(button, { code: 'F1', key: 'F1' });
+    await fireEvent.keyUp(button, { code: 'F1', key: 'F1' });
+    expect(hotkeys().getByText('F1 does something in Default, Code.')).toBeInTheDocument();
+  });
+
+  it('has a key do nothing, and is honest about the Windows key', async () => {
+    const { native, save } = await setup();
+    const trigger = hotkeys().getAllByLabelText('Key or shortcut')[0]!;
+    await fireEvent.change(hotkeys().getAllByLabelText('Action')[0]!, {
+      target: { value: 'nothing' },
+    });
+    expect(hotkeys().getByText('No app gets the key.')).toBeInTheDocument();
+    expect(hotkeys().queryByText(/^Shortcuts with it/)).not.toBeInTheDocument();
+    await fireEvent.input(trigger, { target: { value: 'LGUI' } });
+    expect(hotkeys().getByText(/^Shortcuts with it do not work then/)).toBeInTheDocument();
+    expect(hotkeys().queryByText(/Worth a look/)).not.toBeInTheDocument();
+    await save();
+    await waitFor(() =>
+      expect(native.profiles.profiles[0]?.bindings).toEqual([
+        { trigger: 'LGUI', action: 'nothing', value: '', when: 'press', enabled: true },
+      ]),
+    );
+  });
+
   it('records a key that is held for another one', async () => {
     const { native, save } = await setup();
     const trigger = hotkeys().getAllByLabelText('Key or shortcut')[0]!;
@@ -144,7 +179,7 @@ describe('HotkeysTab', () => {
     expect(value).toHaveValue('rgb');
     expect(within(value).getByRole('option', { name: 'Music light' })).toBeInTheDocument();
     await save();
-    await waitFor(() => expect(toasts.items.at(-1)?.message).toBe('Hotkeys saved.'));
+    await waitFor(() => expect(toasts.items.at(-1)?.message).toBe('Changes saved.'));
     expect(native.profiles.profiles[0]?.bindings).toEqual([
       { trigger: 'F1', action: 'run', value: 'calc', when: 'press', enabled: false },
       { trigger: 'Ctrl+F12', action: 'toggle', value: 'rgb', when: 'press', enabled: true },
@@ -170,7 +205,7 @@ describe('HotkeysTab', () => {
     }
     await fireEvent.click(card.getByLabelText('Use ;now'));
     await save();
-    await waitFor(() => expect(toasts.items.at(-1)?.message).toBe('Hotkeys saved.'));
+    await waitFor(() => expect(toasts.items.at(-1)?.message).toBe('Changes saved.'));
     expect(native.profiles.snippets).toEqual([
       { typed: ';mail', text: 'me@example.com', enabled: true },
       { typed: ';now', text: '{date} {time}', enabled: false },
@@ -381,7 +416,7 @@ describe('HotkeysTab', () => {
     expect(ways.map(({ textContent }) => textContent)).toEqual(['On', 'Off']);
     await fireEvent.click(second!.getByLabelText('Use automation 2'));
     await save();
-    await waitFor(() => expect(toasts.items.at(-1)?.message).toBe('Hotkeys saved.'));
+    await waitFor(() => expect(toasts.items.at(-1)?.message).toBe('Changes saved.'));
     expect(native.profiles.rules).toEqual([
       {
         trigger: { on: 'time', at: '08:30', days: ['mon', 'tue', 'wed', 'thu', 'fri'] },

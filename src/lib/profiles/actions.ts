@@ -48,15 +48,19 @@ export const ACTIONS: readonly {
   { value: 'profile', label: 'Stay with a profile' },
   { value: 'scene', label: 'Show a lighting scene' },
   { value: 'overlay', label: 'Show my hotkeys' },
+  { value: 'nothing', label: 'Do nothing' },
 ];
+
+/** Whether an action has a value at all. */
+export const takesValue = (action: Action): boolean => !['overlay', 'nothing'].includes(action);
 
 const without = (...left: Action[]) => ACTIONS.filter(({ value }) => !left.includes(value));
 
 /** What can happen by itself: some actions follow a key, or change what the user selected. */
-export const RULE_ACTIONS = without('remap', 'overlay', 'talk', 'text');
+export const RULE_ACTIONS = without('remap', 'overlay', 'talk', 'text', 'nothing');
 
 /** What a macro can do besides typing. It cannot play another one. */
-export const MACRO_ACTIONS = without('remap', 'overlay', 'talk', 'macro', 'play');
+export const MACRO_ACTIONS = without('remap', 'overlay', 'talk', 'macro', 'play', 'nothing');
 
 /** The end of a value that says which way to turn something, as in `rgb on`. */
 export type Turn = '' | ' on' | ' off';
@@ -229,6 +233,8 @@ export function describeBinding({ action, value }: Binding, to: References): str
       return `${turn === ' off' ? 'End scene' : 'Scene'} ${name}`;
     case 'overlay':
       return 'Show my hotkeys';
+    case 'nothing':
+      return 'Nothing';
     case 'talk':
       return value === 'mute' ? 'Mute while held' : 'Push to talk';
     case 'play':

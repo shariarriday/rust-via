@@ -29,6 +29,7 @@ export const ANSWERS = {
         name: 'Default',
         apps: [],
         titleWords: [],
+        onlyOwnHotkeys: false,
         lighting: [],
         matchScreen: false,
         hotkeyLight: null,
@@ -48,6 +49,7 @@ export const ANSWERS = {
     app: 'Code.exe',
     profile: 'Default',
     pinned: false,
+    onlyOwnHotkeys: false,
     scene: null,
     screen: false,
     recentApps: ['Code.exe'],
@@ -104,10 +106,15 @@ export const ANSWERS = {
 export async function withCore(page: Page, change: Record<string, unknown> = {}) {
   await page.addInitScript(
     (answers: Record<string, unknown>) => {
+      /** Keys that were written: layer, row, column and the two bytes of the keycode. */
+      const keys: number[][] = [];
       const via = ([command = 0, ...rest]: number[]): number[] => {
         const [high = 0, low = 0, size = 0] = rest;
         if (command === 1) return [1, 0, 12];
-        if (command === 0x05) return [command, ...rest];
+        if (command === 0x05) {
+          keys.push(rest.slice(0, 5));
+          return [command, ...rest];
+        }
         if (command === 0x11) return [command, 4];
         if (command !== 0x12) return [0xff, ...rest];
         // Every key of the first layer is a different one, from A on. The others are transparent.
@@ -118,6 +125,7 @@ export async function withCore(page: Page, change: Record<string, unknown> = {})
       const saved: unknown[] = [];
       Object.assign(window, {
         saved,
+        keys,
         isTauri: true,
         __TAURI_INTERNALS__: {
           transformCallback: () => 1,

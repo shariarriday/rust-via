@@ -214,6 +214,7 @@ mod tests {
                 vendor_id: 0x342d,
                 product_id: 0xe51a,
                 name: "NUT65".into(),
+                serial: Some("8713".into()),
             }),
             protocol: Some(12),
             counts: vec![("profiles", 2), ("hotkeys", 7)],

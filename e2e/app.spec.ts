@@ -186,7 +186,11 @@ test('shows progress and temperatures, the higher in the list first', async ({ p
   await expect(progress.getByText('On the light bar')).toBeVisible();
 
   const up = system.getByRole('button', { name: 'Move System monitor up' });
-  while (await up.isEnabled()) await up.click();
+  // The button may go off between a look at it and the click, which would then wait for ever.
+  await expect(async () => {
+    if (await up.isEnabled()) await up.click({ timeout: 500 });
+    await expect(up).toBeDisabled({ timeout: 100 });
+  }).toPass({ timeout: 10_000 });
   await expect(system.getByText('On the light bar')).toBeVisible();
   await page.getByRole('tab', { name: 'Lighting' }).click();
   await expect(page.getByText('The light bar shows System monitor.')).toBeVisible();

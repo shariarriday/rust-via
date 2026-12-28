@@ -68,6 +68,20 @@ describe('Overlay', () => {
     expect(screen.getByText('for firefox')).toBeInTheDocument();
   });
 
+  it('shows no hotkeys that rest, where a profile is alone', async () => {
+    const { native, show } = setup();
+    native.plug(createDemoKeyboard());
+    native.profiles.profiles[1]!.onlyOwnHotkeys = true;
+    native.setStatus({ profile: 'Code' });
+    show();
+    const keyboard = await screen.findByRole('group', { name: 'Hotkeys' });
+    expect(keyboard).toHaveTextContent('Open terminal');
+    expect(within(keyboard).getByRole('img', { name: /^Caps/ }).parentElement).toHaveClass(
+      'unused',
+    );
+    expect(screen.queryByRole('list', { name: 'Shortcuts' })).not.toBeInTheDocument();
+  });
+
   it('draws the layer whose key is held', async () => {
     const { native, show } = setup();
     native.plug(createDemoKeyboard());

@@ -13,6 +13,7 @@ async function used() {
   native.profiles.rules = [
     { trigger: { on: 'locked' }, action: 'volume', value: 'mute on', enabled: true },
   ];
+  native.profiles.profiles.push(newProfile('Game', { apps: ['game'], onlyOwnHotkeys: true }));
   native.profiles.scenes = [{ name: 'Calm', lighting: [{ command: [3, 1], value: [40] }] }];
   await native.enablePlugin('music', true);
   await native.orderPlugins(['music', 'timer']);
@@ -31,6 +32,7 @@ describe('desktop backups', () => {
     expect(other.profiles.paused).toBe(true);
     expect(other.profiles.snippets[0]?.typed).toBe(';mail');
     expect(other.profiles.scenes[0]?.name).toBe('Calm');
+    expect(other.profiles.profiles[1]?.onlyOwnHotkeys).toBe(true);
     expect(other.profiles.rules[0]?.trigger).toEqual({ on: 'locked' });
     expect((await other.plugins()).slice(0, 2).map(({ id }) => id)).toEqual(['music', 'timer']);
   });

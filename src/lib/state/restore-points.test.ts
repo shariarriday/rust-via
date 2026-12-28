@@ -81,7 +81,18 @@ describe('RestorePointsStore', () => {
     const { native, store } = await setup();
     const keep = vi.spyOn(native, 'keepRestorePoint');
     await store.before('restore', async () => {}, 7);
-    expect(keep).toHaveBeenCalledWith('restore', expect.anything(), 7);
+    expect(keep).toHaveBeenCalledWith('restore', expect.anything(), [7]);
+  });
+
+  it('spares the copies that somebody may still put back', async () => {
+    const { native, controller, ask } = await setup();
+    const watcher = { needed: [3, 4], around: (_: Cause, change: () => Promise<void>) => change() };
+    const store = new RestorePointsStore({ controller, native }, ask, () => watcher);
+    const keep = vi.spyOn(native, 'keepRestorePoint');
+    await store.daily();
+    expect(keep).toHaveBeenLastCalledWith('daily', expect.anything(), [3, 4]);
+    await store.before('restore', async () => {}, 7);
+    expect(keep).toHaveBeenLastCalledWith('restore', expect.anything(), [7, 3, 4]);
   });
 
   it('keeps a copy without a keyboard, and another once there is one', async () => {
@@ -104,6 +115,19 @@ describe('RestorePointsStore', () => {
     await store.before('factory-reset', async () => {});
     expect(native.history[0]?.cause).toBe('factory-reset');
     expect(native.history[0]?.setup).not.toHaveProperty('customValues');
+  });
+
+  it('tells who has to know what is about to change', async () => {
+    const { native, controller, ask } = await setup();
+    const steps: string[] = [];
+    const around = async (cause: Cause, change: () => Promise<void>) => {
+      steps.push(`${cause} after ${native.history.length} copy`);
+      await change();
+    };
+    const watcher = { needed: [], around };
+    const store = new RestorePointsStore({ controller, native }, ask, () => watcher);
+    await store.before('keymap-reset', async () => void steps.push('change'));
+    expect(steps).toEqual(['keymap-reset after 1 copy', 'change']);
   });
 
   it('asks before going on without a copy', async () => {

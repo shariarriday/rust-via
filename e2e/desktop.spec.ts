@@ -108,8 +108,8 @@ test('gives a key a hold action and saves it', async ({ page }) => {
   await page.getByLabel('How it is pressed').last().selectOption('hold');
   await expect(page.getByText(/cannot be told apart|Used twice/)).toHaveCount(0);
   await page.getByLabel('Action', { exact: true }).last().selectOption('overlay');
-  await page.getByRole('button', { name: 'Save hotkeys' }).click();
-  await expect(page.getByText('Hotkeys saved.')).toBeVisible();
+  await page.getByRole('button', { name: 'Save changes' }).click();
+  await expect(page.getByText('Changes saved.')).toBeVisible();
   const saved = await page.evaluate(
     () => (window as unknown as { saved: (typeof ANSWERS.get_profiles)[] }).saved,
   );
@@ -148,8 +148,8 @@ test('changes the selected text with a key and in a macro', async ({ page }) => 
   await expect(offered.filter({ hasText: 'Change the selected text' })).toHaveCount(0);
   await automations.getByRole('button', { name: /^Remove/ }).click();
 
-  await page.getByRole('button', { name: 'Save hotkeys' }).click();
-  await expect(page.getByText('Hotkeys saved.')).toBeVisible();
+  await page.getByRole('button', { name: 'Save changes' }).click();
+  await expect(page.getByText('Changes saved.')).toBeVisible();
   const saved = await page.evaluate(
     () => (window as unknown as { saved: (typeof ANSWERS.get_profiles)[] }).saved,
   );
@@ -235,8 +235,8 @@ test('makes an automation that plays a macro with actions', async ({ page }) => 
   await automations.getByLabel('Action', { exact: true }).selectOption('play');
   await expect(automations.getByLabel('Action value')).toHaveValue('Macro 1');
   await expect(library).toContainText('Played by 1 automation');
-  await page.getByRole('button', { name: 'Save hotkeys' }).click();
-  await expect(page.getByText('Hotkeys saved.')).toBeVisible();
+  await page.getByRole('button', { name: 'Save changes' }).click();
+  await expect(page.getByText('Changes saved.')).toBeVisible();
   const saved = await page.evaluate(
     () => (window as unknown as { saved: { rules: unknown[] }[] }).saved,
   );
@@ -354,8 +354,8 @@ test('sets up a call: push to talk, the volume of the app and an automation', as
   await expect(action.getByRole('option', { name: 'Microphone while held' })).toHaveCount(0);
   await action.selectOption('toggle');
   await automations.getByLabel('Action value').selectOption('Stay awake');
-  await page.getByRole('button', { name: 'Save hotkeys' }).click();
-  await expect(page.getByText('Hotkeys saved.')).toBeVisible();
+  await page.getByRole('button', { name: 'Save changes' }).click();
+  await expect(page.getByText('Changes saved.')).toBeVisible();
   const saved = await page.evaluate(
     () => (window as unknown as { saved: (typeof ANSWERS.get_profiles)[] }).saved,
   );
@@ -393,8 +393,8 @@ test('switches keyboard layouts with keys, for an app and for a mistyped word', 
   await automations.getByLabel('App').fill('Code.exe');
   await automations.getByLabel('Action', { exact: true }).selectOption('Switch keyboard layout');
   await expect(automations.getByLabel('Action value')).toHaveValue('English (US)');
-  await page.getByRole('button', { name: 'Save hotkeys' }).click();
-  await expect(page.getByText('Hotkeys saved.')).toBeVisible();
+  await page.getByRole('button', { name: 'Save changes' }).click();
+  await expect(page.getByText('Changes saved.')).toBeVisible();
   const saved = await page.evaluate(
     () => (window as unknown as { saved: (typeof ANSWERS.get_profiles)[] }).saved,
   );
@@ -434,8 +434,8 @@ test('makes a profile for one website', async ({ page }) => {
     () => document.documentElement.scrollWidth > document.documentElement.clientWidth,
   );
   expect(wide).toBe(false);
-  await page.getByRole('button', { name: 'Save profiles' }).click();
-  await expect(page.getByText('Profiles saved.')).toBeVisible();
+  await page.getByRole('button', { name: 'Save changes' }).click();
+  await expect(page.getByText('Changes saved.')).toBeVisible();
   const saved = await page.evaluate(
     () => (window as unknown as { saved: (typeof ANSWERS.get_profiles)[] }).saved,
   );
@@ -525,11 +525,85 @@ test('picks apps by the names people know', async ({ page }) => {
   await added.fill('word');
   await added.press('Enter');
   await expect(list).toHaveCount(0);
-  await page.getByRole('button', { name: 'Save profiles' }).click();
-  await expect(page.getByText('Profiles saved.')).toBeVisible();
+  await page.getByRole('button', { name: 'Save changes' }).click();
+  await expect(page.getByText('Changes saved.')).toBeVisible();
   const saved = await page.evaluate(
     () => (window as unknown as { saved: (typeof ANSWERS.get_profiles)[] }).saved,
   );
   expect(saved[0]?.profiles[0]?.bindings.at(-1)).toMatchObject({ action: 'open', value: 'Word' });
   expect(saved[0]?.profiles[1]?.apps).toEqual(['CalculatorApp.exe', 'WINWORD.EXE']);
+});
+
+test("has the other hotkeys rest in a game's profile", async ({ page }) => {
+  await withCore(page);
+  // As small as the bar with the buttons still stays in view.
+  await page.setViewportSize({ width: 480, height: 520 });
+  await page.goto('/');
+  await page.getByRole('tab', { name: 'Profiles' }).click();
+  const save = page.getByRole('button', { name: 'Save changes' });
+  await expect(save).not.toBeInViewport();
+  await page.getByRole('button', { name: '+ Code.exe' }).click();
+  await expect(save).toBeInViewport({ ratio: 1 });
+
+  const rest = page.getByLabel("Only this profile's hotkeys");
+  await rest.check();
+  await expect(page.getByText(/text shortcuts rest here/)).toBeVisible();
+  // Whatever gets the focus is above the bar.
+  const bar = page.locator('.save-bar');
+  for (const button of [page.getByRole('button', { name: 'Delete profile' }), rest]) {
+    await button.focus();
+    const [above, below] = [await button.boundingBox(), await bar.boundingBox()];
+    expect(above!.y + above!.height).toBeLessThanOrEqual(below!.y);
+    expect(above!.y).toBeGreaterThanOrEqual(0);
+  }
+  await save.click();
+  const saved = await page.evaluate(
+    () => (window as unknown as { saved: (typeof ANSWERS.get_profiles)[] }).saved,
+  );
+  expect(saved[0]?.profiles.map(({ onlyOwnHotkeys }) => onlyOwnHotkeys)).toEqual([false, true]);
+  // The message does not hide behind the bar, nor on it.
+  await expect(page.getByText('Changes saved.')).toBeInViewport({ ratio: 1 });
+
+  // On a lower window the bar would take too much of it.
+  await page.setViewportSize({ width: 480, height: 400 });
+  await rest.uncheck();
+  await expect(save).toBeEnabled();
+  await expect(save).not.toBeInViewport();
+});
+
+test('puts back a keymap that a firmware update has reset', async ({ page }) => {
+  // What `withCore` has on its keyboard is what this firmware comes with.
+  const firmware = Array.from({ length: 4 }, (_, layer) =>
+    Array.from({ length: 90 }, (_, i) => (layer ? 'KC_TRNS' : `0x${(4 + i).toString(16)}`)),
+  );
+  const mine = firmware.map((layer) => [...layer]);
+  mine[0]!.splice(1, 3, 'KC_F13', 'KC_F14', 'LCTL(KC_C)');
+  await withCore(page, {
+    restore_points: [{ id: 1_790_000_000_000, cause: 'daily', keyboard: 'NUT65' }],
+    read_restore_point: { name: 'NUT65', vendorProductId: 0x342de51a, layers: mine },
+  });
+  await page.addInitScript((first) => {
+    if (localStorage.getItem('rust-via.keyboards')) return;
+    const memory = { seen: 'mine', first, resetAt: 1 };
+    localStorage.setItem('rust-via.keyboards', JSON.stringify({ '342de51a': memory }));
+  }, firmware);
+  const written = () => page.evaluate(() => (window as unknown as { keys: number[][] }).keys);
+  await page.goto('/');
+  const card = page.getByRole('region', { name: 'Was your keymap reset?' });
+  await expect(card).toContainText('has 3 keys that the keyboard no longer has.');
+  await card.getByText('What would come back').click();
+  await expect(card.getByRole('listitem').last()).toHaveText('D → Ctrl + C');
+
+  // Until it is answered, it is asked again.
+  await page.reload();
+  await expect(card).toBeVisible();
+  expect(await written()).toEqual([]);
+  await card.getByRole('button', { name: 'Put it back' }).click();
+  await expect(page.getByText('Your keymap is back.')).toBeVisible();
+  await expect(card).toBeHidden();
+  expect(await written()).toEqual([
+    [0, 0, 1, 0, 0x68],
+    [0, 0, 2, 0, 0x69],
+    [0, 0, 3, 1, 0x06],
+  ]);
 });

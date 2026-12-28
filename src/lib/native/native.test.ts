@@ -41,10 +41,11 @@ describe('tauriNative', () => {
 
   it('keeps restore points in the core', async () => {
     const native = tauriNative()!;
-    await native.keepRestorePoint('daily', { layers: [] });
+    await native.keepRestorePoint('daily', { layers: [] }, [7]);
     expect(tauri.invoke).toHaveBeenLastCalledWith('keep_restore_point', {
       cause: 'daily',
       setup: { layers: [] },
+      spare: [7],
     });
     await native.restorePoints();
     expect(tauri.invoke).toHaveBeenLastCalledWith('restore_points');

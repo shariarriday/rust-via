@@ -158,6 +158,7 @@
       {:else}
         {store.status?.pinned ? 'Staying with' : 'Using'}
         <strong>{store.status?.profile ?? 'no profile'}</strong>{forApp}{following}{scene}.
+        {#if store.status?.onlyOwnHotkeys}Only its own hotkeys work now.{/if}
       {/if}
     </p>
     {#if store.profiles.length > 1 && !store.status?.paused}
@@ -288,6 +289,23 @@
           <p class="muted">No keys changed.</p>
         {/each}
         <button class="btn btn-sm" onclick={() => store.addBinding()}>Add key</button>
+        {#if profile.apps.length}
+          <div class="row">
+            <label class="check">
+              <input type="checkbox" bind:checked={profile.onlyOwnHotkeys} />
+              Only this profile's hotkeys
+            </label>
+          </div>
+          <p class="muted small">
+            {#if profile.onlyOwnHotkeys}
+              The default profile's hotkeys and your text shortcuts rest here. The default's
+              lighting still applies, and automations go on.
+            {:else}
+              The default profile's hotkeys and your text shortcuts work here, too. Tick this for a
+              game or a remote desktop, to keep them out of the way.
+            {/if}
+          </p>
+        {/if}
         {#if plugins.lights.singleKeys || profile.hotkeyLight}
           <div class="row">
             <label class="check">
@@ -429,7 +447,7 @@
     {#if store.displaysProblem}<p class="error-text">{store.displaysProblem}</p>{/if}
   </section>
 
-  <SaveBar {store} {toasts} what="profiles" />
+  <SaveBar {store} {toasts} />
 {:else}
   <p class="muted">Loading profiles…</p>
 {/if}

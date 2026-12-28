@@ -48,6 +48,10 @@ describe('what a hotkey does to the computer', () => {
     ]);
     expect(doingsOf(hotkey('remap', 'KC_ESC'), to)).toEqual([{ verb: '', what: 'Acts as ESC' }]);
     expect(doingsOf(hotkey('play', 'Gone'), to)).toEqual([{ verb: '', what: 'Nothing' }]);
+    // Which may be a key that the user needs.
+    expect(doingsOf(hotkey('nothing', ''), to)).toEqual([
+      { verb: '', what: 'Does nothing, and no app gets the key' },
+    ]);
   });
 
   it.each([

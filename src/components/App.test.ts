@@ -2,8 +2,9 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/sve
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import App from '../App.svelte';
 import { SimulatedKeyboard } from '$lib/device/simulated-keyboard';
+import { KeycodeCodec } from '$lib/keycodes/codec';
 import { FakeNative } from '../test/fake-native';
-import { nut65Keyboard } from '../test/fixtures';
+import { freshNut65, nut65Keyboard } from '../test/fixtures';
 
 const MYSTERY = {
   name: 'Mystery board',
@@ -74,8 +75,71 @@ describe('App', () => {
     await fireEvent.click(screen.getByRole('tab', { name: 'Profiles (unsaved changes)' }));
     expect(screen.getByText('Unsaved changes')).toBeInTheDocument();
     expect(screen.getByLabelText('Name')).toHaveValue('firefox');
-    await fireEvent.click(screen.getByRole('button', { name: 'Save profiles' }));
+    await fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
     expect(await screen.findByRole('tab', { name: 'Profiles' })).toBeInTheDocument();
+  });
+
+  it('offers the keymap that an update has reset, but not after a reset here', async () => {
+    const native = new FakeNative();
+    const mine = freshNut65({ 1: 'KC_F13', 2: 'KC_F14', 3: 'KC_F15' });
+    const codec = new KeycodeCodec({ protocolVersion: 12 });
+    const setup = {
+      vendorProductId: 0x342de51a,
+      layers: mine.keymap.map((layer) => layer.flat().map((code) => codec.format(code))),
+    };
+    native.history.push({ id: 1, cause: 'daily', keyboard: 'NUT65', setup });
+    native.plug(mine, 'NUT65');
+    render(App, { props: { native } });
+    await screen.findByTestId('key-0-0');
+    await waitFor(() => expect(localStorage.getItem('rust-via.keyboards')).not.toBeNull());
+    native.unplug();
+    await screen.findByText(/Waiting for a keyboard/);
+
+    const updated = freshNut65();
+    native.plug(updated, 'NUT65');
+    const question = { name: 'Was your keymap reset?' };
+    const card = within(await screen.findByRole('region', question));
+    expect(card.getByText(/has 3 keys that the keyboard no longer has/)).toBeInTheDocument();
+    const keys = card.getAllByRole('listitem', { hidden: true });
+    expect(keys.map((key) => key.textContent)).toEqual(['1 → F13', '2 → F14', '3 → F15']);
+    await fireEvent.click(card.getByRole('button', { name: 'Put it back' }));
+    expect(await screen.findByText('Your keymap is back.')).toBeInTheDocument();
+    expect(updated.keymap).toEqual(mine.keymap);
+    expect(screen.queryByRole('region', question)).not.toBeInTheDocument();
+
+    await fireEvent.click(screen.getByRole('tab', { name: 'Settings' }));
+    await fireEvent.click(await screen.findByRole('button', { name: 'Reset keymap' }));
+    const dialog = within(await screen.findByRole('dialog'));
+    await fireEvent.click(dialog.getByRole('button', { name: 'Reset keymap' }));
+    expect(await screen.findByText('Keymap reset to the default.')).toBeInTheDocument();
+    expect(updated.keymap).toEqual(freshNut65().keymap);
+    expect(screen.queryByRole('region', question)).not.toBeInTheDocument();
+  });
+
+  it('goes on with a keymap when putting it back was cut off', async () => {
+    const native = new FakeNative();
+    const codec = new KeycodeCodec({ protocolVersion: 12 });
+    const mine = freshNut65({ 1: 'KC_F13' }).keymap;
+    const setup = {
+      vendorProductId: 0x342de51a,
+      layers: mine.map((layer) => layer.flat().map((code) => codec.format(code))),
+      macros: ['Hello'],
+    };
+    native.history.push({ id: 1, cause: 'daily', keyboard: 'NUT65', setup });
+    const memory = { seen: 'mine', first: [], asked: 1, writing: 'macros' };
+    localStorage.setItem('rust-via.keyboards', JSON.stringify({ '342de51a': memory }));
+    const keyboard = freshNut65();
+    native.plug(keyboard, 'NUT65');
+    render(App, { props: { native } });
+    const question = { name: 'Put back the rest of your keymap?' };
+    const card = within(await screen.findByRole('region', question));
+    expect(card.getByText(/was cut off\. Still to come: 1 key and 1 macro\./)).toHaveTextContent(
+      'Until then, the keyboard may play no macros at all.',
+    );
+    await fireEvent.click(card.getByRole('button', { name: 'Put it back' }));
+    expect(await screen.findByText('Your keymap is back.')).toBeInTheDocument();
+    expect(keyboard.keymap).toEqual(mine);
+    expect(screen.queryByRole('region', question)).not.toBeInTheDocument();
   });
 
   it("reads the keyboard's own lighting again when profiles rest", async () => {
@@ -140,7 +204,7 @@ describe('App', () => {
     expect(tabNames()).toEqual(['Connect', 'Plugins', 'Hotkeys', 'Profiles', 'Settings']);
     await fireEvent.click(screen.getByRole('tab', { name: 'Hotkeys' }));
     await fireEvent.click(await screen.findByRole('button', { name: 'Add hotkey' }));
-    expect(screen.getByRole('button', { name: 'Save hotkeys' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'Save changes' })).toBeEnabled();
   });
 
   it('saves a lighting edit at once when another window comes to the front', async () => {

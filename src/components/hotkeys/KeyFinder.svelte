@@ -1,6 +1,7 @@
 <script lang="ts">
   import { tellKeys } from '$lib/profiles/check';
   import type { Hotkey } from '$lib/profiles/hotkeys';
+  import type { Profile } from '$lib/profiles/model';
   import { KeyRecorder } from '$lib/state/key-recorder.svelte';
   import { onWindows } from '$lib/utils/system';
 
@@ -10,9 +11,10 @@
     /** The keys that were pressed, such as `Ctrl+F1`; empty for any. */
     keys: string;
     hotkeys: readonly Hotkey[];
+    profiles: readonly Profile[];
   }
 
-  let { words = $bindable(), keys = $bindable(), hotkeys }: Props = $props();
+  let { words = $bindable(), keys = $bindable(), hotkeys, profiles }: Props = $props();
   let button = $state<HTMLButtonElement>();
   const recorder = new KeyRecorder((pressed) => {
     keys = pressed;
@@ -48,7 +50,7 @@
 </div>
 {#if keys}
   <p role="status">
-    {tellKeys(keys, hotkeys, onWindows())}
+    {tellKeys(keys, hotkeys, profiles, onWindows())}
     <button class="btn btn-ghost btn-sm" onclick={() => (keys = '')}>Show all hotkeys</button>
   </p>
 {/if}

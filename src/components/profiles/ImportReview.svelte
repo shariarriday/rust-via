@@ -85,6 +85,7 @@
   let taken = $state<string[]>([]);
   let named = $state('');
   const choice = $derived(chooseApps(profile, profiles, taken, named));
+  let onlyOwnHotkeys = $state(untrack(() => profile.onlyOwnHotkeys));
 
   const before = $derived(
     outranked({ titleWords: profile.titleWords, apps: choice.apps }, profiles),
@@ -109,7 +110,10 @@
       ...binding,
       enabled: on[index] === true,
     }));
-    onadd({ profile: { ...profile, apps: [...choice.apps], bindings }, macros, scenes });
+    const apps = [...choice.apps];
+    // It would mean something as soon as the profile gets an app.
+    const alone = onlyOwnHotkeys && apps.length > 0;
+    onadd({ profile: { ...profile, apps, onlyOwnHotkeys: alone, bindings }, macros, scenes });
   }
 </script>
 
@@ -163,6 +167,18 @@
         placeholder="App or program, e.g. Word or code.exe"
       />
     </div>
+  {/if}
+
+  {#if profile.onlyOwnHotkeys && (choice.apps.length || choice.needsApp)}
+    <h3>Your own hotkeys rest there</h3>
+    <label class="check">
+      <input type="checkbox" bind:checked={onlyOwnHotkeys} />
+      Only this profile's hotkeys
+    </label>
+    <p class="muted">
+      While it is in use, the hotkeys you have for every app and your text shortcuts do not work.
+      Untick it to keep them.
+    </p>
   {/if}
 
   {#each GROUPS as { kind, title, hint } (kind)}

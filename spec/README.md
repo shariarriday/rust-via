@@ -88,15 +88,17 @@ The status table below is the source of truth for what is done.
 | 58  | A key for each keyboard layout, and typing the last word again in another one | Done. See [profiles.md](profiles.md#typed-in-the-wrong-layout). Tried on X11 in a container; on Windows, KDE Plasma and GNOME only compiled.                                                                                 |
 | 59  | Apps chosen by their names                                                    | Done. See [profiles.md](profiles.md#opening-apps). Not tried with a real Start menu, Store app or Linux menu.                                                                                                                |
 | 60  | An app's key pressed again goes to its next window                            | Done. See [profiles.md](profiles.md#pressing-the-key-again). Not tried live; not possible on GNOME with Wayland.                                                                                                             |
+| 61  | Profiles where only their own hotkeys work, and keys that do nothing          | Done. See [profiles.md](profiles.md#only-this-profiles-hotkeys). The swallowed Windows key was not tried live.                                                                                                               |
+| 62  | Offering the keymap back that a firmware update has reset                     | Done. See [configurator.md](configurator.md#after-a-firmware-update). Not tried with a real reset.                                                                                                                           |
 
 ### Verified so far
 
 All of this runs in Docker and on CI:
 
-- 705 UI unit and component tests, at about 95% statement coverage;
-- 31 Playwright end-to-end tests;
+- 758 UI unit and component tests, at about 95% statement coverage;
+- 33 Playwright end-to-end tests;
 - a standalone C test for the optional firmware extension;
-- 422 Rust unit tests;
+- 427 Rust unit tests;
 - clippy with warnings as errors for Linux and Windows;
 - Linux deb and rpm packages build.
 

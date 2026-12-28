@@ -25,7 +25,8 @@ export type Action =
   | 'profile'
   | 'scene'
   | 'overlay'
-  | 'talk';
+  | 'talk'
+  | 'nothing';
 
 /** How a hotkey is pressed. Only `press` acts at once. */
 export type When = 'press' | 'tap' | 'hold' | 'double';
@@ -95,6 +96,8 @@ export interface Profile {
   apps: string[];
   /** Only for windows of these apps that have one of these texts in their title. */
   titleWords: string[];
+  /** The default profile's hotkeys and the text shortcuts rest while it is in use. */
+  onlyOwnHotkeys: boolean;
   bindings: Binding[];
   lighting: Setting[];
   /** The keyboard's colour follows the screen while this profile is in use. */
@@ -174,6 +177,8 @@ export interface ProfilesStatus {
   profile: string | null;
   /** The user stays with this profile, whatever app is in front. */
   pinned: boolean;
+  /** Only the hotkeys of that profile work, and no text shortcuts. */
+  onlyOwnHotkeys: boolean;
   /** The lighting scene shown over the profile's lighting. */
   scene: string | null;
   /** The keyboard's colour is following the screen. */

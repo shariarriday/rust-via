@@ -1,6 +1,6 @@
 import { BackupError, isRecord } from '$lib/backup/backup';
 import { actsIn } from '$lib/macros/routine';
-import { ACTIONS, MACRO_ACTIONS, splitTurn, WHENS } from './actions';
+import { ACTIONS, MACRO_ACTIONS, splitTurn, takesValue, WHENS } from './actions';
 import { actsOf } from './doings';
 import {
   appId,
@@ -112,7 +112,8 @@ function readBinding(item: Record<string, unknown>): Binding {
   return {
     trigger,
     action,
-    value: action === 'play' ? value.trim() : value,
+    // What the review does not show must not get in.
+    value: !takesValue(action) ? '' : action === 'play' ? value.trim() : value,
     when: read(item.when, isOneOf(WHENS), what),
     enabled: read(item.enabled, isFlag, what),
   };
@@ -132,6 +133,7 @@ function readProfile(value: unknown): Profile {
     apps: readNames(item.apps, 'the list of its apps', appId),
     // A file from before there were any is for every window of its apps.
     titleWords: readNames(item.titleWords ?? [], 'the words for the title', wordsId),
+    onlyOwnHotkeys: read(item.onlyOwnHotkeys ?? false, isFlag, 'which hotkeys work there'),
     bindings: readList(item.bindings, 'a hotkey', readBinding),
     lighting: readLighting(item.lighting, 'its lighting'),
     matchScreen: read(item.matchScreen, isFlag, 'its lighting'),

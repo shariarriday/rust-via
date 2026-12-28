@@ -62,10 +62,15 @@ const HOW: Readonly<Record<When, string>> = { press: '', tap: '', hold: 'Hold: '
 export const describeHotkeys = (bindings: readonly Binding[], to: References, between = ' ') =>
   bindings.map((binding) => HOW[binding.when] + describeBinding(binding, to)).join(between);
 
+/** The profiles where no hotkeys but their own work, nor text shortcuts. */
+export const aloneIn = (profiles: readonly Profile[]): readonly Profile[] =>
+  profiles.filter(({ onlyOwnHotkeys, apps }) => onlyOwnHotkeys && apps.length > 0);
+
 /** The hotkeys that work in a profile: its own, and the default ones it does not replace. */
 export function hotkeysNow(profiles: readonly Profile[], name: string | null): Binding[] {
   const used = (profile?: Profile) => profile?.bindings.filter(({ enabled }) => enabled) ?? [];
   const own = profiles.find((profile) => profile.name === name && profile.apps.length > 0);
+  if (own?.onlyOwnHotkeys) return used(own);
   const general = profiles.find((profile) => profile.apps.length === 0);
   const taken = new Set(used(own).map(({ trigger }) => sameKeys(trigger)));
   const atOnce = new Set(
@@ -120,7 +125,7 @@ export function listHotkeys(profiles: readonly Profile[]): Hotkey[] {
     return {
       ...hotkey,
       note:
-        general && profile.apps.length > 0
+        general && profile.apps.length > 0 && !profile.onlyOwnHotkeys
           ? { text: `Replaces the one in ${general.profile.name}`, clash: false }
           : null,
     };

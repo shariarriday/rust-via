@@ -43,6 +43,8 @@ pub enum Action {
     Overlay,
     /// Turns the microphone on or mutes it while the key is held: `push` or `mute`.
     Talk,
+    /// Keeps the key from every app.
+    Nothing,
 }
 
 impl Action {
@@ -87,9 +89,12 @@ impl Act {
     pub fn parse(action: Action, value: &str, names: &Names) -> Result<Option<Self>> {
         let value = value.trim();
         Ok(Some(match action {
-            Action::Remap | Action::Macro | Action::Play | Action::Overlay | Action::Talk => {
-                return Ok(None);
-            }
+            Action::Remap
+            | Action::Macro
+            | Action::Play
+            | Action::Overlay
+            | Action::Talk
+            | Action::Nothing => return Ok(None),
             Action::Run => {
                 ensure!(!value.is_empty(), "the command is empty");
                 Self::Run(value.into())

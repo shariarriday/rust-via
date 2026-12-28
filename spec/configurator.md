@@ -36,6 +36,47 @@ Closing the window does not quit the desktop app, and release builds start at lo
 the top says so, with the switch for it and how to quit, until _Got it_ is clicked. That is remembered in
 local storage, so whoever used the app before there was this card sees it once, too.
 
+### After a firmware update
+
+QMK puts its default keymap back and clears the macros and layout options when the firmware's build date is another
+one than before, as after an update. The lighting stays. Nothing tells the user or the app. So when a keyboard
+connects in the desktop app, its keymap and macros are compared with the latest
+[restore point](#settings) that has them (`src/lib/backup/reset.ts`, `src/lib/state/lost-keys.svelte.ts`). A card then
+asks _Was your keymap reset?_ and says what the copy has that the keyboard no longer has.
+
+- **It looks reset when** no macros are left, more than half of the keys that the user had changed are what they
+  were before that, and either there were macros or at least three keys went back. Two keys may as well have been
+  changed with another program.
+- **What the keys were before** the user changed them is known for sure after _Reset keymap_ or _Factory reset_
+  in the app, and for the NUT65 from the maker's source, except for keys with the maker's own keycodes.
+  Otherwise it is taken to be what the app saw first. Where the user had set up the keyboard before that, only
+  the loss of the macros tells.
+- **What would come back** is listed by layer. The macros are only named, as they may hold passwords.
+- **_Put it back_** writes what the user had changed, one key at a time, the macros if there are none now, and the
+  layout options. Keys that had the firmware's own keycode are left out where that is known for sure, since new
+  firmware may have another one there. A restore point of the present keeps the way back, and the keys can be
+  undone. The lighting is not touched. Nothing is ever written without the click.
+- **Cut off** by a cable, sleep, quitting or an error, it is not over: the app remembers from before the first write
+  that it has begun. The card comes back, says so, and has the keys that are still missing. The macros count as
+  missing if they were being written, whatever is there now: they may be cut short, or still marked as being written,
+  and then the firmware plays none. Restoring by hand from Settings only says that it failed, and has to be done again.
+- **_Keep it as it is_** ends the question, and that copy is not offered again. Until one of them is clicked, the card
+  comes back with the keyboard, and the copy is kept, however many newer ones there are. It goes away when
+  everything is back by hand.
+- **When the copies cannot be read,** nothing counts as seen. They are looked at again with the next change of a key,
+  or when the keyboard connects again.
+- **Once for each reset:** the web view's local storage has, for each model, a fingerprint of the keys and macros as
+  the app last saw them, so a keyboard that is as it was, or as it was kept, raises no question.
+- **A reset in the app** is expected, also when the keyboard goes away for it. Copies from before it are not offered.
+- **How sure it is:** the app cannot see that a reset happened. A copy may be up to a day older than the last edits,
+  and the card has its date. Without a copy, or the first time the app sees a keyboard, it says nothing.
+- **Another keyboard of the same model** looks the same. The app says nothing about a model any more once it has seen
+  two at once, an earlier serial number again, or the old keymap again after _Keep it as it is_. Many keyboards have no
+  serial number, and then a second one that is plugged in for the first time does raise the question. The card says so.
+- **A new serial number** is another keyboard, or an update that changed it. Nobody can tell, so nothing is offered that
+  time, even if the update did reset the keymap: the restore points still have it. From then on the app
+  goes by what it sees and the copies it makes with that number.
+
 ## Tabs
 
 ### Keymap
@@ -62,8 +103,9 @@ local storage, so whoever used the app before there was this card sees it once, 
     keyboard. When the keyboard refuses the key or was unplugged, a new hotkey is taken away again. Unsaved edits in the
     Hotkeys and Profiles tabs stay as they are.
   - Such a key shows what it does instead of "F13". Undo puts the old key back and leaves the hotkey.
-  - These keys do nothing while the app is not running, while profiles are paused, or while the app's
-    own window is in front.
+  - These keys do nothing while the app is not running, while profiles are paused, while the app's own window is in
+    front, or in a profile where [only its own hotkeys](profiles.md#only-this-profiles-hotkeys) work. The card
+    names those.
   - When all twelve are taken the tab says so. One is free again once it is off its key and its hotkey
     is removed in the Hotkeys tab.
   - A key that is tapped, held or double-tapped for different things is changed in the Hotkeys tab.
@@ -247,7 +289,8 @@ Only in the desktop app. See [profiles.md](profiles.md#hotkeys-tab).
 - **Restore points** (desktop app only): dated copies of the setup, to go back to after a mistake.
   - One is kept before a keymap reset, a factory reset and any restore, and once a day when something
     changed. If none can be kept, the app asks before going on without.
-  - The last 20 are kept, and the one that is being restored. A copy that adds nothing to the last one is
+  - The last 20 are kept, the one that is being restored, and any that a
+    [question about a reset](#after-a-firmware-update) is still open for. A copy that adds nothing to the last one is
     not kept.
   - The keymap and macros are read from the keyboard for each, as another program may have changed them.
     The NUT65 light bar's own mode and brightness are not in them, nor in backups.

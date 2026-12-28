@@ -87,6 +87,9 @@ pub struct Profile {
     pub apps: Vec<String>,
     /// Only for windows of these apps that have one of these texts in their title.
     pub title_words: Vec<String>,
+    /// The default profile's hotkeys and the text shortcuts rest while this one is in
+    /// use. Means nothing without apps.
+    pub only_own_hotkeys: bool,
     pub bindings: Vec<Binding>,
     pub lighting: Vec<Setting>,
     /// The keyboard's colour follows the screen while this profile is in use.
@@ -180,6 +183,9 @@ impl Bound {
     }
 }
 
+/// Keeps the key from every app, and that is all.
+const NOTHING: Bound = Bound::Macro(Vec::new());
+
 /// What a trigger does, by how it is pressed.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Gestures {
@@ -197,6 +203,12 @@ impl Gestures {
             When::Hold => &mut self.hold,
             When::Double => &mut self.double,
         }
+    }
+
+    /// Whether it does more than keep the key from every app.
+    fn does_something(&self) -> bool {
+        let all = [&self.press, &self.tap, &self.hold, &self.double];
+        all.into_iter().flatten().any(|bound| *bound != NOTHING)
     }
 
     fn contradict(&self) -> bool {
@@ -266,6 +278,7 @@ struct Ready {
     apps: Vec<String>,
     /// None for every window of the apps.
     words: Vec<String>,
+    only_own: bool,
     bindings: HashMap<Combo, Gestures>,
     lighting: Vec<Setting>,
     match_screen: bool,
@@ -445,6 +458,7 @@ impl Profile {
             name: self.name.clone(),
             apps: distinct(&self.apps, app_id),
             words,
+            only_own: self.only_own_hotkeys,
             bindings,
             lighting: self.lighting.clone(),
             match_screen: self.match_screen,
@@ -490,6 +504,7 @@ impl Known<'_> {
                     .cloned()
                     .ok_or_else(|| anyhow!("there is no macro called \"{value}\""))?,
             ),
+            Action::Nothing => NOTHING,
             Action::Talk => {
                 let talk = Talk::parse(value);
                 let unknown = || anyhow!("say what the key does to the microphone: push or mute");
@@ -501,6 +516,7 @@ impl Known<'_> {
 
     /// The same when no key is pressed for it.
     fn steps(&self, action: Action, value: &str) -> Result<Vec<Step>> {
+        ensure!(action != Action::Nothing, "only a key can do that");
         match self.bind(action, value)? {
             Bound::Macro(steps) => Ok(steps),
             Bound::Act(act) => Ok(vec![Step::Act(act)]),
@@ -543,24 +559,34 @@ impl Compiled {
             true => (None, None),
             false => self.matching(front),
         };
+        let default = default.filter(|_| !self.only_own(front));
         own.into_iter().chain(default)
     }
 
+    /// Whether only the hotkeys of the profile in use work, and no text shortcuts.
+    pub fn only_own(&self, front: &Front) -> bool {
+        self.matching(front).0.is_some_and(|own| own.only_own)
+    }
+
     /// The keys with hotkeys now, to light them: their colour, and whether to
-    /// keep the others dark.
+    /// keep the others dark. Those that do nothing count as others.
     pub fn hotkey_light(&self, front: &Front) -> Option<(Vec<Key>, Rgb, bool)> {
         let (own, default) = self.matching(front);
-        let used = || [own, default].into_iter().flatten();
-        let (color, only) = used()
-            .find_map(|p| p.hotkey_light)
-            .filter(|_| !self.paused)?;
-        let mut keys: Vec<Key> = used()
-            .flat_map(|p| p.bindings.keys())
+        let mut used = [own, default].into_iter().flatten();
+        let (color, only) = used.find_map(|p| p.hotkey_light)?;
+        let does_something = |combo: &&Combo| {
+            let gestures = self.binding(front, **combo);
+            gestures.is_some_and(Gestures::does_something)
+        };
+        let combos = self.active(front).flat_map(|p| p.bindings.keys());
+        let mut keys: Vec<Key> = combos
+            .filter(does_something)
             .map(|combo| combo.key)
             .collect();
         keys.sort_unstable();
         keys.dedup();
-        Some((keys, color, only))
+        // Without any, keeping the others dark would only turn the lights out.
+        (!keys.is_empty()).then_some((keys, color, only))
     }
 
     /// The lighting wanted now.
@@ -1018,6 +1044,73 @@ mod tests {
     }
 
     #[test]
+    fn a_profile_can_be_alone_with_its_hotkeys() {
+        let mut config = config();
+        config.profiles[1].only_own_hotkeys = true;
+        // Without apps it says nothing, or every app would lose the text shortcuts.
+        config.profiles[0].only_own_hotkeys = true;
+        config.profiles[0].hotkey_light = Some(HotkeyLight {
+            color: "#ff0000".into(),
+            only: true,
+        });
+        let key = |name| Key::parse(name).unwrap();
+        let compiled = config.compile().unwrap();
+        let bound = |front: &Front, text| {
+            let combo = parse_trigger(text).unwrap();
+            compiled.binding(front, combo).is_some()
+        };
+        let stay = Front {
+            pinned: Some("Code".into()),
+            ..front("firefox")
+        };
+        for front in [front("code"), stay] {
+            assert!(compiled.only_own(&front));
+            assert!(bound(&front, "Ctrl+K") && !bound(&front, "F13"));
+            let lit = compiled.hotkey_light(&front);
+            assert_eq!(lit, Some((vec![key("K")], [255, 0, 0], true)));
+            // The lighting is another matter.
+            assert_eq!(compiled.lighting(&front).len(), 2);
+        }
+        for front in [front("firefox"), Front::default()] {
+            assert!(!compiled.only_own(&front) && bound(&front, "F13"));
+        }
+
+        // One without hotkeys does not turn the whole keyboard dark.
+        config.profiles[1].bindings.clear();
+        let compiled = config.compile().unwrap();
+        assert_eq!(compiled.hotkey_light(&front("code")), None);
+    }
+
+    #[test]
+    fn a_key_can_do_nothing() {
+        let mut config = config();
+        config.profiles[1].bindings = vec![binding("F13", Action::Nothing, "")];
+        config.profiles[0].hotkey_light = Some(HotkeyLight {
+            color: "#ff0000".into(),
+            only: false,
+        });
+        let compiled = config.compile().unwrap();
+        let f13 = parse_trigger("F13").unwrap();
+        assert_eq!(
+            compiled.binding(&front("code"), f13),
+            Some(&press(Bound::Macro(vec![])))
+        );
+        let lit = |app| compiled.hotkey_light(&front(app)).unwrap().0;
+        let keys = |names: &[&str]| -> Vec<Key> {
+            names.iter().map(|name| Key::parse(name).unwrap()).collect()
+        };
+        assert_eq!(lit("code"), keys(&["K"]), "nobody has to find that one");
+        assert_eq!(lit("firefox"), keys(&["K", "F13"]));
+
+        // There has to be a key.
+        let error = config.steps(Action::Nothing, "").unwrap_err();
+        assert_eq!(error.to_string(), "only a key can do that");
+        config.rules = vec![locked(Action::Nothing, "")];
+        let error = format!("{:#}", config.compile().unwrap_err());
+        assert!(error.starts_with("automation \"") && error.ends_with("only a key can do that"));
+    }
+
+    #[test]
     fn layers_app_lighting_over_the_default() {
         let compiled = config().compile().unwrap();
         assert_eq!(
@@ -1405,6 +1498,7 @@ mod tests {
         let hi = binding("F1", Action::Macro, "hi");
         assert_eq!(config.profiles[0].bindings, [hi]);
         assert!(config.profiles[0].title_words.is_empty());
+        assert!(!config.profiles[0].only_own_hotkeys);
         assert!(config.macros.is_empty() && config.rules.is_empty());
         assert_eq!(config.tap_time, TAP_TIME);
     }
@@ -1416,5 +1510,11 @@ mod tests {
         assert!(!config.paused);
         assert_eq!(config.profiles[0], profile("Mine", &[], vec![], vec![]));
         assert_eq!(Config::default().profiles[0].name, "Default");
+
+        // As in the spec.
+        let game = r#"{ "profiles": [{ "name": "Game", "apps": ["game.exe"], "onlyOwnHotkeys": true,
+            "bindings": [{ "trigger": "LGUI", "action": "nothing", "value": "" }] }] }"#;
+        let config: Config = serde_json::from_str(game).unwrap();
+        assert!(config.compile().unwrap().only_own(&front("game")));
     }
 }

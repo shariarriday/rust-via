@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
+import { readDefaults } from '$lib/backup/reset';
 import { NUT65_DEFINITION } from '$lib/definition/builtin';
 import { resolveLayout } from '$lib/definition/layout';
 import { collectControls } from '$lib/definition/menus';
+import { KeycodeCodec } from '$lib/keycodes/codec';
 import { connectClient, nut65Keyboard, smallKeyboard } from '../../test/fixtures';
 import { readBar, readLeds } from './light-bar';
 import { GenericKeyboard } from './model';
@@ -23,6 +25,23 @@ describe('NUT65', () => {
     expect(model.led(keyAt(3, 2))).toBe(32);
     expect(model.led(keyAt(4, 14))).toBe(19);
     expect(model.point(keyAt(4, 14), layout)).toEqual({ x: 224, y: 51 });
+  });
+
+  it('knows what the firmware puts on its keys', () => {
+    const { rows, cols } = NUT65_DEFINITION.matrix;
+    const codec = new KeycodeCodec({ protocolVersion: 12 });
+    const keymap = readDefaults(model.defaultKeymap, codec, cols);
+    const names = model.defaultKeymap.flat().filter((name) => name !== '-');
+    expect(names.filter((name) => codec.format(codec.parse(name)) !== name)).toEqual([]);
+    expect(keymap.map((layer) => layer.map((row) => row.length))).toEqual(
+      Array(4).fill(Array(rows - 1).fill(cols)),
+    );
+    // Only where there is a key.
+    const known = keymap[0]!.flatMap((row, r) =>
+      row.flatMap((code, c) => (code === undefined ? [] : [`${r},${c}`])),
+    );
+    expect(known.sort()).toEqual(layout.keys.map(({ row, col }) => `${row},${col}`).sort());
+    expect(keymap[2]?.[4]?.[1]).toBe(codec.parse('KC_LALT'));
   });
 
   it('has a bar of 80 LEDs, which shared effects light in 15 groups', () => {

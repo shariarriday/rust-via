@@ -47,6 +47,8 @@ const TRIES: u32 = 30;
 /// How often to look whether a macro has ended that modifiers were let go for, and whether
 /// this app still hears the keys while one of them holds the microphone.
 const LOOK: Duration = Duration::from_millis(200);
+/// The scan code of the left Ctrl that Windows adds to AltGr. No key has it.
+const CTRL_OF_ALT_GR: u32 = 0x21D;
 
 struct Hook {
     engine: Arc<Mutex<Engine>>,
@@ -288,6 +290,10 @@ fn on_time() {
 
 /// Handles a key press. `false` lets it through.
 fn handle(info: &KBDLLHOOKSTRUCT, down: bool) -> bool {
+    if info.scanCode == CTRL_OF_ALT_GR {
+        let engine = HOOK.get().map(|hook| lock(&hook.engine));
+        return engine.is_some_and(|mut engine| engine.keeps_ctrl_of_alt_gr(down));
+    }
     let extended = match info.flags & LLKHF_EXTENDED {
         0 => 0,
         _ => 0xE000,

@@ -110,8 +110,8 @@ describe('hotkey actions', () => {
   it('leaves out what needs a key or a selection, and macros in macros', () => {
     const left = (some: typeof ACTIONS) =>
       ACTIONS.filter((action) => !some.includes(action)).map(({ value }) => value);
-    expect(left(RULE_ACTIONS)).toEqual(['remap', 'text', 'talk', 'overlay']);
-    expect(left(MACRO_ACTIONS)).toEqual(['remap', 'macro', 'play', 'talk', 'overlay']);
+    expect(left(RULE_ACTIONS)).toEqual(['remap', 'text', 'talk', 'overlay', 'nothing']);
+    expect(left(MACRO_ACTIONS)).toEqual(['remap', 'macro', 'play', 'talk', 'overlay', 'nothing']);
   });
 
   it.each([
@@ -152,6 +152,7 @@ describe('hotkey actions', () => {
     ['scene', 'next', 'Next lighting scene'],
     ['scene', 'Film night', 'Scene Film night'],
     ['overlay', '', 'Show my hotkeys'],
+    ['nothing', '', 'Nothing'],
   ] as const)('describes %s %s', (action, value, text) => {
     expect(describeBinding(binding(action, value), to)).toBe(text);
   });

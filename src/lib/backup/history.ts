@@ -14,9 +14,9 @@ export interface RestorePoint {
 export interface HistoryBackend {
   /**
    * Keeps a copy, unless nothing changed since the last one. The oldest ones go, but not
-   * `spare`, which is about to be restored.
+   * those to `spare`, which are about to be restored, or may be.
    */
-  keepRestorePoint(cause: Cause, setup: object, spare?: number): Promise<void>;
+  keepRestorePoint(cause: Cause, setup: object, spare: readonly number[]): Promise<void>;
   /** The latest first. */
   restorePoints(): Promise<RestorePoint[]>;
   /** What a copy holds: the same as a backup file. */

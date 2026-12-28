@@ -99,6 +99,8 @@
   <VolumeField bind:value {explicit} />
 {:else if action === 'overlay'}
   <span class="grow muted">On screen, for as long as the key is held.</span>
+{:else if action === 'nothing'}
+  <span class="grow muted">No app gets the key.</span>
 {:else if action === 'open'}
   <AppField
     bind:value

@@ -38,6 +38,7 @@ export function doingsOf(binding: Binding, to: References): Doing[] {
   const doings = actsOf(binding, to.macros).map(({ action, value }): Doing => {
     if (action === 'run') return { verb: 'Runs', what: value };
     if (action === 'open') return { verb: 'Opens', what: value };
+    if (action === 'nothing') return { verb: '', what: 'Does nothing, and no app gets the key' };
     const what = describeBinding({ ...binding, action, value }, to);
     return { verb: '', what: action === 'remap' ? `Acts as ${what}` : what };
   });

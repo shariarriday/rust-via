@@ -158,6 +158,7 @@ mod tests {
             vendor_id,
             product_id,
             name: String::new(),
+            serial: None,
         }
     }
 

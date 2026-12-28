@@ -3,6 +3,7 @@ import { newProfile } from '../../test/fake-native';
 import { tellKeys, worthALook, type World } from './check';
 import { listHotkeys } from './hotkeys';
 import type { Binding, Profile } from './model';
+import { aboutNothing } from './system-shortcuts';
 
 const hotkey = (trigger: string, change: Partial<Binding> = {}): Binding => ({
   trigger,
@@ -107,6 +108,44 @@ describe('what is worth a look', () => {
     expect(look({ apps: ['firefox'] })).toEqual([]);
   });
 
+  it('takes a key that does nothing at its word', () => {
+    const nothing = (trigger: string) => hotkey(trigger, { action: 'nothing', value: '' });
+    expect(look([general(nothing('F1'), nothing('Alt+F4')), code(nothing('Win+L'))])).toEqual([
+      'Win+L in Code cannot work: Windows keeps it to itself.',
+    ]);
+  });
+
+  it('expects the default hotkeys to rest where a profile is alone', () => {
+    const alone = { ...code(hotkey('F1', { value: 'mute' })), onlyOwnHotkeys: true };
+    const everywhere = [
+      hotkey('F1'),
+      hotkey('CAPS', { action: 'macro', value: '{do profile Code}' }),
+    ];
+    const look = (...own: Binding[]) => {
+      const profiles = [
+        general(...everywhere),
+        { ...alone, bindings: [...alone.bindings, ...own] },
+      ];
+      const hotkeys = listHotkeys(profiles);
+      const references = { ...world.references, profiles };
+      return worthALook(hotkeys, { ...world, references }).map(({ text }) => text);
+    };
+    // Pressing it again would end that, if it worked there.
+    expect(look()).toEqual([
+      'CAPS in Default cannot end staying with Code, where only its own hotkeys work.',
+    ]);
+    expect(look(hotkey('A', { action: 'profile', value: 'none' }))).toEqual([]);
+    expect(look(hotkey('A', { action: 'profile', value: 'Code off' }))).toEqual([]);
+    everywhere[1]!.value = '{do profile Code on}';
+    expect(look()).toEqual([]);
+    // Following the apps again rests there, too.
+    everywhere.push(hotkey('A', { action: 'profile', value: 'none' }));
+    expect(look()).toEqual([
+      'A in Default cannot end staying with Code, where only its own hotkeys work.',
+    ]);
+    expect(look(hotkey('A', { action: 'profile', value: 'none' }))).toEqual([]);
+  });
+
   it('ends with what does nothing, and leads to each', () => {
     const profiles = [
       general(
@@ -135,7 +174,7 @@ describe('keys that were pressed', () => {
     general(hotkey('F1'), hotkey('CAPS+A'), hotkey('F4', { enabled: false })),
     code(hotkey('kc_f1')),
   ]);
-  const tell = (keys: string, windows = true) => tellKeys(keys, hotkeys, windows);
+  const tell = (keys: string, windows = true) => tellKeys(keys, hotkeys, [], windows);
 
   it('are used, or free', () => {
     expect(tell('F1')).toBe('F1 does something in Default, Code.');
@@ -144,9 +183,51 @@ describe('keys that were pressed', () => {
     expect(tell('F4')).toBe('F4 is free: what is on it is turned off.');
   });
 
+  it('rest where a profile is alone', () => {
+    const alone = (name: string, ...bindings: Binding[]) =>
+      newProfile(name, { apps: [name], onlyOwnHotkeys: true, bindings });
+    const tell = (keys: string, ...profiles: Profile[]) =>
+      tellKeys(keys, listHotkeys(profiles), profiles, true);
+    const everywhere = general(hotkey('F1'));
+    expect(tell('F1', everywhere, alone('Game'))).toBe(
+      'F1 does something in Default. But not in Game, where only its own hotkeys work.',
+    );
+    expect(tell('F1', everywhere, alone('Game'), alone('Work'))).toContain(
+      'But not in Game, Work, where only their own hotkeys work.',
+    );
+    expect(tell('F1', everywhere, alone('Game', hotkey('F1')))).toBe(
+      'F1 does something in Default, Game.',
+    );
+    expect(tell('F4', everywhere, alone('Game'))).toBe('F4 is free.');
+    expect(tell('F4', alone('Game', hotkey('F4')), alone('Work'))).toBe(
+      'F4 does something in Game.',
+    );
+  });
+
   it('are not quite free when the system uses them', () => {
     expect(tell('Ctrl+C')).toBe('Ctrl+C is free. But it usually copies.');
     expect(tell('Win+L')).toBe('Win+L is free. But Windows keeps it to itself.');
     expect(tell('Win+L', false)).toBe('Win+L is free. But it usually locks the computer.');
+  });
+});
+
+describe('a key that does nothing', () => {
+  const about = (trigger: string, when: Binding['when'] = 'press', windows = true) =>
+    aboutNothing(hotkey(trigger, { action: 'nothing', when }), windows);
+
+  it('takes its shortcuts along, except those of the system', () => {
+    expect(about('lwin')).toMatch(/get their other keys alone\. But Win\+L still locks/);
+    expect(about('RGUI', 'press', false)).not.toContain('Win+L');
+    expect(about('LALT')).toContain('Ctrl+Alt+Del still works');
+    expect(about('LSFT')).not.toContain('still');
+    expect(about('LGUI')).toContain('add a hotkey that has it act as LGUI when held');
+    expect(about('LGUI', 'tap')).toBe(
+      'Its shortcuts only work with a hotkey that has it act as LGUI when held.',
+    );
+  });
+
+  it('needs no explanation when it is any other', () => {
+    expect([about('CAPS'), about('Win+D'), about('LGUI', 'double')]).toEqual([null, null, null]);
+    expect(about(' ')).toMatch(/^For the Windows key, type LGUI/);
   });
 });

@@ -263,7 +263,7 @@ mod tests {
         for playing in ["{do play Greeting}", "{do macro Hi}"] {
             assert_eq!(error(playing), "a macro cannot play another one");
         }
-        for holding in ["{do remap ESC}", "{do overlay}"] {
+        for holding in ["{do remap ESC}", "{do overlay}", "{do nothing}"] {
             assert!(error(holding).contains("only works for a key"));
         }
         assert_eq!(error("{do run }"), "the command is empty");

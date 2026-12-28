@@ -158,6 +158,9 @@ struct Leader {
 /// Starts, or does at once, what a key is bound to.
 type Does = fn(&mut Engine, Key, Option<&Bound>, Instant) -> Vec<Step>;
 
+#[cfg(any(windows, test))]
+const ALT_GR: Key = Key(0xE6);
+
 #[derive(Debug, Default)]
 pub struct Engine {
     profiles: Compiled,
@@ -177,6 +180,9 @@ pub struct Engine {
     pub typing: Typing,
     typed: Typed,
     last_word: LastWord,
+    /// See `keeps_ctrl_of_alt_gr`.
+    #[cfg(any(windows, test))]
+    kept_ctrl: bool,
 }
 
 impl Engine {
@@ -312,6 +318,11 @@ impl Engine {
         self.profiles.profile_name(&self.front)
     }
 
+    /// Whether only the hotkeys of the profile in use work, and no text shortcuts.
+    pub fn only_own(&self) -> bool {
+        self.profiles.only_own(&self.front)
+    }
+
     pub fn lighting(&self) -> Vec<Setting> {
         if self.resting {
             return Vec::new();
@@ -426,6 +437,21 @@ impl Engine {
         let own = self.handle(key, down, now);
         self.tell_microphone();
         after(missed, own, key, press)
+    }
+
+    /// Where the right Alt is AltGr, Windows sends a left Ctrl of its own ahead of it. It has
+    /// to stay away when a hotkey takes the key, or the next one comes with Ctrl.
+    #[cfg(any(windows, test))]
+    pub fn keeps_ctrl_of_alt_gr(&mut self, down: bool) -> bool {
+        if !down {
+            return std::mem::take(&mut self.kept_ctrl);
+        }
+        // A key that repeats stays what it was.
+        if !self.held.contains_key(&ALT_GR) {
+            let combo = Combo::plain(self.mods(None), ALT_GR);
+            self.kept_ctrl = self.binding(combo).is_some();
+        }
+        self.kept_ctrl
     }
 
     /// When to call `on_time`, unless another key comes first.
@@ -813,7 +839,10 @@ impl Engine {
 
     /// Lets a key be what it is, unless it completes a text shortcut.
     fn pass(&mut self, key: Key, now: Instant) -> Option<Vec<Step>> {
-        let active = !self.resting && !self.profiles.paused;
+        let active = !self.resting && !self.profiles.paused && !self.only_own();
+        if !active {
+            self.typed.forget();
+        }
         let mods = self.mods(None);
         if active && let Some(steps) = self.typed.press(key, mods, now, &self.profiles.snippets) {
             return Some(self.begin(key, Some(&Bound::Macro(steps)), now));

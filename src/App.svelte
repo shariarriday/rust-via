@@ -2,6 +2,7 @@
   import { onMount, untrack } from 'svelte';
   import AppHeader from './components/AppHeader.svelte';
   import ConnectScreen from './components/ConnectScreen.svelte';
+  import ResetCard from './components/ResetCard.svelte';
   import WelcomeCard from './components/WelcomeCard.svelte';
   import Workspace from './components/Workspace.svelte';
   import ConfirmDialog from './components/common/ConfirmDialog.svelte';
@@ -20,6 +21,7 @@
   import { ConfirmStore } from '$lib/state/confirm.svelte';
   import { KeyboardController } from '$lib/state/keyboard-controller.svelte';
   import { LegendsStore } from '$lib/state/legends.svelte';
+  import { LostKeysStore } from '$lib/state/lost-keys.svelte';
   import { PluginsStore } from '$lib/state/plugins.svelte';
   import { ProfilesStore } from '$lib/state/profiles.svelte';
   import { RestorePointsStore } from '$lib/state/restore-points.svelte';
@@ -46,8 +48,20 @@
   // Lives as long as the app, so unsaved profile edits survive switching tabs.
   const profiles = untrack(() => native && new ProfilesStore(native));
   const nativePlugins = untrack(() => native && new PluginsStore(native));
-  const restorePoints = untrack(
-    () => native && new RestorePointsStore({ controller, native }, confirm.ask),
+  const restorePoints: RestorePointsStore | null = untrack(
+    () => native && new RestorePointsStore({ controller, native }, confirm.ask, () => lostKeys),
+  );
+  const lostKeys: LostKeysStore | null = untrack(
+    () =>
+      native &&
+      restorePoints &&
+      new LostKeysStore({
+        controller,
+        native,
+        restorePoints,
+        toasts,
+        storage: browserStorage(),
+      }),
   );
   const app = untrack(
     () =>
@@ -77,6 +91,8 @@
       untrack(() => void controller.refreshMenuValues());
     }
   });
+  // A firmware update may have reset the keyboard while it was away.
+  $effect(() => void lostKeys?.follow());
   // The tray has to know, as quitting there must not lose edits without a word.
   $effect(() => {
     if (app) void native?.noteUnsaved(app.unsaved);
@@ -154,6 +170,7 @@
   <AppHeader {controller} {plugins} {toasts} {keyboards} {plugged} onchoose={choose} />
   <main>
     {#if app?.welcome}<WelcomeCard {app} />{/if}
+    {#if lostKeys?.offer}<ResetCard store={lostKeys} offer={lostKeys.offer} {controller} />{/if}
     {#snippet connectScreen()}
       <ConnectScreen
         {controller}

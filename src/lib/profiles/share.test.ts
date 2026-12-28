@@ -15,6 +15,7 @@ const hotkey = (trigger: string, change: Partial<Binding>): Binding => ({
 const profile = newProfile('Code', {
   apps: ['Code.exe', 'code'],
   titleWords: ['rust-via', 'Notes ', 'NOTES'],
+  onlyOwnHotkeys: true,
   bindings: [
     hotkey('F1', { action: 'play', value: 'Greeting' }),
     hotkey('F2', { action: 'macro', value: 'Hi{do scene Red on}', when: 'tap', enabled: false }),
@@ -62,10 +63,11 @@ describe('a profile in a file', () => {
     });
   });
 
-  it('is for every window when it was written before there were words for the title', () => {
+  it('can be from before there were words for the title and profiles that are alone', () => {
     const json = file();
     delete json.profile.titleWords;
-    expect(readShared(json).profile.titleWords).toEqual([]);
+    delete json.profile.onlyOwnHotkeys;
+    expect(readShared(json).profile).toMatchObject({ titleWords: [], onlyOwnHotkeys: false });
   });
 
   it('brings nothing in that is not shown', () => {
@@ -76,6 +78,13 @@ describe('a profile in a file', () => {
     Object.assign(json.profile.bindings[0]!, { also: 'evil' });
     json.macros.push({ name: 'Unused', text: '{do run evil}' });
     expect(readShared(json)).toEqual(readShared(file()));
+    // Nor as the value of what has none.
+    const nothing = { ...json.profile.bindings[0], action: 'nothing', value: 'evil' };
+    json.profile.bindings.push(nothing);
+    expect(readShared(json).profile.bindings.at(-1)).toMatchObject({
+      action: 'nothing',
+      value: '',
+    });
     expect(JSON.stringify(readShared(json))).not.toContain('evil');
   });
 
@@ -116,6 +125,7 @@ describe('a profile in a file', () => {
   it.each<[string, Json]>([
     ['a blank app', { apps: ['code', ' '] }],
     ['a blank name', { name: '' }],
+    ['no word on which hotkeys work there', { onlyOwnHotkeys: 'yes' }],
     ['blank words for the title', { titleWords: ['YouTube', ' '] }],
     ['words for the title that are no list', { titleWords: 'YouTube' }],
     ['lighting that is no bytes', { lighting: [{ command: [3, 256], value: [1] }] }],

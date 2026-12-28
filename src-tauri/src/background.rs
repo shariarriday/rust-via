@@ -51,6 +51,8 @@ pub struct Status {
     pub profile: Option<String>,
     /// The user chose to stay with this profile, whatever app is in front.
     pub pinned: bool,
+    /// Only the hotkeys of that profile work, and no text shortcuts.
+    pub only_own_hotkeys: bool,
     /// The lighting scene shown.
     pub scene: Option<String>,
     /// The keyboard's colour is following the screen.
@@ -328,12 +330,13 @@ impl Background {
                 due.into_iter().for_each(|task| self.worker.send(task));
             }
 
-            let (profile, pinned, scene, mut wanted, marks, following) = {
+            let (profile, pinned, only_own, scene, mut wanted, marks, following) = {
                 let mut engine = lock(&self.engine);
                 engine.set_resting(resting);
                 (
                     engine.profile_name().map(str::to_owned),
                     engine.pinned().is_some(),
+                    engine.only_own(),
                     engine.scene().map(str::to_owned),
                     engine.lighting(),
                     engine.hotkey_light(),
@@ -385,6 +388,7 @@ impl Background {
             self.update_status(|status| {
                 status.resting = resting;
                 (status.profile, status.pinned) = (profile, pinned);
+                status.only_own_hotkeys = only_own;
                 status.scene = scene;
                 status.screen = following.is_some() && screen.problem.is_none();
                 // Read here, so a notice dismissed meanwhile does not come back.

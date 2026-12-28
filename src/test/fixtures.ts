@@ -1,6 +1,8 @@
 import { NUT65_DEFINITION } from '$lib/definition/builtin';
+import { modelOf } from '$lib/device/models';
 import { SimulatedKeyboard, type SimulatedKeyboardOptions } from '$lib/device/simulated-keyboard';
 import { CommandChannel } from '$lib/hid/command-channel';
+import { KeycodeCodec } from '$lib/keycodes/codec';
 import type { Legends } from '$lib/keycodes/legends';
 import { ViaClient } from '$lib/via/client';
 
@@ -43,6 +45,25 @@ export function nut65Keyboard(options: Partial<SimulatedKeyboardOptions> = {}): 
     customValues: { '3,1': [128], '3,2': [1], '3,3': [100], '3,4': [10, 200] },
     ...options,
   });
+}
+
+/**
+ * A NUT65 as its firmware leaves it: with the maker's keymap and no macros. Newer firmware may
+ * have `changed` some keys of the first layer, counted row by row.
+ */
+export function freshNut65(changed: Record<number, string> = {}): SimulatedKeyboard {
+  const { vendorId, productId, matrix } = NUT65_DEFINITION;
+  const codec = new KeycodeCodec({ protocolVersion: 12 });
+  const code = (name = '-') => (name === '-' ? 0 : codec.parse(name));
+  const defaultKeymap = modelOf(vendorId, productId).defaultKeymap.map((names, layer) =>
+    Array.from({ length: matrix.rows }, (_, row) =>
+      Array.from({ length: matrix.cols }, (_, col) => {
+        const at = row * matrix.cols + col;
+        return code((layer === 0 && changed[at]) || names[at]);
+      }),
+    ),
+  );
+  return nut65Keyboard({ defaultKeymap, allowEepromReset: true });
 }
 
 /** In-memory `Storage` implementation. */

@@ -4,7 +4,8 @@
   import type { LayoutKey } from '$lib/definition/types';
   import type { KeycodeCodec } from '$lib/keycodes/codec';
   import { computerKey, freeKey, hotkeysOn } from '$lib/profiles/computer-keys';
-  import { describeHotkeys } from '$lib/profiles/hotkeys';
+  import { tellAlone } from '$lib/profiles/check';
+  import { aloneIn, describeHotkeys } from '$lib/profiles/hotkeys';
   import type { Binding } from '$lib/profiles/model';
   import type { KeyboardController } from '$lib/state/keyboard-controller.svelte';
   import type { PluginsStore } from '$lib/state/plugins.svelte';
@@ -39,6 +40,8 @@
   );
   const hotkeys = $derived(own ? hotkeysOn(own, store.profiles) : []);
   const several = $derived(hotkeys.length > 1 || hotkeys.some(({ when }) => when !== 'press'));
+  /** It is a hotkey of the profile for every app. */
+  const alone = $derived(aloneIn(store.profiles));
 
   function codeAt({ row, col }: Pick<LayoutKey, 'row' | 'col'>, on = layer): number {
     return controller.keymap[on]?.[row]?.[col] ?? 0;
@@ -108,6 +111,7 @@
     <p class="muted">
       The key sends {draft.trigger}, and this app does the rest. So it does nothing while the app is
       not running, while profiles are paused, or while this window is in front.
+      {#if alone.length}It also does nothing in {tellAlone(alone)}.{/if}
     </p>
   {:else if several}
     <p class="muted">

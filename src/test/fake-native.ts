@@ -39,6 +39,7 @@ export const newProfile = (name: string, change: Partial<Profile> = {}): Profile
   name,
   apps: [],
   titleWords: [],
+  onlyOwnHotkeys: false,
   bindings: [],
   lighting: [],
   matchScreen: false,
@@ -81,6 +82,7 @@ export class FakeNative extends DemoPlugins implements Native {
     app: 'Code.exe',
     profile: 'Default',
     pinned: false,
+    onlyOwnHotkeys: false,
     scene: null,
     recentApps: ['Code.exe', 'firefox'],
     notice: null,
@@ -138,9 +140,13 @@ export class FakeNative extends DemoPlugins implements Native {
   readonly history: (RestorePoint & { readonly setup: unknown })[] = [];
 
   /** Plugs a keyboard in. The first one is used until another is chosen. */
-  plug(keyboard: SimulatedKeyboard, name = keyboard.productName): NativeKeyboardInfo {
+  plug(
+    keyboard: SimulatedKeyboard,
+    name = keyboard.productName,
+    serial: string | null = null,
+  ): NativeKeyboardInfo {
     const { vendorId, productId } = keyboard;
-    const info = { path: `fake:${vendorId}:${productId}`, vendorId, productId, name };
+    const info = { path: `fake:${vendorId}:${productId}`, vendorId, productId, name, serial };
     const plugged = { info, keyboard };
     void keyboard.open();
     this.plugged.push(plugged);

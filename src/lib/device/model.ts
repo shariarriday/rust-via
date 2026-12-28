@@ -39,6 +39,8 @@ export abstract class KeyboardModel {
   readonly layerNames: readonly string[] = [];
   /** Layers that are typed on while no layer key is held: one for each system, on some. */
   readonly baseLayers: readonly number[] = [0];
+  /** What the firmware puts on the keys of each layer, row by row; `-` where it is unknown. */
+  readonly defaultKeymap: readonly (readonly string[])[] = [];
 
   /** Where matrix effects place a key's LED. */
   abstract point(key: LayoutKey, layout: ResolvedLayout): Point;

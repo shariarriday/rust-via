@@ -42,6 +42,10 @@ definition. It is not affiliated with the VIA project.
   again for its next window; a single window is minimised.
 - **Keyboard layouts:** switch to one with a key, or automatically for an app. Typed in the wrong one? Another key
   types the last word again in the right one: `ghbdtn` becomes `привет`. The word is kept in memory only.
+- **Out of the way:** in a game or a remote desktop, let only that profile's hotkeys work, or have a key such as the
+  Windows key do nothing.
+- **Notices a reset:** when an update of the firmware has cleared your keymap, the app offers your latest copy, and
+  writes only after a click.
 - **Push to talk:** hold a key to talk, or to mute yourself for a cough. Automations can act when a call begins
   or ends, such as keeping the computer awake.
 - **Volume of one app:** a hotkey can turn just the app in front up or down.
@@ -112,6 +116,7 @@ _double-tapped_: Caps Lock can be Esc when tapped and Ctrl when held. The action
 | Stay with a profile     | A profile to keep, whatever app is in front; press again to let go                                                               | `Games`             |
 | Show a lighting scene   | A saved look, or the next one; press again to end it                                                                             | `Film night`        |
 | Show my hotkeys         | Shows them on the screen for as long as the key is held                                                                          |                     |
+| Do nothing              | Keeps the key from every app                                                                                                     |                     |
 
 Macro syntax: plain text is typed, `{KC_ENT}` taps a key, `{KC_LCTL,KC_C}` presses a chord,
 `{+KC_LSFT}` and `{-KC_LSFT}` hold and release a key, and `{250}` waits 250 ms. `{date}`, `{time}`

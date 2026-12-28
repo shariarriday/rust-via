@@ -95,8 +95,8 @@ impl History {
     }
 
     /// Keeps a copy, unless the last one holds everything in it already. The oldest ones
-    /// go, but not `spare`, which is about to be restored.
-    pub fn keep(&self, cause: Cause, setup: &Value, spare: Option<u64>) -> Result<()> {
+    /// go, but not those to `spare`, which are about to be restored, or may be.
+    pub fn keep(&self, cause: Cause, setup: &Value, spare: &[u64]) -> Result<()> {
         ensure!(setup.is_object(), "this is not a copy of a setup");
         let _adding = lock(&self.adding);
         let entries = self.entries()?;
@@ -112,7 +112,7 @@ impl History {
         };
         store::save(&self.path(entry), setup)?;
         let old = entries.into_iter().skip(KEEP - 1);
-        for old in old.filter(|old| Some(old.id) != spare) {
+        for old in old.filter(|old| !spare.contains(&old.id)) {
             // One that cannot be removed now is tried again with the next copy.
             let _ = fs::remove_file(self.path(old));
         }
@@ -212,9 +212,9 @@ mod tests {
         let history = Temporary::new("keeps");
         assert_eq!(history.list().unwrap(), []);
         let setup = json!({ "name": "NUT65", "layers": [["KC_A"]], "desktop": { "a": 1 } });
-        history.keep(Cause::Daily, &setup, None).unwrap();
+        history.keep(Cause::Daily, &setup, &[]).unwrap();
         history
-            .keep(Cause::FactoryReset, &json!({ "desktop": { "a": 2 } }), None)
+            .keep(Cause::FactoryReset, &json!({ "desktop": { "a": 2 } }), &[])
             .unwrap();
         let points = history.list().unwrap();
         assert_eq!(points[0].cause, Cause::FactoryReset);
@@ -222,11 +222,7 @@ mod tests {
         assert_eq!(points[1].cause, Cause::Daily);
         assert_eq!(points[1].keyboard.as_deref(), Some("NUT65"));
         assert_eq!(history.read(points[1].id).unwrap(), setup);
-        assert!(
-            history
-                .keep(Cause::Daily, &json!("no setup"), None)
-                .is_err()
-        );
+        assert!(history.keep(Cause::Daily, &json!("no setup"), &[]).is_err());
     }
 
     #[test]
@@ -234,13 +230,13 @@ mod tests {
         let history = Temporary::new("skips");
         let full = json!({ "layers": [["KC_A"]], "desktop": { "a": 1 } });
         for setup in [&full, &full, &json!({ "desktop": { "a": 1 } })] {
-            history.keep(Cause::Daily, setup, None).unwrap();
+            history.keep(Cause::Daily, setup, &[]).unwrap();
         }
         assert_eq!(history.ids().len(), 1);
         let changed = json!({ "layers": [["KC_B"]], "desktop": { "a": 1 } });
-        history.keep(Cause::Daily, &changed, None).unwrap();
+        history.keep(Cause::Daily, &changed, &[]).unwrap();
         // Only the last one counts: going back and forth is a change each time.
-        history.keep(Cause::Daily, &full, None).unwrap();
+        history.keep(Cause::Daily, &full, &[]).unwrap();
         assert_eq!(history.ids().len(), 3);
     }
 
@@ -259,7 +255,7 @@ mod tests {
         }
         for n in 0..KEEP + 3 {
             history
-                .keep(Cause::Restore, &json!({ "n": n }), None)
+                .keep(Cause::Restore, &json!({ "n": n }), &[])
                 .unwrap();
         }
         let ids = history.ids();
@@ -274,18 +270,21 @@ mod tests {
     fn spares_the_copy_that_is_about_to_be_restored() {
         let history = Temporary::new("spares");
         for n in 0..KEEP {
-            history
-                .keep(Cause::Daily, &json!({ "n": n }), None)
-                .unwrap();
+            history.keep(Cause::Daily, &json!({ "n": n }), &[]).unwrap();
         }
         let oldest = history.ids()[KEEP - 1];
-        history
-            .keep(Cause::Restore, &json!({ "n": "now" }), Some(oldest))
-            .unwrap();
+        // However many come after it, and whatever else is spared.
+        for n in 0..KEEP + 3 {
+            let spare = [oldest, 7];
+            history
+                .keep(Cause::Restore, &json!({ "later": n }), &spare)
+                .unwrap();
+        }
         assert_eq!(history.read(oldest).unwrap(), json!({ "n": 0 }));
+        assert_eq!(history.ids().len(), KEEP + 1);
         // It goes with the next one.
         history
-            .keep(Cause::Daily, &json!({ "n": "later" }), None)
+            .keep(Cause::Daily, &json!({ "n": "later" }), &[])
             .unwrap();
         assert_eq!(history.ids().len(), KEEP);
         assert!(history.read(oldest).is_err());
@@ -300,7 +299,7 @@ mod tests {
         };
         store::save(&history.path(ahead), &json!({ "n": 1 })).unwrap();
         history
-            .keep(Cause::Restore, &json!({ "n": 2 }), None)
+            .keep(Cause::Restore, &json!({ "n": 2 }), &[])
             .unwrap();
         assert_eq!(history.ids(), [ahead.id + 1, ahead.id]);
     }
@@ -330,9 +329,7 @@ mod tests {
     #[test]
     fn leaves_out_files_it_cannot_read() {
         let history = Temporary::new("broken");
-        history
-            .keep(Cause::Daily, &json!({ "n": 1 }), None)
-            .unwrap();
+        history.keep(Cause::Daily, &json!({ "n": 1 }), &[]).unwrap();
         fs::write(history.dir.join("5-daily.json"), "{").unwrap();
         assert_eq!(history.ids().len(), 1);
         assert!(history.read(5).is_err());
@@ -343,9 +340,7 @@ mod tests {
     #[test]
     fn does_not_follow_a_link_out_of_the_folder() {
         let history = Temporary::new("link");
-        history
-            .keep(Cause::Daily, &json!({ "n": 1 }), None)
-            .unwrap();
+        history.keep(Cause::Daily, &json!({ "n": 1 }), &[]).unwrap();
         let outside = history.dir.with_extension("json");
         fs::write(&outside, r#"{ "secret": 1 }"#).unwrap();
         std::os::unix::fs::symlink(&outside, history.dir.join("7-daily.json")).unwrap();

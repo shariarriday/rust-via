@@ -100,6 +100,15 @@ impl Desk {
         }
     }
 
+    /// AltGr as Windows tells it: with a Ctrl ahead of it.
+    fn alt_gr(&mut self, down: bool) {
+        if !self.engine.keeps_ctrl_of_alt_gr(down) {
+            let press = if down { Press::Down } else { Press::Up };
+            self.arrive(Key::parse("LCTL").unwrap(), press);
+        }
+        self.key("RALT", down);
+    }
+
     fn carry_out(&mut self, steps: Vec<Step>) {
         for step in steps {
             match step {
@@ -274,6 +283,65 @@ fn win_and_alt_never_open_a_menu() {
     assert_eq!(desk.play("LALT-"), "");
     assert_eq!(desk.play("LGUI+ LGUI-"), "menu", "by itself it does");
     assert!(desk.is_clean());
+}
+
+#[test]
+fn a_key_that_does_nothing_is_gone_for_every_app() {
+    let nothing = |trigger, when| (trigger, when, Action::Nothing, "");
+    let mut desk = Desk::new(&[
+        nothing("LGUI", PRESS),
+        nothing("CAPS", PRESS),
+        nothing("Alt+F4", PRESS),
+        nothing("RALT", PRESS),
+        ("Win+F1", PRESS, Action::Run, "calc"),
+    ]);
+    assert_eq!(desk.play("LGUI+ 500 LGUI+ LGUI- CAPS RALT"), "", "no menu");
+    // Other keys come as if it were not held, and hotkeys with it do not work.
+    assert_eq!(desk.play("LGUI+ E F1 LGUI- RGUI+ F1 RGUI-"), "E F1 calc");
+    // The Alt that is held for one stays, and opens no menu either.
+    assert_eq!(desk.play("LALT+ F4 TAB LALT-"), "Alt+TAB");
+    assert_eq!(desk.play("LALT+ F4 LALT-"), "");
+    assert!(desk.is_clean());
+
+    // No Start menu, but the shortcuts of the Windows key: held, it is itself.
+    let mut desk = Desk::new(&[
+        nothing("LGUI", When::Tap),
+        ("LGUI", When::Hold, Action::Remap, "LGUI"),
+    ]);
+    assert_eq!(
+        desk.play("LGUI LGUI+ E LGUI- LGUI+ 300 D LGUI-"),
+        "Win+E Win+D"
+    );
+    assert!(desk.is_clean());
+
+    // Caps Lock that is only there to be held for others.
+    let mut desk = Desk::new(&[nothing("CAPS", When::Tap), CAPS_T]);
+    assert_eq!(desk.play("CAPS CAPS+ 300 T CAPS- CAPS+ 300 CAPS-"), "calc");
+    assert!(desk.is_clean());
+}
+
+#[test]
+fn alt_gr_leaves_no_ctrl_behind_when_it_does_nothing() {
+    let mut desk = Desk::new(&[("RALT", PRESS, Action::Nothing, "")]);
+    desk.alt_gr(true);
+    desk.alt_gr(true);
+    assert_eq!(desk.play("Q"), "Q");
+    // It ends as it began, whatever changes meanwhile.
+    desk.engine.set_resting(true);
+    desk.alt_gr(true);
+    desk.alt_gr(false);
+    assert!(desk.is_clean());
+
+    // Otherwise it is AltGr.
+    for _ in 0..2 {
+        desk.alt_gr(true);
+        assert_eq!(desk.play("Q"), "Ctrl+Alt+Q");
+        desk.engine.set_resting(false);
+        desk.alt_gr(true);
+        desk.alt_gr(false);
+        assert!(desk.is_clean());
+        desk = Desk::new(&[("LALT", PRESS, Action::Nothing, "")]);
+    }
 }
 
 const CAPS_T: (&str, When, Action, &str) = ("CAPS+T", PRESS, Action::Run, "calc");
@@ -698,6 +766,51 @@ fn no_word_is_kept_without_a_hotkey_for_it() {
     assert_eq!(desk.last_word(), "SCLN M A I");
     desk.play("L");
     assert_eq!(desk.last_word(), "");
+}
+
+#[test]
+fn the_default_hotkeys_rest_where_a_profile_wants_to_be_alone() {
+    let mut config = config(&[CAPS_T, SPACE_J, ("CAPS", When::Tap, Action::Remap, "ESC")]);
+    config.snippets = vec![Snippet {
+        typed: ";hi".into(),
+        text: "Hello".into(),
+        enabled: true,
+    }];
+    config.profiles.push(Profile {
+        name: "Game".into(),
+        apps: vec!["game".into()],
+        only_own_hotkeys: true,
+        bindings: vec![Binding {
+            trigger: "F1".into(),
+            action: Action::Run,
+            value: "map".into(),
+            when: PRESS,
+            enabled: true,
+        }],
+        ..Profile::default()
+    });
+    let mut desk = Desk::with(&config);
+    let typed = "CAPS CAPS+ 300 T CAPS- SCLN H I F1";
+    let shortcut = "SCLN H BSPC BSPC 'Hello' F1";
+    assert_eq!(desk.play(typed), format!("ESC calc {shortcut}"));
+    desk.engine.set_app(Some("Game.exe".into()));
+    // At once, too: Caps Lock and Space wait for nothing there.
+    assert_eq!(desk.play("SPC+"), "SPC");
+    assert_eq!(desk.play("SPC-"), "");
+    assert_eq!(desk.play(typed), "CAPS CAPS T SCLN H I map");
+    // What was typed there does not begin a text shortcut elsewhere.
+    desk.play("SCLN H");
+    desk.engine.pin(Some("Default".into()));
+    assert_eq!(desk.play("I"), "I");
+    assert_eq!(desk.play("CAPS"), "ESC", "the user stays with the default");
+
+    // A key held meanwhile ends what it began.
+    desk.engine.pin(None);
+    desk.engine.set_app(None);
+    desk.play("CAPS+ 300 T+");
+    desk.engine.set_app(Some("game".into()));
+    assert_eq!(desk.play("T- CAPS- T"), "T");
+    assert!(desk.is_clean());
 }
 
 #[test]

@@ -47,6 +47,8 @@ pub struct DeviceInfo {
     pub vendor_id: u16,
     pub product_id: u16,
     pub name: String,
+    /// Tells two of one model apart. Most keyboards have none.
+    pub serial: Option<String>,
 }
 
 /// Anything that answers VIA commands. Lets the engine run against a fake in tests.
@@ -65,8 +67,13 @@ pub fn list(api: &mut HidApi) -> Result<Vec<DeviceInfo>> {
             vendor_id: d.vendor_id(),
             product_id: d.product_id(),
             name: d.product_string().unwrap_or("VIA keyboard").to_owned(),
+            serial: d.serial_number().map(str::trim).and_then(non_empty),
         })
         .collect())
+}
+
+fn non_empty(text: &str) -> Option<String> {
+    (!text.is_empty()).then(|| text.to_owned())
 }
 
 /// An open VIA keyboard.
@@ -571,6 +578,7 @@ mod tests {
             vendor_id: 1,
             product_id,
             name: String::new(),
+            serial: None,
         }
     }
 

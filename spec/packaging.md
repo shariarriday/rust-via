@@ -117,6 +117,7 @@ The packages also recommend, and work without:
 | Added definitions | The web view's local storage                                               | same                                        |
 | First start seen  | The web view's local storage                                               | same                                        |
 | US legends chosen | The web view's local storage                                               | same                                        |
+| Keyboards seen    | The web view's local storage: first keymap, serial number, fingerprint     | same                                        |
 | Start at login    | Registry run key, from the autostart plugin                                | `~/.config/autostart/` entry                |
 
 Nothing here leaves the computer. Profiles and restore points are plain JSON and hold everything typed

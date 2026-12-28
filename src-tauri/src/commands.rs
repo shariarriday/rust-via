@@ -290,9 +290,9 @@ pub fn keep_restore_point(
     history: State<History>,
     cause: Cause,
     setup: Value,
-    spare: Option<u64>,
+    spare: Vec<u64>,
 ) -> Answer<()> {
-    answer(history.keep(cause, &setup, spare))
+    answer(history.keep(cause, &setup, &spare))
 }
 
 /// The copies, the latest first.

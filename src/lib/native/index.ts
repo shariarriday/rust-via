@@ -16,6 +16,8 @@ export interface NativeKeyboardInfo {
   readonly vendorId: number;
   readonly productId: number;
   readonly name: string;
+  /** Tells two of one model apart, where the maker gave it one. */
+  readonly serial?: string | null;
 }
 
 /** Why the desktop app uses no keyboard, although one may be plugged in. */

@@ -62,6 +62,18 @@ describe('ComputerKeyCard', () => {
     );
   });
 
+  it('says where it rests', async () => {
+    const { profiles } = await setup();
+    await fireEvent.click(screen.getByTestId('key-0-1'));
+    await fireEvent.click(begin());
+    expect(card().queryByText(/It also does nothing in/)).not.toBeInTheDocument();
+    profiles.addProfile('game.exe');
+    profiles.current!.onlyOwnHotkeys = true;
+    expect(
+      await card().findByText(/It also does nothing in game, where only its own hotkeys work/),
+    ).toBeInTheDocument();
+  });
+
   it('offers everything a hotkey can do', async () => {
     const { saved } = await setup();
     await fireEvent.click(screen.getByTestId('key-0-1'));

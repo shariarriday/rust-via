@@ -11,6 +11,12 @@ const CHECK_MS = 15_000;
 /** How long to wait for that. Some desktops never tell when this window is in front. */
 const PATIENCE_MS = 30 * 60_000;
 
+/** Who has to know about resets, and may still put a copy back. */
+interface Watcher {
+  readonly needed: readonly number[];
+  around(cause: Cause, change: () => Promise<void>): Promise<void>;
+}
+
 /** Dated copies of the whole setup, and when they are made. */
 export class RestorePointsStore {
   points = $state.raw<readonly RestorePoint[]>([]);
@@ -25,6 +31,7 @@ export class RestorePointsStore {
   constructor(
     private readonly places: { controller: KeyboardController; native: Native },
     private readonly ask: ConfirmStore['ask'],
+    private readonly watcher: () => Watcher | null = () => null,
   ) {}
 
   refresh(): Promise<void> {
@@ -43,7 +50,9 @@ export class RestorePointsStore {
    */
   before(cause: Cause, change: () => Promise<void>, spare?: number): Promise<void> {
     return this.inTurn(async () => {
-      if ((await this.kept(cause, spare)) || (await this.askWithout())) await change();
+      if ((await this.kept(cause, spare)) || (await this.askWithout())) {
+        await (this.watcher()?.around(cause, change) ?? change());
+      }
     });
   }
 
@@ -101,7 +110,8 @@ export class RestorePointsStore {
   }
 
   private async keep(cause: Cause, setup: Setup, spare?: number): Promise<void> {
-    await this.places.native.keepRestorePoint(cause, setup, spare);
+    const needed = this.watcher()?.needed ?? [];
+    await this.places.native.keepRestorePoint(cause, setup, spare ? [spare, ...needed] : needed);
     this.points = await this.places.native.restorePoints();
   }
 

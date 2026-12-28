@@ -11,7 +11,8 @@
   import RulesCard from './RulesCard.svelte';
   import SnippetList from './SnippetList.svelte';
   import WorthALook from './WorthALook.svelte';
-  import { isOn, listHotkeys, type Hotkey } from '$lib/profiles/hotkeys';
+  import { tellAlone } from '$lib/profiles/check';
+  import { aloneIn, isOn, listHotkeys, type Hotkey } from '$lib/profiles/hotkeys';
   import type { AppStore } from '$lib/state/app.svelte';
   import type { ConfirmStore } from '$lib/state/confirm.svelte';
   import type { KeyboardController } from '$lib/state/keyboard-controller.svelte';
@@ -37,6 +38,7 @@
   let target = $state(0);
   const hotkeys = $derived(listHotkeys(store.profiles));
   const references = $derived(store.references(plugins.plugins));
+  const alone = $derived(aloneIn(store.profiles));
 
   onMount(() => void store.loadComputer());
 
@@ -60,11 +62,12 @@
   <section class="card" aria-label="Hotkeys" bind:this={card}>
     <div class="card-head">
       <h2><Icon name="hotkeys" /> Hotkeys</h2>
-      <KeyFinder bind:words={filter} bind:keys {hotkeys} />
+      <KeyFinder bind:words={filter} bind:keys {hotkeys} profiles={store.profiles} />
       <p>
         Every hotkey of every profile. They work in the background, and rest while this window is in
         front. On Windows they work on any keyboard, on Linux on the VIA keyboard while it is on its
         cable.
+        {#if alone.length}Those for every app also rest in {tellAlone(alone)}.{/if}
       </p>
     </div>
     <Problems {store} />
@@ -160,12 +163,13 @@
       <p>
         Type a few characters in any app, and something longer takes their place. To notice them,
         the last 32 characters are remembered while there are shortcuts, in memory only.
+        {#if alone.length}They rest in {tellAlone(alone)}.{/if}
       </p>
     </div>
     <SnippetList {store} />
   </section>
 
-  <SaveBar {store} {toasts} what="hotkeys" />
+  <SaveBar {store} {toasts} />
 {:else}
   <p class="muted">Loading hotkeys…</p>
 {/if}

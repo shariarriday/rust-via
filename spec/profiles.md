@@ -62,7 +62,13 @@ run in the Rust core, in the background, while the window is closed.
       ],
       "matchScreen": false
     },
-    { "name": "Videos", "apps": ["chrome.exe", "firefox"], "titleWords": ["YouTube"] }
+    { "name": "Videos", "apps": ["chrome.exe", "firefox"], "titleWords": ["YouTube"] },
+    {
+      "name": "Game",
+      "apps": ["game.exe"],
+      "onlyOwnHotkeys": true,
+      "bindings": [{ "trigger": "LGUI", "action": "nothing", "value": "" }]
+    }
   ],
   "macros": [
     { "name": "Greeting", "text": "Kind regards{KC_ENT}" },
@@ -88,22 +94,23 @@ run in the Rust core, in the background, while the window is closed.
 }
 ```
 
-| Field                    | Meaning                                                                                                                                                                     |
-| ------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `paused`                 | Turns every profile off without forgetting them. Changed only by _Pause_, never by a save.                                                                                  |
-| `profiles[].name`        | Shown in the UI and in the status                                                                                                                                           |
-| `profiles[].apps`        | Program names it is for. An app [chosen by its name](#opening-apps) is kept as its program. Empty means the default profile                                                 |
-| `profiles[].titleWords`  | Only for windows of these apps with one of these texts [in the title](#windows-with-some-title-only). Empty means every window                                              |
-| `profiles[].bindings`    | Key bindings; see below                                                                                                                                                     |
-| `profiles[].lighting`    | VIA custom values to set while the profile is in use: `command` is `[channel, id]`, `value` is 1–29 bytes                                                                   |
-| `profiles[].matchScreen` | The keyboard's colour follows the screen while the profile is in use; see [screen-colour.md](screen-colour.md)                                                              |
-| `profiles[].hotkeyLight` | Lights the keys that have hotkeys in this colour, with `only` keeping the others dark; `null` for not. Needs the [firmware extension](via-protocol.md#lighting-single-keys) |
-| `tapTime`                | Milliseconds that tell a tap from a hold, and two taps from a double one: 50–1000, usually 200                                                                              |
-| `macros`                 | The macro library: macros that any profile can play by name                                                                                                                 |
-| `snippets`               | [Text shortcuts](#text-shortcuts): `typed` becomes `text`. `enabled` may be left out for one that is on                                                                     |
-| `scenes`                 | [Lighting scenes](#lighting-scenes): lighting with a name, in the form of `profiles[].lighting`                                                                             |
-| `rules`                  | [Automations](#automations): `trigger` says when, `action` and `value` what. `enabled` may be left out for one that is on                                                   |
-| `screen`                 | How profiles that match the screen follow it; see [screen-colour.md](screen-colour.md)                                                                                      |
+| Field                       | Meaning                                                                                                                                                                     |
+| --------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `paused`                    | Turns every profile off without forgetting them. Changed only by _Pause_, never by a save.                                                                                  |
+| `profiles[].name`           | Shown in the UI and in the status                                                                                                                                           |
+| `profiles[].apps`           | Program names it is for. An app [chosen by its name](#opening-apps) is kept as its program. Empty means the default profile                                                 |
+| `profiles[].titleWords`     | Only for windows of these apps with one of these texts [in the title](#windows-with-some-title-only). Empty means every window                                              |
+| `profiles[].onlyOwnHotkeys` | While the profile is in use, [no other hotkeys work](#only-this-profiles-hotkeys)                                                                                           |
+| `profiles[].bindings`       | Key bindings; see below                                                                                                                                                     |
+| `profiles[].lighting`       | VIA custom values to set while the profile is in use: `command` is `[channel, id]`, `value` is 1–29 bytes                                                                   |
+| `profiles[].matchScreen`    | The keyboard's colour follows the screen while the profile is in use; see [screen-colour.md](screen-colour.md)                                                              |
+| `profiles[].hotkeyLight`    | Lights the keys that have hotkeys in this colour, with `only` keeping the others dark; `null` for not. Needs the [firmware extension](via-protocol.md#lighting-single-keys) |
+| `tapTime`                   | Milliseconds that tell a tap from a hold, and two taps from a double one: 50–1000, usually 200                                                                              |
+| `macros`                    | The macro library: macros that any profile can play by name                                                                                                                 |
+| `snippets`                  | [Text shortcuts](#text-shortcuts): `typed` becomes `text`. `enabled` may be left out for one that is on                                                                     |
+| `scenes`                    | [Lighting scenes](#lighting-scenes): lighting with a name, in the form of `profiles[].lighting`                                                                             |
+| `rules`                     | [Automations](#automations): `trigger` says when, `action` and `value` what. `enabled` may be left out for one that is on                                                   |
+| `screen`                    | How profiles that match the screen follow it; see [screen-colour.md](screen-colour.md)                                                                                      |
 
 Missing fields take their defaults, so a hand-written file can be short.
 
@@ -146,7 +153,8 @@ Missing fields take their defaults, so a hand-written file can be short.
 
 - **Which profiles apply:** the default profile (the one without apps) always applies. The profile
   listing the app in front adds to it:
-  - **bindings:** the app profile's binding for a trigger wins; otherwise the default's applies;
+  - **bindings:** the app profile's binding for a trigger wins; otherwise the default's applies, unless
+    the app profile wants [only its own](#only-this-profiles-hotkeys);
   - **lighting:** the default's settings, with each setting the app profile also lists replaced
     by the app profile's value.
 - **Uniqueness:** at most one profile may have no apps, and an app may appear in only one profile, or in
@@ -179,6 +187,26 @@ A profile can be for one website or project: `chrome.exe` with `YouTube`, or `Co
   only the last one is kept on KDE, and each window's on wlroots, and none is looked at.
 - **Where titles cannot be known,** the Profiles tab says so as soon as one mattered, and the profile for the
   whole app applies.
+
+### Only this profile's hotkeys
+
+In a game or a remote desktop, the user's own Caps Lock tricks and text shortcuts are in the way. A profile for
+apps can have `onlyOwnHotkeys`, in the UI _Only this profile's hotkeys_:
+
+- **What rests** while it is in use: the hotkeys of the default profile, also where they have a key wait for a
+  tap, a hold or another key, and every text shortcut. What was typed there does not begin one elsewhere.
+- **What goes on:** the profile's own hotkeys; automations, which do not come from a key; and ignoring
+  double presses, which is about the keyboard.
+- **Lighting is a separate matter:** the default profile's still applies, as in any app, and the UI says so. Whoever
+  wants another one gives the profile its own. Only [keys with hotkeys](via-protocol.md#lighting-single-keys)
+  are lit differently: those that rest are not lit. When no key is left to light, the others are not kept dark.
+- **A profile for some windows** decides for itself, as only one profile and the default are in use.
+- **Staying with** such a profile has the others rest in every app, also the one that began it.
+  [Worth a look](#hotkeys-tab) names a hotkey of the default profile that could not end it again.
+- **In the default profile** it means nothing, and the editor does not offer it. In a file it does no harm.
+- **It promises nothing about anti-cheat software.** The key hook on Windows stays installed, and on Linux the
+  keyboard stays taken over: keys pass through the app, which only does nothing with them. The same goes for
+  [pausing](#pausing). Only quitting takes it away.
 
 ### Resting
 
@@ -299,6 +327,7 @@ A trigger is a key, optionally with modifiers: `CAPS`, `F13`, `Ctrl+Shift+F1`, `
 | `profile`  | The name of a profile and [which way](#on-off-or-the-other-way), or `none`                                                                                      | Stays with that profile until pressed again                                                                                                                                      |
 | `overlay`  | None                                                                                                                                                            | Shows the [overlay](#overlay) while the key is held                                                                                                                              |
 | `talk`     | `push` or `mute`                                                                                                                                                | Turns the microphone on, or mutes it, [while the key is held](#push-to-talk)                                                                                                     |
+| `nothing`  | None                                                                                                                                                            | [Keeps the key](#do-nothing) from every app                                                                                                                                      |
 
 An action that fails, such as a program that does not exist, is reported in the Profiles tab until the
 next one works, and for a moment [on the screen](#labels).
@@ -318,6 +347,23 @@ next one works, and for a moment [on the screen](#labels).
   tool that switches devices uses it, and it has kept its form since Windows 7.
 - **Screen off on Linux** needs X11. On Wayland only the desktop itself can do that, and the action
   says so.
+
+### Do nothing
+
+`nothing` swallows a key or a shortcut, such as the Windows key in a game or Caps Lock everywhere. The computer
+sees neither the key nor its release. Only a key can do it: macros, automations and scripts refuse it.
+
+- **The Windows key and Alt** by themselves open no menu then. Their shortcuts are gone, too: with the Windows
+  key swallowed, `Win+E` is a plain `E` for the app, and hotkeys with `Win` do not work with that key. The left
+  and the right one are two keys, `LGUI` and `RGUI`.
+- **Only the menu:** with `LGUI` tapped doing nothing and held acting as `LGUI`, the Start menu stays closed and
+  `Win+E` works. A tap longer than `tapTime` opens the menu all the same.
+- **AltGr,** the right Alt in many layouts, is `RALT`. Without it the characters it writes are gone, too. Windows sends a
+  left Ctrl of its own ahead of it (scan code `0x21D`), which stays away whenever a hotkey takes the key. Otherwise
+  AltGr and Q would arrive as `Ctrl+Q`. This is not yet checked on such a layout.
+- **A shortcut** such as `Alt+F4` can do nothing by itself. Alt stays held for the next one, and lets no menu open.
+- **What Windows keeps to itself** cannot be stopped: `Win+L` locks the computer and `Ctrl+Alt+Del` works,
+  whatever happens to the keys in them. The editor says so, and what becomes of the shortcuts.
 
 ### Push to talk
 
@@ -499,8 +545,8 @@ This is the same syntax as the keyboard's own macros:
 `{do open zoom}{800}{do window left}{do scene Red on}{do volume 40}`. It works wherever macro text
 does: in hotkeys, the library, text shortcuts, automations and `rust-via --do`.
 
-- Every action works except `remap`, `overlay` and `talk`, which follow a key, and `macro` and `play`,
-  so that no macro can play itself.
+- Every action works except `remap`, `overlay`, `talk` and `nothing`, which are about a key, and `macro` and
+  `play`, so that no macro can play itself.
 - `\}` puts a brace into a value. Any other `\` is itself, so paths are written as usual; after a last
   one, a space keeps it from the brace: `{do open C:\Games\ }`.
 - Names of scenes and profiles are checked when saving, and follow when one is renamed. Spaces around
@@ -744,8 +790,9 @@ comes up. The key is then:
 
 - **Passed:** no binding matched, so the key reaches the system unchanged;
 - **Remapped:** the target key goes down, repeats and comes up with the physical key;
-- **Swallowed:** a macro or command ran; the key's repeats and release are swallowed too. So is the
-  second press of a key that [fires twice](configurator.md#key-tester), when the user wants that.
+- **Swallowed:** a macro or command ran, or the key is to [do nothing](#do-nothing); its repeats and release are
+  swallowed too. So is the second press of a key that [fires twice](configurator.md#key-tester), when the user
+  wants that.
 
 **Consistency:**
 
@@ -788,7 +835,7 @@ comes up. The key is then:
 ## Overlay
 
 Holding a key with the action `overlay` shows the hotkeys that work right now, over the default
-profile's, on a picture of the keyboard. It is a second window of the app, made the first time it is
+profile's unless those [rest](#only-this-profiles-hotkeys), on a picture of the keyboard. It is a second window of the app, made the first time it is
 needed: see-through, always on top, near the bottom of the display the mouse is on. It lets clicks
 through and never becomes the window in front, which would change the profile.
 
@@ -943,10 +990,11 @@ Also only in the desktop app. It shows the same settings from the side of the ke
 - **Hotkeys:** the bindings of every profile in one list, with a search box. Each can be turned off
   without losing it. A note says when keys are used twice in a profile, or when a key acts at once and is
   also held for others, which cannot be saved, and when an app's hotkey stands in for the default
-  profile's.
+  profile's. The cards name the profiles where the default's hotkeys and the text shortcuts rest.
 - **Finding:** the search box looks for words. _Press its keys_ takes the next key or shortcut instead, as
   recording does, lists what is on it in every profile, also when it is held for another key, and says so
-  when it is free. A free one may still be something the system or most apps use, which it says, too.
+  when it is free. A free one may still be something the system or most apps use, which it says, too. So it
+  does when a hotkey for every app rests in some profile.
 - **Worth a look:** one list of hotkeys that never work or may surprise, the worst first. Each line leads to
   its hotkey, and without any there is no list. It only advises (`src/lib/profiles/check.ts`). It names
 
@@ -955,9 +1003,11 @@ Also only in the desktop app. It shows the same settings from the side of the ke
   - keys that are on no layer and in no macro of the connected keyboard. On Windows another keyboard may have
     them. Nothing is said about media keys, as knobs send them, too, nor when the keymap has a tap dance or
     another key that only the firmware knows;
-  - hotkeys without keys, or that do nothing;
+  - hotkeys without keys, or that are not finished, such as an empty macro. _Do nothing_ is meant;
   - shortcuts most people use, such as `Ctrl+C`, `Alt+F4` and `Win+D`, when pressing them does something
-    else. Held or double-tapped, they leave the shortcut as it is;
+    else than nothing. Held or double-tapped, they leave the shortcut as it is;
+  - hotkeys of the default profile that are to end staying with a profile, by being pressed again or by following the
+    apps again, but rest there, unless that profile has one that does;
   - hotkeys of an app that take the place of different ones in the default profile, with what those do;
   - hotkeys of an app that do not work in some of its windows, because a profile for their title goes first
     and does not have them. It says so once for each two profiles;
@@ -985,8 +1035,8 @@ Also only in the desktop app. It shows the same settings from the side of the ke
 The tab is only in the desktop app, and its state lives as long as the app, so switching tabs keeps
 unsaved edits.
 
-- **Status line:** shows which profile is in use and for which app, or that profiles are paused or
-  resting. Below it, every current problem is listed, for example an unusable settings file,
+- **Status line:** shows which profile is in use and for which app, whether only its hotkeys work, or that
+  profiles are paused or resting. Below it, every current problem is listed, for example an unusable settings file,
   missing Linux access, a refused Windows hook or a lighting error.
 - **Use:** follows the app in front, or always stays with one profile.
 - **Pause box:** turns profiles off and on. If pausing fails, the box goes back to the real state.
@@ -997,6 +1047,7 @@ unsaved edits.
   - apps, chosen from those [seen lately and installed](#opening-apps) or typed;
   - words for the title of the window, once there is an app;
   - key rows, each with an on/off box, a trigger, how it is pressed, an action and its value;
+  - [_Only this profile's hotkeys_](#only-this-profiles-hotkeys), once there is an app;
   - _Light the keys that have hotkeys_, where the firmware can;
   - lighting, with _Use current lighting_, _Use a scene_, which copies one, _Clear lighting_ and _Match
     the screen's colour_.
@@ -1011,8 +1062,10 @@ unsaved edits.
 - **Screen colour card:** sets how matching profiles follow the screen: the display, chosen from
   those connected, plus mode, rate, smoothing, saturation and brightness. It is saved with the
   profiles.
-- **Saving:** _Save profiles_ checks and saves everything, showing the reason if anything is
-  invalid; _Revert_ drops unsaved edits. Deleting a profile asks first.
+- **Saving:** _Save changes_, the same in both tabs, checks and saves everything, showing the reason if anything
+  is invalid; _Revert_ drops unsaved edits. The bar with them stays at the bottom of the window while there is
+  something to save. What gets the focus is scrolled to above it, and messages show above it. In a window lower than
+  about 450 pixels it stays at the end of the tab, as it would take too much room. Deleting a profile asks first.
 
 ## Sharing a profile
 
@@ -1053,6 +1106,8 @@ that the user has not seen and agreed to:
   - switching a plugin that is a program of its own.
 - **The microphone stays off,** too: hotkeys that turn it on, also from inside a macro, are listed apart and come
   in switched off.
+- **Their own hotkeys rest** in the app of a profile with [_Only this profile's hotkeys_](#only-this-profiles-hotkeys).
+  The dialog has a heading of its own for that, with the tick to take away.
 - **What is typed** goes to whatever app is in front, which may be a terminal. The dialog says so; it cannot
   tell which text is harmful there.
 - **The core has the last word.** The profile is saved at once, together with its macros and scenes, and
@@ -1091,6 +1146,7 @@ Errors name the place at fault, so they can be shown as they are:
 | `profile "Code": binding "F1": there is no lighting scene called "Calm"`      | `scene` with an unknown name                 |
 | `profile "Code": "F1" has to be held for the microphone; …`                   | `talk` on a key that is tapped               |
 | `profile "Code": binding "F1": a macro cannot play another one`               | `{do play …}` in a macro                     |
+| `automation "at 09:00": only a key can do that`                               | `remap`, `talk` or `nothing` without a key   |
 | `profile "Code": binding "F1": cannot change text to "bold"`                  | A `text` that means nothing                  |
 | `profile "Code": binding "F1": choose a keyboard layout`                      | `language` without a value                   |
 | `automation "at 09:00": choose at least one day`                              | A time without days                          |

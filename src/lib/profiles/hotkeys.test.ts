@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { hotkeysNow, keyOf, listHotkeys, ordinaryKeys, sameKeys } from './hotkeys';
+import { aloneIn, hotkeysNow, keyOf, listHotkeys, ordinaryKeys, sameKeys } from './hotkeys';
 import type { Binding, Profile } from './model';
 import { newProfile } from '../../test/fake-native';
 
@@ -57,6 +57,20 @@ describe('hotkeys', () => {
     expect(triggers('Code')).toEqual(['kc_f1', 'F2']);
     expect(triggers('Default')).toEqual(['F1', 'F2']);
     expect(triggers(null)).toEqual(['F1', 'F2']);
+  });
+
+  it('leaves out the default ones where a profile wants to be alone', () => {
+    const general = profile('Default', [], 'F1', 'F2');
+    const game = { ...profile('Game', ['game'], 'F1'), onlyOwnHotkeys: true };
+    // Without apps it means nothing.
+    general.onlyOwnHotkeys = true;
+    const triggers = (name: string) =>
+      hotkeysNow([general, game], name).map(({ trigger }) => trigger);
+    expect(triggers('Game')).toEqual(['F1']);
+    expect(triggers('Default')).toEqual(['F1', 'F2']);
+    expect(aloneIn([general, game])).toEqual([game]);
+    // It stands in for nothing, as nothing else works there.
+    expect(listHotkeys([general, game]).every(({ note }) => note === null)).toBe(true);
   });
 
   it('lets one key be tapped, held and double-tapped', () => {

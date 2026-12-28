@@ -2,7 +2,9 @@
   import ActionFields from './ActionFields.svelte';
   import { WHENS, type References } from '$lib/profiles/actions';
   import type { Binding } from '$lib/profiles/model';
+  import { aboutNothing } from '$lib/profiles/system-shortcuts';
   import { KeyRecorder } from '$lib/state/key-recorder.svelte';
+  import { onWindows } from '$lib/utils/system';
 
   interface Props {
     binding: Binding;
@@ -17,6 +19,7 @@
   let trigger = $state<HTMLInputElement>();
   // Esc and Tab are typed to use them.
   const recorder = new KeyRecorder((keys) => (binding.trigger = keys));
+  const hint = $derived(binding.action === 'nothing' ? aboutNothing(binding, onWindows()) : null);
 
   function startRecording() {
     recorder.start();
@@ -46,6 +49,7 @@
   <button class="btn btn-ghost btn-sm" aria-label="Remove key {binding.trigger}" onclick={onremove}>
     Remove
   </button>
+  {#if hint}<p class="hint muted">{hint}</p>{/if}
 </div>
 
 <style>
@@ -63,6 +67,12 @@
 
   .trigger {
     width: 9rem;
+  }
+
+  .hint {
+    flex-basis: 100%;
+    margin: 0;
+    font-size: 0.85rem;
   }
 
   .recording {

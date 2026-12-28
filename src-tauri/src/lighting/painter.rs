@@ -348,6 +348,7 @@ mod tests {
             vendor_id: 0x342D,
             product_id: 0xE51A,
             name: "NUT65".into(),
+            serial: None,
         }
     }
 

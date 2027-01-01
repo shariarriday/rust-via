@@ -4,65 +4,52 @@ A small desktop app that configures VIA keyboards and makes them follow the app 
 It is built for the Weikav NUT65 and works with other VIA keyboards once you load their VIA
 definition. It is not affiliated with the VIA project.
 
-- **Configure the keyboard:** keymap and layers, macros, lighting and a key tester. The app talks
-  to the keyboard over USB. Keyboard configuration works offline.
-- **Per-app profiles and hotkeys:** remap keys, play macros, open apps, move windows, set the volume
-  and switch the lighting, depending on the app in front. One key can do three things: tapped, held
-  and double-tapped. Any key can be a modifier: hold Caps Lock or Space and press another key, such as
-  `CAPS+T`. Fast typing does not set it off. Hold a key to see all your hotkeys on a picture of the keyboard.
-- **Text shortcuts:** type `,,mail` in any app and your address takes its place.
-- **Routines:** a macro can do things as well as type: `{do open zoom}{800}{do window left}`. _Add action_
-  writes it for you.
-- **Automations:** things that happen without a key: at a time on the days you choose, when an app comes
-  to the front, when the computer is locked or unlocked, or when the keyboard is plugged in. Pausing
-  stops them.
-- **Any key can do something on the computer:** click a key on any layer in the Keymap tab and pick an
-  app, a macro, the volume or a lighting scene.
-- **See your Fn layer:** hold Fn, and the screen shows what every key does there. Off until you turn it
-  on, and which keys you press is never kept.
-- **Lights that show something:** a program that wants your attention, the progress of a download or a
-  film, Claude and Codex limits, temperatures, music, the volume, the edge of your screen, a focus
-  timer, a live microphone, Caps Lock, your keyboard language, or a signal from any script. One click turns every light off, and they can go out by themselves while you are away.
-- **True colours:** the Lighting tab works out what every LED shows with the firmware's own
-  arithmetic, or reads it from the keyboard where the firmware allows that.
-- **Made to grow:** new live lights are plugins, in any language, and new keyboards are small
-  drivers.
-- **A way back:** the app keeps dated copies of your setup, one before every reset or restore and one a
-  day when something changed. Go back to one under Settings, _Restore points_. They stay on this
-  computer.
-- **No keyboard needed:** hotkeys, profiles, live lights and settings can be changed without one connected,
-  and if a keyboard may not be opened, the app says why and what to do.
-- **Typing statistics,** if you want them: a heatmap of your keys, and which ones fire twice. The app can
-  ignore those second presses until you have cleaned or replaced the switch.
-- **A profile for one website or project:** add words from the window's title, such as `chrome.exe` with
-  `YouTube`. Titles are compared and forgotten.
-- **Keys as you know them:** the keymap shows what each key writes in your computer's layout, and names the US
-  key beside it.
-- **Apps by their names:** choose _Word_ from a list instead of knowing that it is `WINWORD.EXE`. Press an app's key
-  again for its next window; a single window is minimised.
-- **Keyboard layouts:** switch to one with a key, or automatically for an app. Typed in the wrong one? Another key
-  types the last word again in the right one: `ghbdtn` becomes `привет`. The word is kept in memory only.
-- **Out of the way:** in a game or a remote desktop, let only that profile's hotkeys work, or have a key such as the
-  Windows key do nothing.
-- **Notices a reset:** when an update of the firmware has cleared your keymap, the app offers your latest copy, and
-  writes only after a click.
-- **Push to talk:** hold a key to talk, or to mute yourself for a cough. Automations can act when a call begins
-  or ends, such as keeping the computer awake.
-- **Volume of one app:** a hotkey can turn just the app in front up or down.
-- **Changes the selected text:** a key turns it into upper, lower, title or sentence case, joins its lines, or
-  pastes without formatting. Your clipboard is put back afterwards.
-- **Writes any character on Linux too:** macros and text shortcuts can contain `é`, `→` or an emoji.
-- **Share a profile:** export one to a file for somebody else. Importing one shows everything it would run,
-  open or type before you agree, and its commands come in switched off.
-- **Finds and checks hotkeys:** press a key to see what it does in every profile, or that it is free. The
-  Hotkeys tab also points out hotkeys that can never work, or that hide something you may need.
-- **Does everything work here?** Settings checks each part that the app relies on, and says what to do where one
-  does not work.
-- **Try them at once:** a box in the Hotkeys tab lets saved hotkeys work there, without leaving the window.
-- **Says what it did:** after a hotkey, a few words on the screen say what came of it, such as _Volume 40%_,
-  or why it failed.
-- **Always ready:** the app lives in the tray and starts at login, so all of this keeps working with
-  the window closed. Tabs mark edits you have not saved, and _Quit_ asks before it loses them.
+**Your keyboard**
+
+- Change the keymap, layers, macros and lighting over USB, offline. The keymap shows what each key writes in your
+  computer's layout.
+- See every light as it really looks: the Lighting tab uses the firmware's own arithmetic.
+- Hold Fn to see on the screen what every key does there, if you turn that on.
+- Test keys, and find those that fire twice. The app can ignore the second press until you have cleaned the switch.
+
+**Hotkeys**
+
+- Any key can open an app, type text, run a command, move a window or keep it on top, switch the sound output or
+  the keyboard layout, change the volume, the screen's brightness and more.
+- One key can do three things: tapped, held and double-tapped. Any key can be a modifier, such as `CAPS+T`.
+- Choose apps by name. Press an app's key again for its next window.
+- Hold a key to talk, or to mute yourself for a cough.
+- Text shortcuts: type a few letters in any app, and your address takes their place.
+- Change the text you selected, such as to upper case, or type the last word again in the right keyboard layout:
+  `ghbdtn` becomes `привет`.
+- Ready-made hotkeys to start with, a box to try them in, and a list that points out clashes. What you have not
+  finished is kept and never stops you from saving.
+
+**Profiles and automations**
+
+- Other hotkeys and lighting for each app, or for one website by the title of its window.
+- In a game or a remote desktop, let only that profile's hotkeys work.
+- Things that happen by themselves: at a time, when an app comes to the front, when the computer is locked, or
+  when a call begins.
+- Share a profile as a file. Before you agree to one, you see everything it would run, open or type.
+
+**Lights that show something**
+
+- Music, the colours of your screen, the progress of a download or film, temperatures, Claude and Codex limits, a
+  focus timer, a live microphone, notifications, or a signal from any script.
+- One click turns every light off. They can also go out while you are away.
+
+**Nothing lost, nothing hidden**
+
+- Dated copies of your setup, one before every reset and one a day when something changed. If a firmware update
+  clears your keymap, the app offers it back.
+- Settings can check whether every part works on your computer, and says what to do where one does not.
+- No account needed. What you type, window titles and your clipboard are never saved; typing statistics, if you turn
+  them on, only count keys. Nothing goes online, except that the Codex CLI may ask OpenAI for your limits if you turn
+  those on.
+- New live lights are plugins, in any language, and new keyboards are small drivers.
+
+The app lives in the tray and starts at login, so all of this goes on with its window closed.
 
 ## Install
 

@@ -269,7 +269,8 @@ impl Background {
         lock(&self.status).clone()
     }
 
-    /// Checks and saves edited profiles. Pausing is left as it is: see `set_paused`.
+    /// Checks and saves edited profiles, with what is unfinished among them. Pausing is left
+    /// as it is: see `set_paused`.
     pub fn save(&self, edited: Config) -> Result<()> {
         let mut config = lock(&self.config);
         let next = Config {
@@ -281,6 +282,12 @@ impl Background {
         lock(&self.engine).set_profiles(compiled);
         *config = next;
         Ok(())
+    }
+
+    /// The same for what is added at once, by somebody who is not about to finish it.
+    pub fn save_finished(&self, edited: Config) -> Result<()> {
+        edited.check_added(&self.config())?;
+        self.save(edited)
     }
 
     /// Pauses or resumes, and saves that. Only then: it has to work on a full disk, too.

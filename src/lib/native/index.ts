@@ -7,7 +7,13 @@ import type { LayerBackend, LayerOverlayStatus, OverlayView } from '$lib/layers/
 import type { QuietSettings } from '$lib/lighting/quiet';
 import type { LightsStatus, PluginBackend, PluginFolder, PluginStatus } from '$lib/plugins/model';
 import type { InstalledApp } from '$lib/profiles/apps';
-import type { DisplayInfo, ProfilesConfig, ProfilesStatus, SoundOutput } from '$lib/profiles/model';
+import type {
+  DisplayInfo,
+  Matter,
+  ProfilesConfig,
+  ProfilesStatus,
+  SoundOutput,
+} from '$lib/profiles/model';
 import type { TypingBackend, TypingCounts } from '$lib/typing/stats';
 
 /** A VIA keyboard found by the desktop app. */
@@ -51,8 +57,13 @@ export interface KeyboardBackend {
 /** Runs hotkeys, macros and per-app profiles in the background. */
 export interface ProfilesBackend {
   getProfiles(): Promise<ProfilesConfig>;
-  /** Checks and saves profiles; rejects with a message naming what is wrong. */
-  saveProfiles(config: ProfilesConfig): Promise<void>;
+  /**
+   * Checks and saves profiles; rejects with a message naming what is wrong. What is unfinished
+   * is kept without being at work, unless everything new has to be `finished`.
+   */
+  saveProfiles(config: ProfilesConfig, finished?: boolean): Promise<void>;
+  /** What is unfinished or wrong in profiles while they are edited. Saves nothing. */
+  checkProfiles(config: ProfilesConfig): Promise<Matter[]>;
   pauseProfiles(paused: boolean): Promise<void>;
   /**
    * Lets the saved hotkeys work in this window for a second longer, as in the app of a profile;
@@ -114,7 +125,8 @@ export function tauriNative(): Native | null {
     viaRequest: async (command) =>
       Uint8Array.from(await invoke<number[]>('via_request', { command: Array.from(command) })),
     getProfiles: () => invoke('get_profiles'),
-    saveProfiles: (config) => invoke('save_profiles', { config }),
+    saveProfiles: (config, finished = false) => invoke('save_profiles', { config, finished }),
+    checkProfiles: (config) => invoke('check_profiles', { config }),
     pauseProfiles: (paused) => invoke('pause_profiles', { paused }),
     tryHotkeys: (profile) => invoke('try_hotkeys', { profile }),
     dismissProfilesNotice: () => invoke('dismiss_profiles_notice'),

@@ -11,10 +11,12 @@ import type { TypingCounts } from '$lib/typing/stats';
 import {
   DEFAULT_SCREEN,
   type DisplayInfo,
+  type Matter,
   type Profile,
   type ProfilesConfig,
   type ProfilesStatus,
 } from '$lib/profiles/model';
+import { roughMatters } from './matters';
 
 interface Plugged {
   readonly info: NativeKeyboardInfo;
@@ -199,9 +201,17 @@ export class FakeNative extends DemoPlugins implements Native {
     return structuredClone(this.profiles);
   }
 
-  async saveProfiles(config: ProfilesConfig): Promise<void> {
+  async saveProfiles(config: ProfilesConfig, finished = false): Promise<void> {
     this.failIfAsked();
+    const wrong = roughMatters(config).find(({ unfinished }) => !unfinished);
+    if (wrong) throw wrong.text;
+    const [before, after] = [this.profiles, config].map(roughMatters);
+    if (finished && after!.length > before!.length) throw after!.at(-1)!.text;
     this.profiles = { ...structuredClone(config), paused: this.profiles.paused };
+  }
+
+  async checkProfiles(config: ProfilesConfig): Promise<Matter[]> {
+    return roughMatters(config);
   }
 
   async pauseProfiles(paused: boolean): Promise<void> {

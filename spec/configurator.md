@@ -357,5 +357,5 @@ these states:
   needs no keyboard, and shows the _Connect_ tab otherwise.
 - **High contrast:** the focus ring is a shadow, which high contrast modes drop, so there is an outline as
   well, invisible elsewhere.
-- **Messages and confirmations:** errors and confirmations appear as toasts. Destructive actions
-  use a confirmation dialog.
+- **Messages and confirmations:** errors and confirmations appear as toasts. One with a button stays for ten
+  seconds, and each stays while the mouse or the focus is on it. Destructive actions use a confirmation dialog.

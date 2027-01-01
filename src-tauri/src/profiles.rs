@@ -23,6 +23,10 @@ use crate::snippets::{Snippet, Snippets};
 use crate::talk::Talk;
 use crate::titles::fold;
 
+mod unfinished;
+
+pub use unfinished::Matter;
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Config {
@@ -313,8 +317,13 @@ impl Ready {
 }
 
 impl Config {
-    /// Checks every profile; the error names the profile and binding at fault.
+    /// Checks every profile; the error names the profile and binding at fault. What is
+    /// unfinished is left out.
     pub fn compile(&self) -> Result<Compiled> {
+        self.finished().compile_all()
+    }
+
+    fn compile_all(&self) -> Result<Compiled> {
         self.check_scenes()?;
         let known = self.known()?;
         let profiles: Vec<Ready> = self
@@ -381,14 +390,19 @@ impl Config {
         Ok(())
     }
 
-    fn known(&self) -> Result<Known<'_>> {
-        let names = Names {
+    fn names(&self) -> Names<'_> {
+        Names {
             profiles: self.profiles.iter().map(|p| p.name.as_str()).collect(),
             scenes: self.scenes.iter().map(|s| s.name.as_str()).collect(),
-        };
+        }
+    }
+
+    fn known(&self) -> Result<Known<'_>> {
+        let names = self.names();
         let mut macros = HashMap::new();
-        for Named { name, text } in &self.macros {
-            ensure!(!name.trim().is_empty(), "a computer macro has no name");
+        // One without a name yet cannot be played.
+        let named = |named: &&Named| !named.name.trim().is_empty();
+        for Named { name, text } in self.macros.iter().filter(named) {
             let steps = macros::parse(text, &names).with_context(|| format!("macro \"{name}\""))?;
             if macros.insert(name.as_str(), steps).is_some() {
                 bail!("two macros are called \"{name}\"");
@@ -403,16 +417,8 @@ impl Profile {
         let mut bindings: HashMap<Combo, Gestures> = HashMap::new();
         let mut led = Vec::new();
         for binding in &self.bindings {
-            let combo = parse_trigger(&binding.trigger)?;
             // Checked even when off, so turning it on cannot fail.
-            let bound = known
-                .bind(binding.action, &binding.value)
-                .with_context(|| format!("binding \"{}\"", binding.trigger))?;
-            ensure!(
-                binding.when != When::Tap || !matches!(bound, Bound::Talk(_)),
-                "\"{}\" has to be held for the microphone; let it act when pressed or held",
-                binding.trigger
-            );
+            let (combo, bound) = known.binding(binding)?;
             if !binding.enabled {
                 continue;
             }
@@ -481,6 +487,20 @@ fn check_lighting(lighting: &[Setting]) -> Result<()> {
 }
 
 impl Known<'_> {
+    /// The keys of a hotkey, and what it does.
+    fn binding(&self, binding: &Binding) -> Result<(Combo, Bound)> {
+        let combo = parse_trigger(&binding.trigger)?;
+        let bound = self
+            .bind(binding.action, &binding.value)
+            .with_context(|| format!("binding \"{}\"", binding.trigger))?;
+        ensure!(
+            binding.when != When::Tap || !matches!(bound, Bound::Talk(_)),
+            "\"{}\" has to be held for the microphone; let it act when pressed or held",
+            binding.trigger
+        );
+        Ok((combo, bound))
+    }
+
     /// What a key does with this action and value.
     fn bind(&self, action: Action, value: &str) -> Result<Bound> {
         if let Some(act) = Act::parse(action, value, &self.names)? {
@@ -978,12 +998,12 @@ mod tests {
         assert_eq!(compiled.profile_name(&elsewhere), Some("Code"));
 
         let mut config = config();
-        let mut stay = |name: &str| {
-            config.profiles[0].bindings = vec![binding("F1", Action::Profile, name)];
+        let mut stay = |action, value| {
+            config.profiles[0].bindings = vec![binding("F1", action, value)];
             config.compile().map_err(|error| format!("{error:#}"))
         };
-        assert!(stay("Code").is_ok());
-        let error = stay("Cod").unwrap_err();
+        assert!(stay(Action::Profile, "Code").is_ok());
+        let error = stay(Action::Macro, "{do profile Cod}").unwrap_err();
         assert!(error.ends_with("there is no profile called \"Cod\""));
     }
 
@@ -1143,7 +1163,7 @@ mod tests {
 
         config.profiles[0].bindings = vec![
             binding("F1", Action::Scene, "next"),
-            binding("F2", Action::Scene, "Calm"),
+            binding("F2", Action::Macro, "{do scene Calm}"),
         ];
         assert!(config.compile().is_ok());
         config.scenes[0].name = "Quiet".into();
@@ -1335,10 +1355,10 @@ mod tests {
             error(profile(
                 "A",
                 &[],
-                vec![binding("F1", Action::Run, " ")],
+                vec![binding("F1", Action::Volume, "loud")],
                 vec![]
             )),
-            "profile \"A\": binding \"F1\": the command is empty"
+            "profile \"A\": binding \"F1\": the volume can be 0 to 100, +5, -5 or mute"
         );
         assert_eq!(
             error(profile(
@@ -1478,15 +1498,12 @@ mod tests {
 
         let error = |config: &Config| format!("{:#}", config.compile().unwrap_err());
         config.macros[0].name = "Hi".into();
-        assert!(error(&config).contains("there is no macro called \"Greet\""));
         config.macros[0].text = "{x".into();
         assert!(error(&config).starts_with("macro \"Hi\": "));
         config.macros = vec![config.macros[0].clone(); 2];
         config.macros[0].text.clear();
         config.macros[1].text.clear();
         assert_eq!(error(&config), "two macros are called \"Hi\"");
-        config.macros[0].name = " ".into();
-        assert_eq!(error(&config), "a computer macro has no name");
     }
 
     #[test]

@@ -23,7 +23,7 @@ use crate::layers::{self, Layers};
 use crate::lighting::{self, Lights, Quiet};
 use crate::platform::{self, App, Awake, Display, Legends, SoundOutput};
 use crate::plugins::{self, Host};
-use crate::profiles::Config;
+use crate::profiles::{Config, Matter};
 use crate::text::Change;
 use crate::typing::{Counts, TypingStats};
 use crate::{lock, overlay, report, store, tray};
@@ -96,9 +96,23 @@ pub fn get_profiles(background: State<Arc<Background>>) -> Config {
     background.config()
 }
 
+/// With `finished`, it refuses to add anything that is not.
 #[tauri::command]
-pub fn save_profiles(background: State<Arc<Background>>, config: Config) -> Answer<()> {
-    answer(background.save(config))
+pub fn save_profiles(
+    background: State<Arc<Background>>,
+    config: Config,
+    finished: bool,
+) -> Answer<()> {
+    answer(match finished {
+        true => background.save_finished(config),
+        false => background.save(config),
+    })
+}
+
+/// What is unfinished or wrong in profiles that are being edited. Nothing is saved.
+#[tauri::command(async)]
+pub fn check_profiles(config: Config) -> Vec<Matter> {
+    config.matters()
 }
 
 #[tauri::command]

@@ -1,9 +1,10 @@
 import type { ProfilesBackend } from '$lib/native';
 import type { References } from '$lib/profiles/actions';
-import type { Here } from '$lib/profiles/adopt';
+import { freeName, type Here } from '$lib/profiles/adopt';
 import { programOf } from '$lib/profiles/apps';
-import { sameKeys } from '$lib/profiles/hotkeys';
-import { renameEverywhere } from '$lib/profiles/rename';
+import { listHotkeys, sameKeys } from '$lib/profiles/hotkeys';
+import type { Starter } from '$lib/profiles/starters';
+import { calledIn, callersOf, renameEverywhere } from '$lib/profiles/rename';
 import { newRule } from '$lib/profiles/rules';
 import type { SharedProfile } from '$lib/profiles/share';
 import {
@@ -24,6 +25,10 @@ import {
 } from '$lib/profiles/model';
 import { errorMessage } from '$lib/utils/async';
 import { InstalledApps } from './apps.svelte';
+import { Matters, type Entry } from './matters.svelte';
+
+/** After the last key, as asking for each letter would be of no use. */
+const LOOK_AFTER_MS = 150;
 
 const sameHotkey = (a: Binding, b: Binding) =>
   a.when === b.when && sameKeys(a.trigger) === sameKeys(b.trigger);
@@ -104,13 +109,43 @@ export class ProfilesStore {
   });
   readonly current = $derived(this.profiles[this.selected] ?? null);
   readonly apps: InstalledApps;
+  /** What is unfinished or wrong, also in what is not saved yet. */
+  readonly matters: Matters;
+  private readonly asSaved = $derived(this.saved ? (JSON.parse(this.saved) as Edited) : null);
   /** The profiles that are at work, without the edits. */
-  readonly savedProfiles = $derived.by(() =>
-    this.saved ? (JSON.parse(this.saved) as Edited).profiles : [],
+  readonly savedProfiles = $derived(this.asSaved?.profiles ?? []);
+  /** The user has saved neither a hotkey nor a text shortcut yet. */
+  readonly isNew = $derived(
+    this.loaded &&
+      this.savedProfiles.every(({ bindings }) => !bindings.length) &&
+      !this.asSaved?.snippets.length,
   );
+  /** The profiles as they are edited, without the hotkeys that are unfinished. */
+  readonly finished: readonly Profile[] = $derived(
+    this.profiles.map((profile) => ({
+      ...profile,
+      bindings: profile.bindings.filter((binding) => !this.matters.isUnfinished(binding)),
+    })),
+  );
+  /** Every hotkey, and which of them get in each other's way. */
+  readonly hotkeys = $derived(listHotkeys(this.profiles, (one) => this.matters.isUnfinished(one)));
+  /** What somebody has to see to, in the order of the Hotkeys tab. */
+  readonly amiss = $derived.by(() => {
+    const clashing: Entry[] = this.hotkeys
+      .filter(({ note }) => note?.clash)
+      .map(({ binding }) => binding);
+    const all: Entry[] = [...this.bindings, ...this.rules, ...this.macros, ...this.snippets];
+    const { isUnfinished, of } = this.matters;
+    return {
+      unfinished: all.filter(isUnfinished),
+      wrong: all.filter((one) => !isUnfinished(one) && (of(one) || clashing.includes(one))),
+      all: all.filter((one) => of(one) || clashing.includes(one)),
+    };
+  });
 
   constructor(private readonly native: ProfilesBackend) {
     this.apps = new InstalledApps(native);
+    this.matters = new Matters(native);
   }
 
   /** Loads the profiles and follows the engine's status. Resolves to a stop function. */
@@ -118,7 +153,22 @@ export class ProfilesStore {
     const stop = await this.native.onProfilesStatus((status) => (this.status = status));
     this.status = await this.native.profilesStatus();
     await this.reload();
-    return stop;
+    const stopLooking = $effect.root(() => {
+      $effect(() => {
+        // Reads everything, so that it runs after any edit. Scenes are replaced as a whole.
+        void [JSON.stringify(this.edited()), this.scenes];
+        const later = setTimeout(() => void this.look(), LOOK_AFTER_MS);
+        return () => clearTimeout(later);
+      });
+    });
+    return () => {
+      stopLooking();
+      stop();
+    };
+  }
+
+  private look(): Promise<void> {
+    return this.matters.look({ ...this.edited(), scenes: [...this.scenes] });
   }
 
   /** Takes the saved profiles, and forgets edits. */
@@ -128,6 +178,7 @@ export class ProfilesStore {
     this.reset({ profiles, macros, snippets, rules, screen, tapTime });
     this.scenes = scenes;
     this.loaded = true;
+    await this.look();
   }
 
   /** Lists the displays again, as they may have changed. */
@@ -160,7 +211,10 @@ export class ProfilesStore {
     return { macros, profiles, scenes, outputs, layouts, plugins, apps };
   }
 
-  /** Saves the edited profiles. @throws the engine's explanation when one is invalid. */
+  /**
+   * Saves the edited profiles, with what is unfinished among them. @throws the engine's
+   * explanation when one is invalid.
+   */
   async save(): Promise<void> {
     const edited = $state.snapshot(this.edited()) as Edited;
     await this.send(edited, this.scenes);
@@ -194,7 +248,9 @@ export class ProfilesStore {
   }
 
   removeScene(scene: Scene): Promise<void> {
-    return this.saveScenes(this.scenes.filter((other) => other !== scene));
+    // Refused while a hotkey shows it, which would do nothing from then on.
+    const scenes = this.scenes.filter((other) => other !== scene);
+    return this.saveScenes(scenes, undefined, true);
   }
 
   /**
@@ -202,11 +258,12 @@ export class ProfilesStore {
    * leaves unsaved edits as they are. @throws the engine's explanation when it is invalid.
    */
   saveHotkey(hotkey: Binding): Promise<void> {
-    return this.saveScenes(this.scenes, ({ profiles }) => {
+    const put = ({ profiles }: Edited) => {
       const { bindings } = general(profiles);
       const at = bindings.findIndex((other) => sameHotkey(other, hotkey));
       bindings.splice(at < 0 ? bindings.length : at, 1, { ...hotkey });
-    });
+    };
+    return this.saveScenes(this.scenes, put, true);
   }
 
   /** Takes a hotkey for every app away again, also at once. */
@@ -223,7 +280,7 @@ export class ProfilesStore {
    */
   async addShared({ profile, macros, scenes }: SharedProfile): Promise<void> {
     const ids = profile.apps.map(appId);
-    await this.saveScenes([...this.scenes, ...scenes], (edited) => {
+    const put = (edited: Edited) => {
       const rivals = edited.profiles.filter(({ titleWords }) =>
         sameWindows(titleWords, profile.titleWords),
       );
@@ -231,17 +288,20 @@ export class ProfilesStore {
         other.apps = other.apps.filter((app) => !ids.includes(appId(app)));
       edited.profiles.push(structuredClone(profile));
       edited.macros.push(...structuredClone([...macros]));
-    });
+    };
+    await this.saveScenes([...this.scenes, ...scenes], put, true);
     this.selected = this.profiles.length - 1;
   }
 
   /** Everything as edited and as saved: neither's names and apps are free for others. */
   get known(): Here {
-    const saved = this.saved ? (JSON.parse(this.saved) as Edited) : null;
+    const both = [this.edited(), ...(this.asSaved ? [this.asSaved] : [])];
+    const called = (what: keyof Here['called']) => both.flatMap((texts) => calledIn(texts, what));
     return {
-      profiles: [...this.profiles, ...(saved?.profiles ?? [])],
-      macros: [...this.macros, ...(saved?.macros ?? [])],
+      profiles: both.flatMap(({ profiles }) => profiles),
+      macros: both.flatMap(({ macros }) => macros),
       scenes: this.scenes,
+      called: { play: called('play'), scene: called('scene'), profile: called('profile') },
     };
   }
 
@@ -256,22 +316,26 @@ export class ProfilesStore {
     return this.native.endScene();
   }
 
-  /** Saves scenes at once, and leaves unsaved edits of everything else as they are. */
+  /**
+   * Saves scenes at once, and leaves unsaved edits of everything else as they are. With
+   * `finished`, it is refused when it would leave something unfinished.
+   */
   private async saveScenes(
     scenes: readonly Scene[],
     adapt: (edited: Edited) => void = () => undefined,
+    finished = false,
   ): Promise<void> {
     const saved = JSON.parse(this.saved) as Edited;
     adapt(saved);
-    await this.send(saved, scenes);
+    await this.send(saved, scenes, finished);
     adapt(this);
     this.scenes = scenes;
     this.saved = JSON.stringify(saved);
   }
 
-  private send(edited: Edited, scenes: readonly Scene[]): Promise<void> {
+  private send(edited: Edited, scenes: readonly Scene[], finished = false): Promise<void> {
     const paused = this.status?.paused ?? false;
-    return this.native.saveProfiles({ paused, ...edited, scenes: [...scenes] });
+    return this.native.saveProfiles({ paused, ...edited, scenes: [...scenes] }, finished);
   }
 
   async setPaused(paused: boolean): Promise<void> {
@@ -295,7 +359,7 @@ export class ProfilesStore {
 
   /** Adds a profile, for an app when given, and selects it. */
   addProfile(app?: string): void {
-    const name = app ? app.replace(/\.exe$/i, '') : 'New profile';
+    const name = freeName(app?.replace(/\.exe$/i, '') ?? 'New profile', this.known.called.profile);
     const profile = {
       name,
       apps: app ? [app] : [],
@@ -315,13 +379,32 @@ export class ProfilesStore {
     this.selected = Math.min(this.selected, Math.max(this.profiles.length - 1, 0));
   }
 
-  /** Renames a profile and what calls it. */
+  /** Renames a profile and what calls it, for each letter: see `beginNaming`. */
   renameProfile(profile: Profile, name: string): void {
-    const names = this.profiles.map((other) => other.name);
-    if (names.filter((other) => other === profile.name).length === 1) {
-      renameEverywhere(this, 'profile', names, profile.name, name);
+    this.rename(profile, 'profile', this.profiles, name);
+  }
+
+  /** What is being renamed, and how to have what calls it follow. */
+  private naming: { readonly of: object; readonly follow: (to: string) => void } | null = null;
+
+  /** The user goes to the name of something: what calls it now is what follows. */
+  beginNaming = (): void => void (this.naming = null);
+
+  private rename<T extends Profile | Macro>(
+    one: T,
+    what: 'profile' | 'play',
+    all: readonly T[],
+    name: string,
+  ): void {
+    if (this.naming?.of !== one) {
+      const names = all.map((other) => other.name);
+      // Nobody can tell which of two was meant, nor what calls something without a name.
+      const isKnown = one.name.trim() && names.filter((other) => other === one.name).length === 1;
+      const follow = isKnown ? callersOf(this, what, names, one.name) : () => undefined;
+      this.naming = { of: one, follow };
     }
-    profile.name = name;
+    this.naming.follow(name);
+    one.name = name;
   }
 
   /** Adds an app to the selected profile, by its program once the list of apps is there. */
@@ -345,15 +428,26 @@ export class ProfilesStore {
     if (text.trim() && !known.includes(wordsId(text))) this.current?.titleWords.push(text.trim());
   }
 
-  addBinding(profile = this.current): void {
-    const binding: Binding = {
+  addBinding(profile = this.current ?? general(this.profiles)): Binding {
+    const binding = {
       trigger: '',
-      action: 'macro',
+      action: 'open',
       value: '',
       when: 'press',
       enabled: true,
-    };
-    profile?.bindings.push(binding);
+    } as const;
+    profile.bindings.push(binding);
+    return profile.bindings.at(-1)!;
+  }
+
+  /** Adds something ready-made, for every app. Returns what it consists of. */
+  addStarter({ bindings = [], snippet }: Starter): Entry[] {
+    const list = general(this.profiles).bindings;
+    list.push(...structuredClone([...bindings]));
+    return [
+      ...list.slice(list.length - bindings.length),
+      ...(snippet ? [this.addSnippet(snippet)] : []),
+    ];
   }
 
   /** Every hotkey of every profile. */
@@ -362,34 +456,33 @@ export class ProfilesStore {
   }
 
   addMacro(): Macro {
-    const taken = this.macros.map((macro) => macro.name);
+    const taken = [...this.macros.map((macro) => macro.name), ...this.known.called.play];
     let number = 1;
     while (taken.includes(`Macro ${number}`)) number++;
     this.macros.push({ name: `Macro ${number}`, text: '' });
     return this.macros.at(-1)!;
   }
 
-  /** Renames a macro and what plays it. */
+  /** Renames a macro and what plays it, for each letter: see `beginNaming`. */
   renameMacro(macro: Macro, name: string): void {
-    if (!this.macros.some((other) => other !== macro && other.name === macro.name)) {
-      const { hotkeys, rules } = this.playing(macro);
-      for (const asked of [...hotkeys, ...rules]) asked.value = name;
-    }
-    macro.name = name;
+    this.rename(macro, 'play', this.macros, name);
   }
 
-  /** The hotkeys and automations that play a macro. */
-  playing(macro: Macro): { hotkeys: Binding[]; rules: Rule[] } {
-    const plays = ({ action, value }: Binding | Rule) => action === 'play' && value === macro.name;
+  /** The hotkeys and automations that play a macro. Without a name it cannot be played. */
+  playing({ name }: Macro): { hotkeys: Binding[]; rules: Rule[] } {
+    const plays = ({ action, value }: Binding | Rule) =>
+      action === 'play' && value === name && name.trim() !== '';
     return { hotkeys: this.bindings.filter(plays), rules: this.rules.filter(plays) };
   }
 
-  addRule(): void {
+  addRule(): Rule {
     this.rules.push(newRule());
+    return this.rules.at(-1)!;
   }
 
-  addSnippet(): void {
-    this.snippets.push({ typed: '', text: '', enabled: true });
+  addSnippet(snippet: Snippet = { typed: '', text: '', enabled: true }): Snippet {
+    this.snippets.push({ ...snippet });
+    return this.snippets.at(-1)!;
   }
 
   setLighting(lighting: Setting[]): void {

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { newProfile } from '../../test/fake-native';
 import type { ProfilesConfig } from './model';
-import { renameEverywhere } from './rename';
+import { calledIn, callersOf, renameEverywhere } from './rename';
 
 function config(): Pick<ProfilesConfig, 'profiles' | 'macros' | 'snippets' | 'rules'> {
   const base = { trigger: 'F1', when: 'press', enabled: true } as const;
@@ -62,14 +62,38 @@ describe('renaming', () => {
 
   it('follows a profile letter by letter', () => {
     const all = config();
-    let name = 'Red';
-    for (const next of ['', 'M', 'My', 'My ', 'My \\', 'My', 'My ', 'My g', 'My games']) {
-      renameEverywhere(all, 'profile', [name], name, next);
-      name = next;
-    }
+    // On the way it is called like one that is gone, which an automation still calls.
+    const gone = { action: 'profile', value: 'My off', enabled: true } as const;
+    all.rules.unshift({ ...gone, trigger: { on: 'locked' } });
+    const call = callersOf(all, 'profile', ['Red'], 'Red');
+    call('');
+    expect(values(all)[3], 'a blank name is none to call').toBe('Red');
+    for (const next of ['M', 'My', 'My ', 'My \\', 'My', 'My ', 'My g', 'My games']) call(next);
+    expect(all.rules.shift()?.value).toBe('My off');
     expect(values(all)[3]).toBe('My games');
     expect(values(all)[4]).toBe('Red{do scene Red}{do profile My games on}');
     expect(values(all).at(-1)).toBe('{do profile My games off}');
     expect(all.rules[0]?.value).toBe('Red off');
+  });
+
+  it('follows a macro, whose name says nothing about a way to turn it', () => {
+    const all = config();
+    const [play, other] = all.profiles[0]!.bindings;
+    Object.assign(play!, { action: 'play', value: 'Red' });
+    Object.assign(other!, { action: 'play', value: 'Red off' });
+    renameEverywhere(all, 'play', ['Red'], 'Red', 'Blue');
+    expect(values(all).slice(0, 4)).toEqual(['Blue', 'Red off', 'Red on', 'Red']);
+  });
+
+  it('finds every name that is called, wherever that is', () => {
+    const all = config();
+    all.profiles[0]!.bindings[0]!.action = 'play';
+    expect(calledIn(all, 'play')).toEqual(['Red']);
+    expect(calledIn(all, 'profile')).toEqual(['Red', 'Red on', 'Red off']);
+    expect(calledIn(all, 'scene')).toEqual([
+      ...['Red off', 'Red on', 'Red off'],
+      // In a hotkey, a computer macro and a text shortcut.
+      ...['Red', 'Red off', 'Red'],
+    ]);
   });
 });

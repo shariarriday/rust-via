@@ -23,6 +23,7 @@ pub struct Uses {
 impl Uses {
     /// `is_on` tells which plugins are.
     pub fn of(config: &Config, is_on: impl Fn(&str) -> bool) -> Self {
+        let config = &config.finished();
         let bindings = config.profiles.iter().flat_map(|p| &p.bindings);
         let bindings = || bindings.clone().filter(|binding| binding.enabled);
         let snippets = config.snippets.iter().filter(|snippet| snippet.enabled);
@@ -140,6 +141,10 @@ mod tests {
             ..Uses::default()
         };
         assert_eq!(uses(paused), expected);
+        let begun = r#"{ "profiles": [{ "name": "Default", "bindings": [
+            { "trigger": "", "action": "volume", "value": "+5" }
+        ] }] }"#;
+        assert_eq!(uses(begun), Uses::default(), "it does nothing yet");
         let plugins = Uses::of(&Config::default(), |id| id == "language");
         assert!(plugins.layouts && !plugins.sound);
     }

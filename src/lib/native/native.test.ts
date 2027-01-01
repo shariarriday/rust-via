@@ -55,6 +55,17 @@ describe('tauriNative', () => {
     expect(tauri.invoke).toHaveBeenLastCalledWith('refused_keyboard');
   });
 
+  it('says whether what it saves has to be finished', async () => {
+    const native = tauriNative()!;
+    const config = new FakeNative().profiles;
+    await native.saveProfiles(config);
+    expect(tauri.invoke).toHaveBeenLastCalledWith('save_profiles', { config, finished: false });
+    await native.saveProfiles(config, true);
+    expect(tauri.invoke).toHaveBeenLastCalledWith('save_profiles', { config, finished: true });
+    await native.checkProfiles(config);
+    expect(tauri.invoke).toHaveBeenLastCalledWith('check_profiles', { config });
+  });
+
   it('has the core quit and open pages', async () => {
     const native = tauriNative()!;
     await native.startAtLogin(true);

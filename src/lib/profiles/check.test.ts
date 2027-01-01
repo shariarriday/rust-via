@@ -24,6 +24,10 @@ const world: World = {
     layouts: [],
   },
   keyboard: { name: 'NUT65', keys: new Set(['a', 'caps', 'l', 'c', 'f1', 'e', 'del', 'f4']) },
+  lacks: ({ trigger, value }) => {
+    if (!trigger) return 'it has no keys yet';
+    return value === 'Empty' ? 'the macro "Empty" is empty' : null;
+  },
 };
 const general = (...bindings: Binding[]) => newProfile('Default', { bindings });
 const code = (...bindings: Binding[]) => newProfile('Code', { apps: ['code'], bindings });
@@ -73,7 +77,7 @@ describe('what is worth a look', () => {
     const long = hotkey('F1', { action: 'macro', value: 'x'.repeat(100) });
     const profiles = [general(tapped, held, long), code(tapped, { ...held, value: 'LALT' })];
     expect(look(profiles)).toEqual([
-      'CAPS in Code takes the place of CAPS (Hold: LCTL) in Default.',
+      'CAPS in Code takes the place of CAPS (Hold: Left Ctrl) in Default.',
     ]);
     expect(look([general(long), code(hotkey('F1'))])[0]).toMatch(
       /of F1 \(Type x{55}…\) in Default/,
@@ -161,8 +165,8 @@ describe('what is worth a look', () => {
     expect(found.map(({ text }) => text)).toEqual([
       'F1 in Default gets in the way of another hotkey of its profile.',
       'f1 in Default gets in the way of another hotkey of its profile.',
-      'A hotkey in Default has no keys yet.',
-      'A in Default does nothing yet.',
+      'A hotkey in Default is not finished: it has no keys yet.',
+      'A in Default is not finished: the macro "Empty" is empty.',
       'F4 in Default is turned off.',
     ]);
     expect(found.map(({ hotkey }) => hotkeys.indexOf(hotkey))).toEqual([3, 4, 1, 2, 0]);

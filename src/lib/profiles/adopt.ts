@@ -18,6 +18,8 @@ export interface Here {
   readonly profiles: readonly Profile[];
   readonly macros: readonly Macro[];
   readonly scenes: readonly Scene[];
+  /** The names that something here calls, also those of what is gone. */
+  readonly called: Readonly<Record<'play' | 'scene' | 'profile', readonly string[]>>;
 }
 
 export interface Adopted extends SharedProfile {
@@ -28,7 +30,7 @@ export interface Adopted extends SharedProfile {
 const namesOf = (all: readonly { readonly name: string }[]) => all.map(({ name }) => name);
 
 /** A name that means nothing yet: `Red on` does when there is a `Red`, and `none` always. */
-function freeName(name: string, taken: readonly string[]): string {
+export function freeName(name: string, taken: readonly string[]): string {
   const alone = (text: string) => splitTurn(text, [])[0];
   const isFree = (wanted: string) =>
     !['none', 'next'].includes(wanted) &&
@@ -49,23 +51,26 @@ export function adopt(file: SharedProfile, here: Here): Adopted {
   const texts = { profiles: [profile], macros, snippets: [], rules: [] };
   const rename = (
     all: { name: string }[],
-    known: readonly { readonly name: string }[],
+    known: readonly string[],
     follow: (names: readonly string[], from: string, to: string) => void,
   ) => {
     for (const one of all) {
       const names = namesOf(all);
       const others = names.filter((name) => name !== one.name);
-      const name = freeName(one.name, [...namesOf(known), ...others]);
+      const name = freeName(one.name, [...known, ...others]);
       if (name !== one.name) follow(names, one.name, name);
       one.name = name;
     }
   };
-  rename(macros, here.macros, (_, from, to) => {
-    for (const binding of profile.bindings)
-      if (binding.action === 'play' && binding.value === from) binding.value = to;
-  });
-  rename(scenes, here.scenes, (...change) => renameEverywhere(texts, 'scene', ...change));
-  rename([profile], here.profiles, (...change) => renameEverywhere(texts, 'profile', ...change));
+  const { called } = here;
+  const taken = {
+    play: [...namesOf(here.macros), ...called.play],
+    scene: [...namesOf(here.scenes), ...called.scene],
+    profile: [...namesOf(here.profiles), ...called.profile],
+  };
+  rename(macros, taken.play, (...change) => renameEverywhere(texts, 'play', ...change));
+  rename(scenes, taken.scene, (...change) => renameEverywhere(texts, 'scene', ...change));
+  rename([profile], taken.profile, (...change) => renameEverywhere(texts, 'profile', ...change));
 
   const known = {
     scene: namesOf([...scenes, ...here.scenes]),

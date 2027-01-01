@@ -1,20 +1,24 @@
 <script lang="ts">
   import AddAction from './AddAction.svelte';
+  import EntryLine from './EntryLine.svelte';
   import { macroText } from '$lib/macros/recorder';
   import type { References } from '$lib/profiles/actions';
-  import type { ConfirmStore } from '$lib/state/confirm.svelte';
-  import type { ProfilesStore } from '$lib/state/profiles.svelte';
+  import { short } from '$lib/profiles/check';
   import type { Macro } from '$lib/profiles/model';
+  import type { ConfirmStore } from '$lib/state/confirm.svelte';
+  import { goThroughLines, type Folds } from '$lib/state/folds.svelte';
+  import type { ProfilesStore } from '$lib/state/profiles.svelte';
 
   interface Props {
     store: ProfilesStore;
+    folds: Folds<Macro>;
     /** What actions in a macro can refer to. */
     references: References;
     confirm: ConfirmStore;
   }
 
-  let { store, references, confirm }: Props = $props();
-  let recording = $state(-1);
+  let { store, folds, references, confirm }: Props = $props();
+  let recording = $state.raw<Macro | null>(null);
   const boxes = $state<(HTMLTextAreaElement | undefined)[]>([]);
 
   function record(event: KeyboardEvent, macro: Macro) {
@@ -45,31 +49,31 @@
       hotkeys.length + rules.length === 0 ||
       (await confirm.ask({
         title: `Delete "${macro.name}"?`,
-        message: `${uses(macro)}. Give what plays it something else to do before you save.`,
+        message: `${uses(macro)}. What plays it stays, but does nothing until it gets something else to do.`,
         confirmLabel: 'Delete macro',
         danger: true,
       }));
-    if (ok) store.macros.splice(index, 1);
+    if (ok) await folds.remove(macro, () => store.macros.splice(index, 1));
   }
 </script>
 
-{#each store.macros as macro, index (index)}
+{#snippet editor(macro: Macro, index: number)}
   <div class="macro">
     <div class="row">
       <input
         type="text"
         aria-label="Macro name"
         value={macro.name}
+        onfocus={store.beginNaming}
         oninput={(event) => store.renameMacro(macro, event.currentTarget.value)}
       />
-      <span class="muted uses">{uses(macro)}</span>
       <button
         class="btn btn-sm"
         aria-label="Record {macro.name}"
-        aria-pressed={recording === index}
-        onclick={() => (recording = recording === index ? -1 : index)}
+        aria-pressed={recording === macro}
+        onclick={() => (recording = recording === macro ? null : macro)}
       >
-        {recording === index ? 'Stop' : 'Record'}
+        {recording === macro ? 'Stop' : 'Record'}
       </button>
       <button
         class="btn btn-ghost btn-sm"
@@ -79,7 +83,7 @@
         Delete
       </button>
     </div>
-    {#if recording === index}
+    {#if recording === macro}
       <!-- svelte-ignore a11y_autofocus -->
       <textarea
         class="recording"
@@ -101,19 +105,49 @@
       <AddAction name={macro.name} {references} onadd={(text) => insert(text, macro, index)} />
     {/if}
   </div>
+{/snippet}
+
+{#if store.macros.length}
+  <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+  <ul aria-label="Your computer macros" onkeydown={goThroughLines}>
+    {#each store.macros as macro, index (macro)}
+      <EntryLine
+        entry={macro}
+        {folds}
+        name="macro {macro.name}"
+        matter={store.matters.of(macro)}
+        note={uses(macro)}
+      >
+        {#snippet line()}
+          <strong>{macro.name || 'Unnamed'}</strong> <span>{short(macro.text)}</span>
+        {/snippet}
+        {#snippet form()}{@render editor(macro, index)}{/snippet}
+      </EntryLine>
+    {/each}
+  </ul>
 {:else}
   <p class="muted">
     No computer macros yet. One macro can be played by hotkeys of several profiles.
   </p>
-{/each}
-<button class="btn btn-sm add" onclick={() => store.addMacro()}>New macro</button>
+{/if}
+<button
+  class="btn btn-sm add"
+  {@attach folds.endAt}
+  onclick={() => void folds.enter(store.addMacro())}
+>
+  New macro
+</button>
 
 <style>
+  ul {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+
   .macro {
     display: grid;
     gap: 0.4rem;
-    padding: 0.7rem 0;
-    border-bottom: 1px solid var(--border);
   }
 
   .row {
@@ -121,11 +155,6 @@
     flex-wrap: wrap;
     align-items: center;
     gap: 0.5rem;
-  }
-
-  .uses {
-    flex: 1;
-    font-size: 0.85rem;
   }
 
   textarea {

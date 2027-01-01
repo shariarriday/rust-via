@@ -1,3 +1,4 @@
+import { BASIC_KEYCODES } from '$lib/keycodes/basic';
 import type { AppList } from './apps';
 import type { Action, Binding, Macro, Profile, Scene, When } from './model';
 
@@ -195,6 +196,24 @@ export function firstValue(action: Action, to: References, explicit = false): st
   return first && explicit && turns(action, first) ? `${first} on` : first;
 }
 
+const KEYS = new Map(
+  BASIC_KEYCODES.flatMap((info) =>
+    [info.name, ...info.aliases].map((name) => [name.toUpperCase(), info] as const),
+  ),
+);
+
+/** A key in words people know: `LCTL` is `Left Ctrl`. One that is not known stays as it is. */
+export function keyInWords(name: string): string {
+  const bare = name.trim().replace(/^KC_/i, '');
+  const info = KEYS.get(`KC_${bare.toUpperCase()}`);
+  if (!info) return bare;
+  const { label, title } = info;
+  const held = /^([LR])(Ctrl|Shift|Alt|Win)$/.exec(label);
+  if (held) return `${held[1] === 'L' ? 'Left' : 'Right'} ${held[2]}`;
+  // Where the title has to explain itself, what is on the key is shorter.
+  return title.includes('(') && label ? label : title;
+}
+
 /** What a hotkey does, in a few words. */
 export function describeBinding({ action, value }: Binding, to: References): string {
   const choices = choicesOf(action, to) ?? [];
@@ -203,7 +222,7 @@ export function describeBinding({ action, value }: Binding, to: References): str
   const chosen = choices.find((choice) => choice.value === name)?.label ?? name;
   switch (action) {
     case 'remap':
-      return value.replace(/^KC_/i, '');
+      return keyInWords(value);
     case 'macro':
       return `Type ${value}`;
     case 'open':

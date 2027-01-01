@@ -27,8 +27,7 @@
   }
 </script>
 
-<div class="binding" class:off={!binding.enabled}>
-  <input type="checkbox" aria-label="Use hotkey {name}" bind:checked={binding.enabled} />
+<div class="binding">
   <input
     type="text"
     class="trigger"
@@ -58,11 +57,6 @@
     flex-wrap: wrap;
     align-items: center;
     gap: 0.5rem;
-    margin-top: 0.5rem;
-  }
-
-  .off > :global(:not([type='checkbox'], :focus-within)) {
-    opacity: 0.6;
   }
 
   .trigger {

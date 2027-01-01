@@ -10,7 +10,7 @@ definition. It is not affiliated with the VIA project.
   and switch the lighting, depending on the app in front. One key can do three things: tapped, held
   and double-tapped. Any key can be a modifier: hold Caps Lock or Space and press another key, such as
   `CAPS+T`. Fast typing does not set it off. Hold a key to see all your hotkeys on a picture of the keyboard.
-- **Text shortcuts:** type `;mail` in any app and your address takes its place.
+- **Text shortcuts:** type `,,mail` in any app and your address takes its place.
 - **Routines:** a macro can do things as well as type: `{do open zoom}{800}{do window left}`. _Add action_
   writes it for you.
 - **Automations:** things that happen without a key: at a time on the days you choose, when an app comes
@@ -125,10 +125,11 @@ Macro syntax: plain text is typed, `{KC_ENT}` taps a key, `{KC_LCTL,KC_C}` press
 `{+KC_LSFT}` and `{-KC_LSFT}` hold and release a key, and `{250}` waits 250 ms. `{date}`, `{time}`
 and `{clipboard}` type what they are at that moment.
 
-The **Hotkeys** tab lists the hotkeys of every profile in one place, points out clashes, and has the
-_Computer macros_ that you can record and use in several profiles.
+The **Hotkeys** tab has the hotkeys of every profile, one line each; click one to change it. It offers a few
+ready-made ones to start with, points out clashes, and has the _Computer macros_ that you can record and use in
+several profiles. What is not finished yet is kept, and never stops you from saving the rest.
 
-**Text shortcuts,** in the same tab, work while you type: `;mail` turns into your address, or `;now`
+**Text shortcuts,** in the same tab, work while you type: `,,mail` turns into your address, or `,,now`
 into the date and time. Begin them with a symbol, so that no normal word sets one off. To notice them,
 the app remembers the last 32 characters in memory, and only while you have shortcuts.
 

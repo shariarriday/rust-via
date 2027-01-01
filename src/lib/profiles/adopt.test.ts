@@ -15,6 +15,7 @@ const here = (change: Partial<Here> = {}): Here => ({
   profiles: [newProfile('Default'), newProfile('Code', { apps: ['Code.exe', 'codium'] })],
   macros: [{ name: 'Greeting', text: 'Mine' }],
   scenes: [scene('Red')],
+  called: { play: [], scene: [], profile: [] },
   ...change,
 });
 
@@ -55,6 +56,25 @@ describe("somebody's profile", () => {
     const lightsOn = here({ profiles: [newProfile('Lights on')] });
     const file = { profile: newProfile('Lights'), macros: [], scenes: [] };
     expect(adopt(file, lightsOn).profile.name).toBe('Lights (2)');
+  });
+
+  it('cannot become what a hotkey of the user still calls, although it is gone', () => {
+    const called = { play: ['Greet'], scene: ['Blue on'], profile: ['Games off', 'none'] };
+    const file = {
+      profile: newProfile('Games', {
+        bindings: [hotkey('F1', 'play', 'Greet'), hotkey('F2', 'scene', 'Blue')],
+      }),
+      macros: [{ name: 'Greet', text: 'Theirs' }],
+      scenes: [scene('Blue')],
+    };
+    const { profile, macros, scenes, leftOut } = adopt(file, here({ called }));
+    const names = [profile, ...macros, ...scenes].map(({ name }) => name);
+    expect(names).toEqual(['Games (2)', 'Greet (2)', 'Blue (2)']);
+    expect(profile.bindings.map(({ value }) => value)).toEqual(['Greet (2)', 'Blue (2)']);
+    expect(leftOut).toEqual([]);
+    // What is called is not there for that.
+    const calls = { ...file, scenes: [], macros: [] };
+    expect(adopt(calls, here({ called })).leftOut).toHaveLength(2);
   });
 
   it('leaves out hotkeys that refer to what is not there, and their macros', () => {

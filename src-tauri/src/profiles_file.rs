@@ -70,7 +70,7 @@ impl ProfilesFile {
     }
 
     fn read(&self) -> Result<Option<(Config, Compiled)>> {
-        let Some(config) = store::load::<Config>(&self.path)? else {
+        let Some(config) = Config::read(&self.path)? else {
             return Ok(None);
         };
         let compiled = config.compile()?;
@@ -99,7 +99,7 @@ impl ProfilesFile {
             self.notice = Some(notice);
             self.damaged = None;
         }
-        store::save(&self.path, config).with_context(|| self.path.display().to_string())
+        store::save(&self.path, &config.written()).with_context(|| self.path.display().to_string())
     }
 
     fn notice_path(&self) -> PathBuf {
@@ -204,6 +204,21 @@ mod tests {
         unblock(&dir);
         file.save(&loaded.config).unwrap();
         assert_eq!(file.problem, None);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn keeps_what_is_unfinished_until_the_next_start() {
+        let dir = folder("begun");
+        let path = dir.join("profiles.json");
+        let (mut file, mut loaded) = ProfilesFile::open(path.clone());
+        let begun = r#"{ "trigger": "", "action": "open", "value": "Word" }"#;
+        let bindings = &mut loaded.config.profiles[0].bindings;
+        bindings.push(serde_json::from_str(begun).unwrap());
+        file.save(&loaded.config).unwrap();
+        let (file, again) = ProfilesFile::open(path);
+        assert_eq!((file.notice, file.problem), (None, None));
+        assert_eq!(again.config, loaded.config);
         fs::remove_dir_all(dir).unwrap();
     }
 

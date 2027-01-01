@@ -25,6 +25,26 @@ export const DAYS: readonly (Choice & { readonly value: Day })[] = [
   { value: 'sun', label: 'Sun' },
 ];
 
+/** What sets an automation off, in a few words. */
+export function describeTrigger(trigger: RuleTrigger): string {
+  switch (trigger.on) {
+    case 'time': {
+      const days = DAYS.filter(({ value }) => trigger.days.includes(value));
+      const names = days.map(({ label }) => label).join(', ');
+      return `At ${trigger.at || 'a time'}, ${days.length === 7 ? 'every day' : names || 'on no day'}`;
+    }
+    case 'appFront':
+      return `When ${trigger.app || 'an app'} comes to the front`;
+    case 'appLeft':
+      return `When ${trigger.app || 'an app'} leaves the front`;
+    default: {
+      const label = TRIGGERS.find(({ value }) => value === trigger.on)?.label ?? '';
+      const what = label.startsWith('A ') ? label.replace('A', 'a') : `the ${label.toLowerCase()}`;
+      return `When ${what}`;
+    }
+  }
+}
+
 /** What another kind of trigger begins with. The app stays, whether it comes or goes. */
 export function newTrigger(on: RuleTrigger['on'], before?: RuleTrigger): RuleTrigger {
   switch (on) {

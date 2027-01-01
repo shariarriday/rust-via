@@ -28,8 +28,9 @@ async function setup(prepare: (native: FakeNative) => void = () => {}, keyboard 
   await store.load();
   const plugins = new PluginsStore(native);
   await plugins.refresh();
-  const onhotkeys = vi.fn();
-  render(ProfilesTab, { props: { controller, store, plugins, toasts, confirm, onhotkeys } });
+  const [onhotkeys, onentry] = [vi.fn(), vi.fn()];
+  const props = { controller, store, plugins, toasts, confirm, onhotkeys, onentry };
+  render(ProfilesTab, { props });
   const toast = () => toasts.items.at(-1)?.message;
   await screen.findByRole('navigation', { name: 'Profiles' });
   return { native, toast, confirm, onhotkeys };
@@ -411,6 +412,16 @@ describe('ProfilesTab', () => {
       expect(dialog.getByLabelText(/^F2/)).toBeChecked();
     });
 
+    it('says that a key does nothing which an older version switched off', async () => {
+      await setup();
+      const bindings = [hotkey('F1', { action: 'macro', value: '' })];
+      const profile = newProfile('Work', { apps: ['vim'], bindings });
+      await choose(JSON.stringify(shareProfile({ profile, macros: [], scenes: [] })));
+      const dialog = within(await screen.findByRole('dialog'));
+      const others = dialog.getByRole('list', { name: 'Other hotkeys' });
+      expect(others).toHaveTextContent('Does nothing, and no app gets the key');
+    });
+
     it('leaves names alone that are not in the list of apps', async () => {
       await setup();
       const bindings = [
@@ -611,13 +622,18 @@ describe('ProfilesTab', () => {
     it('writes one with what it uses', async () => {
       const download = vi.spyOn(files, 'downloadJson').mockImplementation(() => undefined);
       const { toast } = await setup((native) => {
-        native.profiles.profiles[0]!.bindings = [hotkey('F1', { action: 'play', value: 'Hi' })];
+        native.profiles.profiles[0]!.bindings = [
+          hotkey('F1', { action: 'play', value: 'Hi' }),
+          // What is not finished stays here, as nobody else could finish it.
+          hotkey('F2', { action: 'open', value: '' }),
+        ];
         native.profiles.macros = ['Hi', 'Private'].map((name) => ({ name, text: name }));
       });
       await fireEvent.click(screen.getByRole('button', { name: 'Export…' }));
       const [name, data] = download.mock.calls[0]!;
       expect(name).toMatch(/^default-.*\.json$/);
       expect(data).toMatchObject({ version: 1, macros: [{ name: 'Hi', text: 'Hi' }], scenes: [] });
+      expect(data).toHaveProperty('profile.bindings.length', 1);
       expect(toast()).toContain('Look it over before you pass it on');
       download.mockRestore();
     });

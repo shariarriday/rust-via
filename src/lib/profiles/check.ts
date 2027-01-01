@@ -1,5 +1,5 @@
 import { BASIC_KEYCODES } from '$lib/keycodes/basic';
-import { splitTurn, takesValue, type References } from './actions';
+import { splitTurn, type References } from './actions';
 import { actsOf } from './doings';
 import {
   aloneIn,
@@ -23,12 +23,15 @@ export interface Finding {
 export interface World {
   readonly windows: boolean;
   readonly references: References;
+  /** What a hotkey still lacks, as the core sees it; null for a finished one. */
+  readonly lacks: (binding: Binding) => string | null;
   /** The connected keyboard and the keys it can send, if that is known. */
   readonly keyboard: { readonly name: string; readonly keys: ReadonlySet<string> } | null;
 }
 
 const LONGEST = 60;
-const short = (text: string) => (text.length > LONGEST ? `${text.slice(0, LONGEST)}…` : text);
+export const short = (text: string): string =>
+  text.length > LONGEST ? `${text.slice(0, LONGEST)}…` : text;
 
 const nameOf = ({ profile }: Pick<Hotkey, 'profile'>) => profile.name || 'Unnamed';
 const sameDeed = (a: Binding, b: Binding) =>
@@ -41,16 +44,14 @@ const TOLD_BY_LAYERS = new Set(
 
 /** What is worth a look about hotkeys, the worst first. It only advises. */
 export function worthALook(hotkeys: readonly Hotkey[], world: World): Finding[] {
-  const { windows, references, keyboard } = world;
+  const { windows, references, keyboard, lacks } = world;
   const inUse = hotkeys.filter(({ binding }) => binding.enabled);
-  const onKeys = inUse.filter(({ binding }) => binding.trigger.trim());
+  const onKeys = inUse.filter(({ binding }) => binding.trigger.trim() && !lacks(binding));
   const general = onKeys.filter(({ profile }) => !profile.apps.length);
 
-  const unfinished = ({ binding: { trigger, action, value } }: Hotkey) => {
-    if (!trigger.trim()) return 'has no keys yet.';
-    const played = references.macros.find(({ name }) => action === 'play' && name === value);
-    const isEmpty = takesValue(action) && (!value.trim() || played?.text === '');
-    return isEmpty ? 'does nothing yet.' : null;
+  const unfinished = ({ binding }: Hotkey) => {
+    const what = lacks(binding);
+    return what && `is not finished: ${what}.`;
   };
 
   const never = ({ binding }: Hotkey) =>

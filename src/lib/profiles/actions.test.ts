@@ -4,6 +4,7 @@ import {
   choicesOf,
   describeBinding,
   firstValue,
+  keyInWords,
   MACRO_ACTIONS,
   RULE_ACTIONS,
   splitTurn,
@@ -115,7 +116,7 @@ describe('hotkey actions', () => {
   });
 
   it.each([
-    ['remap', 'KC_ESC', 'ESC'],
+    ['remap', 'KC_ESC', 'Escape'],
     ['macro', 'Hi', 'Type Hi'],
     ['play', 'Greeting', 'Greeting'],
     ['open', 'C:\\Apps\\Code.exe', 'Open Code'],
@@ -156,4 +157,19 @@ describe('hotkey actions', () => {
   ] as const)('describes %s %s', (action, value, text) => {
     expect(describeBinding(binding(action, value), to)).toBe(text);
   });
+
+  it.each([
+    ['LCTL', 'Left Ctrl'],
+    ['kc_right_shift', 'Right Shift'],
+    ['ALGR', 'Right Alt'],
+    ['LGUI', 'Left Win'],
+    ['BSPC', 'Backspace'],
+    ['pgup', 'Page Up'],
+    ['APP', 'Menu'],
+    ['MPLY', 'Play / pause'],
+    ['F13', 'F13'],
+    ['a', 'A'],
+    // Nobody knows that one, so it is said as it was typed.
+    ['KC_nope', 'nope'],
+  ])('says %s in words', (name, words) => expect(keyInWords(name)).toBe(words));
 });

@@ -203,6 +203,15 @@ describe('ComputerKeyCard', () => {
     expect(card().queryByRole('button')).not.toBeInTheDocument();
   });
 
+  it('does not draw a hotkey on a key that is not finished', async () => {
+    const begun = hotkey('F14', { value: '' });
+    const { controller } = await setup([hotkey('F13', { value: 'calc' }), begun]);
+    await controller.setKeycode(0, 0, 1, F13);
+    await controller.setKeycode(0, 0, 2, F13 + 1);
+    await waitFor(() => expect(screen.getByTestId('key-0-1')).toHaveTextContent('Open calc'));
+    expect(screen.getByTestId('key-0-2')).toHaveTextContent('F14');
+  });
+
   it('is only in the desktop app, and for real keys', async () => {
     const { controller, plugins, toasts } = await connectedDemo(undefined, { demo: false });
     const { unmount } = render(KeymapTab, { props: { controller, plugins, toasts } });

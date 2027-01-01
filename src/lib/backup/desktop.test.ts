@@ -51,6 +51,8 @@ describe('desktop backups', () => {
         bindings: [
           { ...base, action: 'macro', value: 'Hi{do run in-hotkey {1\\}}{do volume 40}' },
           { ...base, action: 'open', value: 'opened-by-hotkey' },
+          // Not filled in yet.
+          { ...base, action: 'open', value: ' ' },
         ],
       }),
     );
@@ -85,6 +87,28 @@ describe('desktop backups', () => {
     const other = await used();
     await restoreDesktop(other, desktop);
     expect(other.profiles.rules).toEqual([]);
+  });
+
+  it('has keys do nothing that an older backup has switched off', async () => {
+    const native = await used();
+    const base = { when: 'press', enabled: true } as const;
+    native.profiles.macros = ['', 'a'].map((text) => ({ name: text || 'Empty', text }));
+    native.profiles.profiles[0]!.bindings = [
+      { ...base, trigger: 'F1', action: 'macro', value: '' },
+      { ...base, trigger: 'F2', action: 'play', value: 'Empty' },
+      { ...base, trigger: 'F3', action: 'play', value: 'a' },
+      { ...base, trigger: 'F4', action: 'play', value: 'Gone' },
+    ];
+    const backup = await collectDesktop(native);
+    const acts = (desktop: object) => {
+      const read = readDesktop(JSON.parse(JSON.stringify({ desktop })))!;
+      const [first] = read.profiles.profiles;
+      return first!.bindings.map(({ action, value }) => `${action} ${value}`);
+    };
+    const left = ['play a', 'play Gone'];
+    expect(acts({ ...backup, version: undefined })).toEqual(['nothing ', 'nothing ', ...left]);
+    // By now it is one that the user has not filled in yet.
+    expect(acts(backup)).toEqual(['macro ', 'play Empty', ...left]);
   });
 
   it('goes on when a plugin is missing or refuses its settings', async () => {

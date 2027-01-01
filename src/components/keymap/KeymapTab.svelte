@@ -61,7 +61,7 @@
   /** What a key does, also when the computer does it. */
   function legendOf(code: number): KeyLegend {
     const onComputer =
-      profiles && references && computerLegend(code, codec, profiles.profiles, references);
+      profiles && references && computerLegend(code, codec, profiles.finished, references);
     return onComputer ?? codec.describe(code);
   }
 

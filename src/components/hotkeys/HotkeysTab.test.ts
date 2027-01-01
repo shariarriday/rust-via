@@ -5,9 +5,10 @@ import { PluginsStore } from '$lib/state/plugins.svelte';
 import { ProfilesStore } from '$lib/state/profiles.svelte';
 import { ToastStore } from '$lib/state/toasts.svelte';
 import { FakeNative, newProfile } from '../../test/fake-native';
+import { unfoldAll } from '../../test/unfold';
 import HotkeysTab from './HotkeysTab.svelte';
 
-async function setup(prepare: (native: FakeNative) => void = () => {}) {
+async function setup(prepare: (native: FakeNative) => void = () => {}, unfold = unfoldAll) {
   const native = new FakeNative();
   native.profiles.profiles = [
     newProfile('Default', {
@@ -28,6 +29,7 @@ async function setup(prepare: (native: FakeNative) => void = () => {}) {
   const plugins = new PluginsStore(native);
   await Promise.all([store.load(), plugins.load()]);
   render(HotkeysTab, { props: { store, plugins, toasts, confirm } });
+  await unfold();
   const save = () => fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
   return { native, toasts, confirm, save };
 }
@@ -294,7 +296,10 @@ describe('HotkeysTab', () => {
     await fireEvent.input(hotkeys().getAllByLabelText('Key or shortcut')[1]!, {
       target: { value: 'F1' },
     });
-    expect(hotkeys().getAllByText(/cannot be told apart/)).toHaveLength(2);
+    await fireEvent.input(hotkeys().getAllByLabelText('Action value')[1]!, {
+      target: { value: 'Word' },
+    });
+    expect(await hotkeys().findAllByText(/^Also tapped.* cannot be told apart$/)).toHaveLength(2);
     await fireEvent.change(how()[1]!, { target: { value: 'hold' } });
     expect(hotkeys().queryByText(/cannot be told apart/)).not.toBeInTheDocument();
 
@@ -434,7 +439,7 @@ describe('HotkeysTab', () => {
     await fireEvent.change(action, { target: { value: 'toggle' } });
     const ways = within(second!.getByLabelText('Which way')).getAllByRole('option');
     expect(ways.map(({ textContent }) => textContent)).toEqual(['On', 'Off']);
-    await fireEvent.click(second!.getByLabelText('Use automation 2'));
+    await fireEvent.click(automations().getByLabelText('Use automation 2'));
     await save();
     await waitFor(() => expect(toasts.items.at(-1)?.message).toBe('Changes saved.'));
     expect(native.profiles.rules).toEqual([

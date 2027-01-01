@@ -1,6 +1,6 @@
 import { BASIC_KEYCODES } from '$lib/keycodes/basic';
-import { describeBinding, type References } from './actions';
-import type { Binding, Profile, When } from './model';
+import { ACTIONS, describeBinding, takesValue, type References } from './actions';
+import type { Action, Binding, Matter, Profile, When } from './model';
 
 /** A hotkey with the profile it belongs to. */
 export interface Hotkey {
@@ -9,7 +9,13 @@ export interface Hotkey {
   /** Its place in the profile. */
   readonly index: number;
   /** Another hotkey with the same keys that it clashes with or stands in for. */
-  readonly note: { readonly text: string; readonly clash: boolean } | null;
+  readonly note: {
+    readonly text: string;
+    /** It cannot be saved like that. */
+    readonly clash: boolean;
+    /** What has the keys of one that is unfinished. */
+    readonly other?: Binding | undefined;
+  } | null;
 }
 
 const MODIFIERS: Readonly<Record<string, string>> = {
@@ -62,6 +68,51 @@ const HOW: Readonly<Record<When, string>> = { press: '', tap: '', hold: 'Hold: '
 export const describeHotkeys = (bindings: readonly Binding[], to: References, between = ' ') =>
   bindings.map((binding) => HOW[binding.when] + describeBinding(binding, to)).join(between);
 
+const PRESSED: Readonly<Record<When, string>> = {
+  press: '',
+  tap: 'tapped',
+  hold: 'held',
+  double: 'double-tapped',
+};
+
+/** Where the few words for a keycap leave out what a list has room for. */
+const FULL: Partial<Record<Action, string>> = {
+  remap: 'Act as ',
+  play: 'Play ',
+  window: 'Window: ',
+  text: 'Text: ',
+};
+
+/** The line of a list: the keys as they were typed, how they are pressed, and what happens. */
+export function readHotkey(binding: Binding, to: References) {
+  const { trigger, when, action, value } = binding;
+  const what = (FULL[action] ?? '') + describeBinding(binding, to);
+  // Without a value there is nothing to describe yet.
+  const isBlank = takesValue(action) && !value.trim();
+  const kind = ACTIONS.find((known) => known.value === action)?.label ?? action;
+  return { keys: trigger.trim(), how: PRESSED[when], what: isBlank ? kind : what };
+}
+
+/** What a line says about other hotkeys. */
+export function remarkOn({ binding, note }: Hotkey, to: References): string | null {
+  if (!note?.other) return note?.text ?? null;
+  const { how, what } = readHotkey(note.other, to);
+  return `${binding.trigger.trim()} is already used${how && `, ${how}`}: ${what}`;
+}
+
+/** The profiles without the hotkeys that are not at work, as they are unfinished. */
+export const withoutUnfinished = (
+  profiles: readonly Profile[],
+  matters: readonly Matter[],
+): Profile[] =>
+  profiles.map((profile, index) => {
+    const begun = matters.filter(
+      ({ list, profile: of, unfinished }) => list === 'bindings' && of === index && unfinished,
+    );
+    const bindings = profile.bindings.filter((_, at) => !begun.some((matter) => matter.at === at));
+    return { ...profile, bindings };
+  });
+
 /** The profiles where no hotkeys but their own work, nor text shortcuts. */
 export const aloneIn = (profiles: readonly Profile[]): readonly Profile[] =>
   profiles.filter(({ onlyOwnHotkeys, apps }) => onlyOwnHotkeys && apps.length > 0);
@@ -98,10 +149,14 @@ const actsAtOnce = ({ when }: Binding) => when === 'press';
 const apart = (a: Binding, b: Binding) =>
   a.when !== b.when && a.when !== 'press' && b.when !== 'press';
 
+/** Whether two hotkeys want the same of the same keys. */
+const rivals = (a: Binding, b: Binding) =>
+  sameKeys(a.trigger) === sameKeys(b.trigger) && !apart(a, b);
+
 /** Why a hotkey cannot work together with the others of its profile, if so. */
 function clash(binding: Binding, others: readonly Binding[]): string | null {
   const keys = sameKeys(binding.trigger);
-  const same = others.filter((other) => sameKeys(other.trigger) === keys && !apart(other, binding));
+  const same = others.filter((other) => rivals(other, binding));
   if (same.some(({ when }) => when === binding.when)) return 'Used twice in this profile';
   if (same.length)
     return 'Also tapped, held or double-tapped in this profile, so "Pressed" cannot be told apart';
@@ -129,8 +184,15 @@ export function unsavedKeys(now: readonly Profile[], saved: readonly Profile[]):
   return [...new Set(differ.map(({ keys }) => keys))];
 }
 
-/** Every hotkey of every profile, and which of them get in each other's way. */
-export function listHotkeys(profiles: readonly Profile[]): Hotkey[] {
+/**
+ * Every hotkey of every profile, and which of them get in each other's way. An unfinished one
+ * does not yet, as it is not at work. But whoever is filling it in should know that its keys are
+ * taken before doing the rest.
+ */
+export function listHotkeys(
+  profiles: readonly Profile[],
+  isUnfinished: (binding: Binding) => boolean = () => false,
+): Hotkey[] {
   const all = profiles.flatMap((profile) =>
     profile.bindings.map((binding, index) => ({ profile, binding, index })),
   );
@@ -138,13 +200,17 @@ export function listHotkeys(profiles: readonly Profile[]): Hotkey[] {
     const { profile, binding } = hotkey;
     const keys = sameKeys(binding.trigger);
     if (!keys || !binding.enabled) return { ...hotkey, note: null };
-    const rivals = all.filter((other) => other.binding !== binding && other.binding.enabled);
-    const text = clash(
-      binding,
-      rivals.filter((other) => other.profile === profile).map((other) => other.binding),
-    );
-    if (text) return { ...hotkey, note: { text, clash: true } };
-    const general = rivals.find(
+    const begun = isUnfinished(binding);
+    const isUsed = (one: Binding) =>
+      one !== binding && one.enabled && (begun || !isUnfinished(one));
+    const others = all.filter((other) => isUsed(other.binding));
+    const near = others.filter((other) => other.profile === profile).map((one) => one.binding);
+    const text = clash(binding, near);
+    if (text) {
+      const other = begun ? near.find((one) => rivals(one, binding)) : undefined;
+      return { ...hotkey, note: { text, clash: !begun, other } };
+    }
+    const general = others.find(
       (other) => other.profile.apps.length === 0 && sameKeys(other.binding.trigger) === keys,
     );
     return {

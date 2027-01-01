@@ -46,7 +46,7 @@ describe('what a hotkey does to the computer', () => {
       { verb: '', what: 'Keyboard layout German' },
       { verb: '', what: 'Retype in the next layout' },
     ]);
-    expect(doingsOf(hotkey('remap', 'KC_ESC'), to)).toEqual([{ verb: '', what: 'Acts as ESC' }]);
+    expect(doingsOf(hotkey('remap', 'KC_ESC'), to)).toEqual([{ verb: '', what: 'Acts as Escape' }]);
     expect(doingsOf(hotkey('play', 'Gone'), to)).toEqual([{ verb: '', what: 'Nothing' }]);
     // Which may be a key that the user needs.
     expect(doingsOf(hotkey('nothing', ''), to)).toEqual([

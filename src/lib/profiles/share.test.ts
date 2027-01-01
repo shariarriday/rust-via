@@ -63,6 +63,18 @@ describe('a profile in a file', () => {
     });
   });
 
+  it('can be from when an empty macro was how to have a key do nothing', () => {
+    const json = file();
+    Object.assign(json.profile.bindings[1]!, { value: '' });
+    json.macros[0]!.text = '';
+    const { profile: read, macros: left } = readShared(json);
+    expect(read.bindings).toEqual([
+      hotkey('F1', { action: 'nothing', value: '' }),
+      hotkey('F2', { action: 'nothing', value: '', when: 'tap', enabled: false }),
+    ]);
+    expect(left).toEqual([]);
+  });
+
   it('can be from before there were words for the title and profiles that are alone', () => {
     const json = file();
     delete json.profile.titleWords;

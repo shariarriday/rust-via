@@ -207,6 +207,7 @@ fn main() {
             commands::via_request,
             commands::get_profiles,
             commands::save_profiles,
+            commands::check_profiles,
             commands::profiles_status,
             commands::pause_profiles,
             commands::try_hotkeys,

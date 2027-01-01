@@ -20,6 +20,7 @@
   import { shareProfile } from '$lib/profiles/share';
   import type { ConfirmStore } from '$lib/state/confirm.svelte';
   import type { KeyboardController } from '$lib/state/keyboard-controller.svelte';
+  import type { Entry } from '$lib/state/matters.svelte';
   import type { PluginsStore } from '$lib/state/plugins.svelte';
   import type { ProfilesStore } from '$lib/state/profiles.svelte';
   import type { ToastStore } from '$lib/state/toasts.svelte';
@@ -34,9 +35,11 @@
     confirm: ConfirmStore;
     /** Shows the hotkeys of a profile in the Hotkeys tab. */
     onhotkeys: (profile: Profile) => void;
+    /** Shows something there that is unfinished or wrong. */
+    onentry: (entry: Entry) => void;
   }
 
-  let { controller, store, plugins, toasts, confirm, onhotkeys }: Props = $props();
+  let { controller, store, plugins, toasts, confirm, onhotkeys, onentry }: Props = $props();
   const lighting = $derived(
     findLightingControls(collectControls(controller.definition?.menus ?? [])),
   );
@@ -91,8 +94,10 @@
     }
   }
 
-  function exportProfile(profile: Profile) {
+  function exportProfile() {
     const { macros, scenes } = store;
+    // Whoever gets it could not finish what only the user knows.
+    const profile = store.finished[store.selected]!;
     downloadJson(backupFilename(profile.name), shareProfile({ profile, macros, scenes }));
     toasts.push(
       'info',
@@ -222,12 +227,11 @@
             <input
               type="text"
               value={profile.name}
+              onfocus={store.beginNaming}
               oninput={(event) => store.renameProfile(profile, event.currentTarget.value)}
             />
           </label>
-          <button class="btn btn-ghost btn-sm" onclick={() => exportProfile(profile)}>
-            Export…
-          </button>
+          <button class="btn btn-ghost btn-sm" onclick={exportProfile}> Export… </button>
           <button class="btn btn-ghost btn-sm" onclick={() => removeProfile(profile.name)}>
             Delete profile
           </button>
@@ -444,7 +448,7 @@
     {#if store.displaysProblem}<p class="error-text">{store.displaysProblem}</p>{/if}
   </section>
 
-  <SaveBar {store} {toasts} />
+  <SaveBar {store} {toasts} onshow={onentry} where=" in the Hotkeys tab" />
 {:else}
   <p class="muted">Loading profiles…</p>
 {/if}

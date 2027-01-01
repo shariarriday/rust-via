@@ -165,15 +165,43 @@ describe('App', () => {
     // One more is for this profile, unless another one is chosen.
     await fireEvent.click(screen.getByRole('button', { name: 'Add hotkey' }));
     expect(triggers()).toEqual(['F2', '']);
+    await waitFor(() => expect(screen.getAllByLabelText('Key or shortcut')[1]).toHaveFocus());
     await fireEvent.click(screen.getByRole('button', { name: 'Show those of every profile' }));
-    expect(triggers()).toEqual(['F1', 'F2', '']);
+    const count = () => screen.getAllByLabelText(/^Use hotkey/).length;
+    expect(count()).toBe(3);
+    // Of the whole list only the new one is unfolded.
+    expect(triggers()).toEqual(['']);
     expect(screen.getByRole('heading', { name: 'Hotkeys' })).toHaveFocus();
 
     // The tab by itself shows all of them.
     await openCode();
     await fireEvent.click(screen.getByRole('tab', { name: /^Profiles/ }));
     await fireEvent.click(screen.getByRole('tab', { name: /^Hotkeys/ }));
-    await waitFor(() => expect(triggers()).toEqual(['F1', 'F2', '']));
+    await waitFor(() => expect(count()).toBe(3));
+  });
+
+  it('leads from the Profiles tab to a hotkey that is wrong', async () => {
+    const native = new FakeNative();
+    const hotkey = { action: 'run', value: 'calc', when: 'press', enabled: true } as const;
+    const triggers = ['F1', 'Ctrl+nope', ''];
+    const bindings = triggers.map((trigger) => ({ ...hotkey, trigger }));
+    native.profiles.profiles = [newProfile('Default', { bindings })];
+    render(App, { props: { native } });
+    await fireEvent.click(await screen.findByRole('tab', { name: /^Profiles/ }));
+    const wrong = '1 entry in the Hotkeys tab is wrong. Put it right to save.';
+    expect(await screen.findByText(wrong)).toBeVisible();
+    const unfinished = '1 unfinished in the Hotkeys tab: kept, but does nothing yet.';
+    expect(screen.getByText(unfinished)).toBeVisible();
+    const show = { name: 'Show what is wrong or unfinished in the Hotkeys tab' };
+    await fireEvent.click(screen.getByRole('button', show));
+    await waitFor(() => expect(screen.getByLabelText('Key or shortcut')).toHaveFocus());
+    expect(screen.getByLabelText('Key or shortcut')).toHaveValue('Ctrl+nope');
+    expect(screen.getByRole('tab', { name: 'Hotkeys' })).toHaveAttribute('aria-selected', 'true');
+
+    // Whoever comes back to the tab begins at the list again.
+    await fireEvent.click(screen.getByRole('tab', { name: /^Profiles/ }));
+    await fireEvent.click(screen.getByRole('tab', { name: /^Hotkeys/ }));
+    expect(screen.queryByLabelText('Key or shortcut')).not.toBeInTheDocument();
   });
 
   it("reads the keyboard's own lighting again when profiles rest", async () => {

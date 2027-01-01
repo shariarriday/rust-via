@@ -29,6 +29,16 @@ fn yes() -> bool {
     true
 }
 
+impl Snippet {
+    /// Whether it can be typed besides these.
+    pub fn fits(&self, others: &[&Self]) -> Result<()> {
+        let typed = |snippet: &Self| snippet.typed.to_ascii_lowercase();
+        let both = |other: &&&Self| self.enabled && other.enabled;
+        let mut rivals = others.iter().filter(both);
+        rivals.try_for_each(|other| tell_apart(&typed(self), &typed(other)))
+    }
+}
+
 /// The snippets in use, checked: what is typed and what takes its place.
 #[derive(Debug, Default)]
 pub struct Snippets(Vec<(String, Vec<Step>)>);
@@ -58,15 +68,7 @@ impl Snippets {
         }
         for (i, (typed, _)) in ready.iter().enumerate() {
             for (other, _) in ready.iter().skip(i + 1) {
-                ensure!(typed != other, "there are two text shortcuts \"{typed}\"");
-                let (short, long) = match typed.len() < other.len() {
-                    true => (typed, other),
-                    false => (other, typed),
-                };
-                ensure!(
-                    !long.contains(short),
-                    "text shortcut \"{long}\" cannot be typed, because \"{short}\" comes first"
-                );
+                tell_apart(typed, other)?;
             }
         }
         Ok(Self(ready))
@@ -75,6 +77,20 @@ impl Snippets {
     pub fn is_empty(&self) -> bool {
         self.0.is_empty()
     }
+}
+
+/// Refuses two of which only one could ever be typed. Both are in lower case.
+fn tell_apart(typed: &str, other: &str) -> Result<()> {
+    ensure!(typed != other, "there are two text shortcuts \"{typed}\"");
+    let (short, long) = match typed.len() < other.len() {
+        true => (typed, other),
+        false => (other, typed),
+    };
+    ensure!(
+        !long.contains(short),
+        "text shortcut \"{long}\" cannot be typed, because \"{short}\" comes first"
+    );
+    Ok(())
 }
 
 /// The last characters typed, in lower case, as on a US keyboard.

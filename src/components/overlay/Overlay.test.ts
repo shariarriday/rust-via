@@ -27,6 +27,9 @@ function setup() {
     binding('Ctrl+Shift+F2', 'notes'),
     binding('F3', 'nothing', { enabled: false }),
     binding('SPACE+J', 'music'),
+    // Only begun, and so not at work.
+    binding('F5', ''),
+    binding('', 'mail'),
   ];
   native.profiles.profiles.push({
     ...structuredClone(general!),
@@ -47,7 +50,7 @@ describe('Overlay', () => {
     const keyboard = await screen.findByRole('group', { name: 'Hotkeys' });
     expect(keyboard).toHaveTextContent('Open terminal');
     expect(keyboard).not.toHaveTextContent('Open calc');
-    expect(keyboard).toHaveTextContent('ESC');
+    expect(keyboard).toHaveTextContent('Escape');
     // This keyboard has F1 on another layer only, so there is nowhere to draw it.
     expect(screen.getAllByRole('listitem').map((item) => item.textContent)).toEqual([
       'F1 Open help',

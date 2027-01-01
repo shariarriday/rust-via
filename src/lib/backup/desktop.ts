@@ -3,11 +3,14 @@ import type { PluginBackend } from '$lib/plugins/model';
 import type { ProfilesBackend } from '$lib/native';
 import { actsIn } from '$lib/macros/routine';
 import type { ProfilesConfig } from '$lib/profiles/model';
+import { emptyMacrosDoNothing } from '$lib/profiles/older';
 import { errorMessage } from '$lib/utils/async';
 import { BackupError } from './backup';
 
 /** What the desktop app keeps on this computer, inside a backup file. */
 export interface DesktopBackup {
+  /** Since 2, a hotkey whose macro is empty is unfinished. Older backups have no version. */
+  readonly version?: 2;
   readonly profiles: Omit<ProfilesConfig, 'paused'>;
   /** The most important first. */
   readonly plugins: readonly {
@@ -28,6 +31,7 @@ export async function collectDesktop(desktop: Desktop): Promise<DesktopBackup> {
   ]);
   const { profiles, macros, snippets, scenes, rules, screen, tapTime } = config;
   return {
+    version: 2,
     profiles: { profiles, macros, snippets, scenes, rules, screen, tapTime },
     plugins: plugins.map(({ id, enabled, settings }) => ({ id, enabled, settings })),
     quiet,
@@ -53,7 +57,18 @@ export function readDesktop(json: unknown): DesktopBackup | null {
     desktop.plugins.every((plugin) => isObject(plugin) && isObject(plugin.settings)) &&
     isObject(desktop.quiet);
   if (!valid) throw new BackupError('The profiles and plugins in this backup are damaged.');
-  return desktop as unknown as DesktopBackup;
+  const backup = desktop as unknown as DesktopBackup;
+  return backup.version ? backup : fromOlder(backup);
+}
+
+/** Has keys that were switched off stay so. What an older backup lacks, the core fills in. */
+function fromOlder(backup: DesktopBackup): DesktopBackup {
+  const { macros = [] }: Partial<ProfilesConfig> = backup.profiles;
+  const profiles = backup.profiles.profiles.map((profile) => ({
+    ...profile,
+    bindings: emptyMacrosDoNothing(profile.bindings ?? [], macros),
+  }));
+  return { ...backup, profiles: { ...backup.profiles, profiles } };
 }
 
 /**
@@ -69,7 +84,8 @@ export function programsIn({ profiles }: DesktopBackup): string[] {
   const acts = asked.flatMap((act) => (act.action === 'macro' ? actsIn(act.value) : [act]));
   acts.push(...texts.flatMap(actsIn));
   const starts = acts.filter(({ action }) => action === 'run' || action === 'open');
-  return [...new Set(starts.map(({ value }) => value.trim()))];
+  // One that is unfinished names none yet.
+  return [...new Set(starts.map(({ value }) => value.trim()))].filter(Boolean);
 }
 
 /** How many automations of a backup are on: they act without anybody asking. */

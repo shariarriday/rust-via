@@ -92,15 +92,17 @@ The status table below is the source of truth for what is done.
 | 62  | Offering the keymap back that a firmware update has reset                     | Done. See [configurator.md](configurator.md#after-a-firmware-update). Not tried with a real reset.                                                                                                                           |
 | 63  | A list of what works on this computer                                         | Done. See [configurator.md](configurator.md#does-everything-work-here). Not tried on a real desktop.                                                                                                                         |
 | 64  | Trying hotkeys in the app's own window                                        | Done. See [profiles.md](profiles.md#trying-hotkeys). Not tried live.                                                                                                                                                         |
+| 65  | Hotkeys as lines that unfold, and ready-made ones to start with               | Done. See [profiles.md](profiles.md#hotkeys-tab). Not tried with a screen reader.                                                                                                                                            |
+| 66  | Keeping unfinished entries without blocking the rest                          | Done. See [profiles.md](profiles.md#unfinished-entries).                                                                                                                                                                     |
 
 ### Verified so far
 
 All of this runs in Docker and on CI:
 
-- 779 UI unit and component tests, at about 95% statement coverage;
-- 35 Playwright end-to-end tests;
+- 836 UI unit and component tests, at about 95% statement coverage;
+- 37 Playwright end-to-end tests;
 - a standalone C test for the optional firmware extension;
-- 451 Rust unit tests;
+- 462 Rust unit tests;
 - clippy with warnings as errors for Linux and Windows;
 - Linux deb and rpm packages build.
 

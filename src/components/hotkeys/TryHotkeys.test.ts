@@ -5,6 +5,7 @@ import { PluginsStore } from '$lib/state/plugins.svelte';
 import { ProfilesStore } from '$lib/state/profiles.svelte';
 import { ToastStore } from '$lib/state/toasts.svelte';
 import { FakeNative, newProfile } from '../../test/fake-native';
+import { unfoldAll } from '../../test/unfold';
 import HotkeysTab from './HotkeysTab.svelte';
 
 async function setup(prepare: (native: FakeNative) => void = () => {}) {
@@ -21,6 +22,7 @@ async function setup(prepare: (native: FakeNative) => void = () => {}) {
   const plugins = new PluginsStore(native);
   const props = { store, plugins, toasts: new ToastStore(), confirm: new ConfirmStore() };
   const view = render(HotkeysTab, { props });
+  await unfoldAll();
   const card = within(screen.getByRole('region', { name: 'Try them here' }));
   return { native, store, card, box: card.getByLabelText('Box to try hotkeys in'), ...view };
 }

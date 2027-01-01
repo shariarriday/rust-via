@@ -12,9 +12,11 @@
     keys: string;
     hotkeys: readonly Hotkey[];
     profiles: readonly Profile[];
+    /** Goes to the first one that was found. */
+    onfound: () => void;
   }
 
-  let { words = $bindable(), keys = $bindable(), hotkeys, profiles }: Props = $props();
+  let { words = $bindable(), keys = $bindable(), hotkeys, profiles, onfound }: Props = $props();
   let button = $state<HTMLButtonElement>();
   const recorder = new KeyRecorder((pressed) => {
     keys = pressed;
@@ -35,6 +37,7 @@
     placeholder="Find…"
     bind:value={words}
     oninput={() => (keys = '')}
+    onkeydown={(event) => event.key === 'Enter' && !event.isComposing && onfound()}
   />
   <button
     class="btn btn-sm"

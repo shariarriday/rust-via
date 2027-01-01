@@ -80,6 +80,11 @@
   box-sizing: border-box;
 }
 
+/* What is gone to must not end up under the header, which stays at the top. */
+html {
+  scroll-padding-top: 4.5rem;
+}
+
 html,
 body {
   margin: 0;

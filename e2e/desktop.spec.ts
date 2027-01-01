@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 import { ANSWERS, withCore } from './fake-core';
 
 test('draws the hotkeys in the overlay window', async ({ page }) => {
@@ -6,7 +6,7 @@ test('draws the hotkeys in the overlay window', async ({ page }) => {
   await page.setViewportSize({ width: 1080, height: 560 });
   await page.goto('/overlay.html');
   const keyboard = page.getByRole('group', { name: 'Hotkeys' });
-  await expect(keyboard).toContainText('ESC Hold: LCTL');
+  await expect(keyboard).toContainText('Escape Hold: Left Ctrl');
   await expect(keyboard).toContainText('Open firefox');
   const shortcuts = page.getByRole('list', { name: 'Shortcuts' });
   await expect(shortcuts).toContainText('Ctrl+W Left half');
@@ -150,6 +150,7 @@ test('tries hotkeys out in a box, and nowhere else in the window', async ({ page
   await expect.poll(async () => (await tried()).length).toBeGreaterThan(2);
   expect(new Set(await tried())).toEqual(new Set(['Default']));
 
+  await page.getByRole('button', { name: /^A tapped/ }).click();
   await page
     .getByRole('button', { name: /^Record key/ })
     .first()
@@ -169,13 +170,22 @@ test('gives a key a hold action and saves it', async ({ page }) => {
   await withCore(page);
   await page.goto('/');
   await page.getByRole('tab', { name: 'Hotkeys' }).click();
+  await page.getByRole('button', { name: /^Q Open/ }).click();
   await page.getByRole('button', { name: 'Add hotkey' }).click();
   await page.getByLabel('Key or shortcut').last().fill('Q');
-  await expect(page.getByText(/cannot be told apart|Used twice/).first()).toBeVisible();
-  await page.getByLabel('How it is pressed').nth(2).selectOption('tap');
+  // Before there is an app to open, the keys are known to be taken. Only the new one says so.
+  await expect(page.getByText('Q is already used: Open firefox')).toBeVisible();
+  await expect(page.getByText(/^Not finished: say what it does\. Q is already used/)).toBeVisible();
+  await expect(page.getByText(/is wrong|are wrong/)).toHaveCount(0);
+  await page.getByLabel('How it is pressed').first().selectOption('tap');
   await page.getByLabel('How it is pressed').last().selectOption('hold');
-  await expect(page.getByText(/cannot be told apart|Used twice/)).toHaveCount(0);
+  await expect(page.getByText('Q is already used')).toHaveCount(0);
   await page.getByLabel('Action', { exact: true }).last().selectOption('overlay');
+  await expect(page.getByText(/unfinished:/)).toHaveCount(0);
+  await page.getByLabel('How it is pressed').last().selectOption('tap');
+  await expect(page.getByText('Used twice in this profile')).toHaveCount(2);
+  await page.getByLabel('How it is pressed').last().selectOption('hold');
+  await expect(page.getByText('Used twice in this profile')).toHaveCount(0);
   await page.getByRole('button', { name: 'Save changes' }).click();
   await expect(page.getByText('Changes saved.')).toBeVisible();
   const saved = await page.evaluate(
@@ -395,7 +405,104 @@ test('says which hotkeys are worth a look, and finds one by its keys', async ({ 
   await expect(page.getByText('SPC is free.')).toBeVisible();
   await expect(page.getByRole('button', { name: 'Press its keys' })).toBeVisible();
   await page.getByRole('button', { name: 'Show all hotkeys' }).click();
-  await expect(triggers).toHaveCount(5);
+  await expect(page.getByLabel(/^Use hotkey/)).toHaveCount(5);
+});
+
+/** The settings of somebody who has just installed the app. */
+function fresh() {
+  const config = structuredClone(ANSWERS.get_profiles);
+  config.profiles[0]!.bindings = [];
+  return config;
+}
+
+const savedLast = (page: Page) =>
+  page.evaluate(() =>
+    (window as unknown as { saved: (typeof ANSWERS.get_profiles)[] }).saved.at(-1)!,
+  );
+
+test('makes the first hotkeys in a minute, and tries them out', async ({ page }) => {
+  await withCore(page, { get_profiles: fresh() });
+  await page.goto('/');
+  await page.getByRole('tab', { name: 'Hotkeys' }).click();
+  const hotkeys = page.getByRole('region', { name: 'Hotkeys', exact: true });
+  await hotkeys.getByRole('button', { name: 'Caps Lock as Esc and Ctrl' }).click();
+  await expect(hotkeys.getByRole('button', { name: 'CAPS tapped Act as Escape' })).toBeFocused();
+  await page.keyboard.press('ArrowDown');
+  await expect(hotkeys.getByRole('button', { name: 'CAPS held Act as Left Ctrl' })).toBeFocused();
+
+  await hotkeys.getByRole('button', { name: 'A key for the microphone' }).click();
+  await expect(hotkeys.getByLabel('Key or shortcut')).toBeFocused();
+  await expect(page.getByText('1 unfinished: kept, but does nothing yet.')).toBeVisible();
+  await page.keyboard.type('F9');
+  await expect(page.getByText(/unfinished/)).toHaveCount(0);
+
+  // By the keyboard alone, the message is the next stop after the button.
+  await page.getByRole('button', { name: 'Save changes' }).focus();
+  await page.keyboard.press('Enter');
+  await expect(page.getByText('Changes saved.')).toBeVisible();
+  await page.keyboard.press('Tab');
+  await expect(page.getByRole('button', { name: 'Try it' })).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(page.getByLabel('Box to try hotkeys in')).toBeFocused();
+  await expect(page.getByText('Hotkeys work now.')).toBeVisible();
+  const { bindings } = (await savedLast(page)).profiles[0]!;
+  expect(bindings.map(({ trigger, value, when }) => [trigger, value, when])).toEqual([
+    ['CAPS', 'ESC', 'tap'],
+    ['CAPS', 'LCTL', 'hold'],
+    ['F9', 'microphone', 'press'],
+  ]);
+  await expect(hotkeys.getByRole('button', { name: 'A key for an app' })).toHaveCount(0);
+
+  // From now on, there are links to the rest of the tab.
+  await page.getByRole('link', { name: 'Text shortcuts 0' }).click();
+  const heading = page.getByRole('heading', { name: 'Text shortcuts' });
+  await expect(heading).toBeInViewport();
+  await expect(heading).toBeFocused();
+});
+
+test('saves what is finished, and keeps the rest with the reason beside it', async ({ page }) => {
+  await withCore(page);
+  // As with text of twice the size in a small window.
+  await page.setViewportSize({ width: 340, height: 700 });
+  await page.goto('/');
+  await page.getByRole('tab', { name: 'Hotkeys' }).click();
+  const hotkeys = page.getByRole('region', { name: 'Hotkeys', exact: true });
+  await hotkeys.getByRole('button', { name: 'Add hotkey' }).click();
+  await hotkeys.getByRole('button', { name: /^F13 Volume/ }).click();
+  const keys = hotkeys.getByLabel('Key or shortcut');
+  await keys.first().fill('Ctrl+nope');
+  await expect(
+    hotkeys.getByText('Cannot be saved: unknown key "nope" in "Ctrl+nope".'),
+  ).toBeVisible();
+  await page.getByRole('button', { name: 'Save changes' }).click();
+  await expect(page.getByText('Could not save: unknown key "nope" in "Ctrl+nope"')).toBeVisible();
+
+  await keys.first().fill('F14');
+  await page.getByRole('button', { name: 'Save changes' }).click();
+  await expect(page.getByText('Changes saved.')).toBeVisible();
+  await expect(page.getByText('1 unfinished: kept, but does nothing yet.')).toBeVisible();
+  const width = () => page.evaluate(() => document.documentElement.scrollWidth);
+  expect(await width()).toBeLessThanOrEqual(340);
+
+  // After a start it is still there, folded like the others.
+  const saved = await savedLast(page);
+  expect(saved.profiles[0]?.bindings.slice(-2).map(({ trigger }) => trigger)).toEqual(['F14', '']);
+  const later = await page.context().newPage();
+  await withCore(later, { get_profiles: saved });
+  await later.goto('/');
+  await later.getByRole('tab', { name: 'Hotkeys' }).click();
+  await expect(later.getByText('Not finished: it has no keys yet.', { exact: true })).toBeVisible();
+  const field = later.getByLabel('Key or shortcut');
+  await expect(field).toHaveCount(0);
+  await later.getByRole('button', { name: 'Show what is unfinished' }).click();
+  await expect(field).toBeFocused();
+  await expect(field).toBeInViewport();
+  await field.fill('F15');
+  await later.getByLabel('Action value').fill('Word');
+  await expect(later.getByRole('button', { name: 'F15 Open Word' })).toBeVisible();
+  await later.getByRole('button', { name: 'Save changes' }).click();
+  await expect(later.getByText('Changes saved.')).toBeVisible();
+  await expect(later.getByText(/unfinished/)).toHaveCount(0);
 });
 
 test('sets up a call: push to talk, the volume of the app and an automation', async ({ page }) => {

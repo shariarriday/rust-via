@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onDestroy, untrack } from 'svelte';
+  import { CARDS } from './OnThisTab.svelte';
   import { unsavedKeys } from '$lib/profiles/hotkeys';
   import type { ProfilesStore } from '$lib/state/profiles.svelte';
   import { HotkeyTrial } from '$lib/state/trial.svelte';
@@ -12,10 +13,17 @@
   let { store }: Props = $props();
   const trial = untrack(() => new HotkeyTrial((profile) => store.tryHotkeys(profile)));
   let chosen = $state('');
+  let box = $state<HTMLTextAreaElement>();
   const saved = $derived(store.savedProfiles);
   const profile = $derived(saved.find(({ name }) => name === chosen) ?? saved[0]);
   const unsaved = $derived(unsavedKeys(store.profiles, saved));
   const paused = $derived(store.status?.paused ?? false);
+
+  /** Goes into the box, to try the hotkeys of a profile. */
+  export function enter(name: string) {
+    chosen = name;
+    box?.focus();
+  }
 
   // A box that goes away does not say that it loses the focus.
   onDestroy(trial.stop);
@@ -23,7 +31,7 @@
 
 <section class="card" aria-label="Try them here">
   <div class="card-head">
-    <h2>Try them here</h2>
+    <h2 id={CARDS.trying} tabindex="-1">Try them here</h2>
     <p>
       Hotkeys rest in this window, but not while you are in this box. What they do is real: they
       close windows, quit programs, lock the computer and run commands.
@@ -49,6 +57,7 @@
     aria-describedby="leave-the-box"
     placeholder="Click here, then press a hotkey."
     disabled={!profile}
+    bind:this={box}
     onfocus={() => profile && trial.start(profile.name)}
     onblur={trial.stop}></textarea>
   <p id="leave-the-box" class="muted">Tab leaves the box. If Tab is a hotkey, Shift+Tab does.</p>

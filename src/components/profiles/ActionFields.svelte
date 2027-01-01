@@ -51,6 +51,10 @@
     turned ? splitTurn(value, choices?.map((choice) => choice.value) ?? []) : [value, '' as const],
   );
 
+  const isGone = $derived(choices !== null && !choices.some(({ value }) => value === name));
+  /** A device may come back, but without these there is nothing to do. */
+  const needsOther = $derived(isGone && ['play', 'scene', 'profile'].includes(action));
+
   /** Values of one action mean nothing to another. */
   function setAction(next: Action) {
     action = next;
@@ -74,13 +78,14 @@
   <select
     class="grow"
     aria-label="Action value"
+    aria-invalid={needsOther || undefined}
     value={name}
     onchange={(event) => setName(event.currentTarget.value)}
   >
     {#each choices as choice, index (index)}
       <option value={choice.value}>{choice.label}</option>
     {/each}
-    {#if !choices.some(({ value }) => value === name)}
+    {#if isGone}
       <option value={name}>{name ? `${name} (missing)` : 'Nothing to choose yet'}</option>
     {/if}
   </select>

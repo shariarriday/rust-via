@@ -15,6 +15,7 @@
   import type { AppStore } from '$lib/state/app.svelte';
   import type { ConfirmStore } from '$lib/state/confirm.svelte';
   import type { KeyboardController } from '$lib/state/keyboard-controller.svelte';
+  import type { Entry } from '$lib/state/matters.svelte';
   import type { PluginsStore } from '$lib/state/plugins.svelte';
   import type { ProfilesStore } from '$lib/state/profiles.svelte';
   import type { RestorePointsStore } from '$lib/state/restore-points.svelte';
@@ -104,10 +105,18 @@
   let active = $state<TabId>('keymap');
   /** The profile whose hotkeys are shown; null for all of them. */
   let hotkeysOf = $state.raw<Profile | null>(null);
+  /** What the Hotkeys tab goes to when it opens. */
+  let entry = $state.raw<Entry | null>(null);
 
   function open(tab: TabId, profile: Profile | null = null) {
     active = tab;
     hotkeysOf = profile;
+    entry = null;
+  }
+
+  function showEntry(one: Entry) {
+    open('hotkeys');
+    entry = one;
   }
 
   async function showHotkeys(profile: Profile) {
@@ -178,6 +187,7 @@
       {app}
       {controller}
       bind:only={hotkeysOf}
+      {entry}
     />
   {:else if current === 'profiles' && profiles}
     <ProfilesTab
@@ -187,6 +197,7 @@
       {toasts}
       {confirm}
       onhotkeys={showHotkeys}
+      onentry={showEntry}
     />
   {:else if current === 'tester'}
     <KeyTesterTab {controller} typing={native} />

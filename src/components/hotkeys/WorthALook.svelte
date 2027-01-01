@@ -12,17 +12,20 @@
     hotkeys: readonly Hotkey[];
     references: References;
     controller: KeyboardController | null;
+    lacks: World['lacks'];
     onshow: (hotkey: Hotkey) => void;
   }
 
-  let { hotkeys, references, controller, onshow }: Props = $props();
+  let { hotkeys, references, controller, lacks, onshow }: Props = $props();
 
   const keyboard = $derived.by((): World['keyboard'] => {
     if (!controller?.ready || controller.isDemo || !controller.codec) return null;
     const keys = keysOf(controller.keymap, controller.macros, controller.codec);
     return keys && { name: controller.definition?.name ?? controller.productName, keys };
   });
-  const findings = $derived(worthALook(hotkeys, { windows: onWindows(), references, keyboard }));
+  const findings = $derived(
+    worthALook(hotkeys, { windows: onWindows(), references, keyboard, lacks }),
+  );
 </script>
 
 <AdviceList

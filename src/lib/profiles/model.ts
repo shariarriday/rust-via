@@ -168,6 +168,18 @@ export interface ProfilesConfig {
   tapTime: number;
 }
 
+/** What is the matter with an entry (src-tauri/src/profiles/unfinished.rs). */
+export interface Matter {
+  /** Where the entry is; `profile` is only for bindings. */
+  readonly list: 'bindings' | 'macros' | 'snippets' | 'rules';
+  readonly profile?: number;
+  readonly at: number;
+  /** It lacks something: it is kept, but not at work. Otherwise it is wrong, and cannot be saved. */
+  readonly unfinished: boolean;
+  /** Such as `choose the program to open`. */
+  readonly text: string;
+}
+
 export interface ProfilesStatus {
   paused: boolean;
   /** This window is in front, so profiles rest: keys and lighting are the keyboard's own. */

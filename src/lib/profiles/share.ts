@@ -11,6 +11,7 @@ import {
   type Scene,
   type Setting,
 } from './model';
+import { emptyMacrosDoNothing } from './older';
 
 /*
  * One profile in a file, to pass on, with the macros and scenes its hotkeys use.
@@ -177,5 +178,8 @@ export function readShared(json: unknown): SharedProfile {
   }));
   refuseTwins(macros, 'macros');
   refuseTwins(scenes, 'lighting scenes');
-  return withWhatItUses({ profile: readProfile(json.profile), macros, scenes });
+  const profile = readProfile(json.profile);
+  // Only an older version writes such hotkeys: unfinished ones are left out of a file.
+  const bindings = emptyMacrosDoNothing(profile.bindings, macros);
+  return withWhatItUses({ profile: { ...profile, bindings }, macros, scenes });
 }

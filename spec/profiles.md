@@ -6,6 +6,7 @@ run in the Rust core, in the background, while the window is closed.
 | Part                                             | Code                                                                                                                                     |
 | ------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------- |
 | Settings file and checking                       | `src-tauri/src/profiles.rs`, `src-tauri/src/profiles_file.rs`                                                                            |
+| What is unfinished                               | `src-tauri/src/profiles/unfinished.rs`, `src/lib/state/matters.svelte.ts`                                                                |
 | Titles of windows                                | `src-tauri/src/titles.rs`                                                                                                                |
 | Key logic                                        | `src-tauri/src/engine.rs`; whole sequences of keys are tested in `src-tauri/src/engine/arrives.rs`                                       |
 | What hotkeys can do                              | `src-tauri/src/actions.rs`                                                                                                               |
@@ -75,7 +76,7 @@ run in the Rust core, in the background, while the window is closed.
     { "name": "Greeting", "text": "Kind regards{KC_ENT}" },
     { "name": "Meeting", "text": "{do open zoom}{800}{do window left}{do scene Film night on}" }
   ],
-  "snippets": [{ "typed": ";now", "text": "{date} {time}" }],
+  "snippets": [{ "typed": ",,now", "text": "{date} {time}" }],
   "scenes": [{ "name": "Film night", "lighting": [{ "command": [3, 1], "value": [40] }] }],
   "rules": [
     {
@@ -112,6 +113,7 @@ run in the Rust core, in the background, while the window is closed.
 | `scenes`                    | [Lighting scenes](#lighting-scenes): lighting with a name, in the form of `profiles[].lighting`                                                                             |
 | `rules`                     | [Automations](#automations): `trigger` says when, `action` and `value` what. `enabled` may be left out for one that is on                                                   |
 | `screen`                    | How profiles that match the screen follow it; see [screen-colour.md](screen-colour.md)                                                                                      |
+| `unfinished`                | What is [only begun](#unfinished-entries), apart from the rest. Not there when nothing is                                                                                   |
 
 Missing fields take their defaults, so a hand-written file can be short.
 
@@ -136,6 +138,59 @@ Missing fields take their defaults, so a hand-written file can be short.
   loses the other's change.
 - **Checked before saving:** an invalid set of profiles is refused with a reason, and the profiles
   in use stay as they were. So they do when a save fails, except that [pausing](#pausing) always works.
+  What is only unfinished does not make it invalid.
+
+### Unfinished entries
+
+A hotkey, automation, computer macro or text shortcut that lacks something is _unfinished_. It is saved with
+the rest, stays in its place in the list with the reason beside it, and does nothing until it is finished.
+
+| Text                                                                | What lacks it                                           |
+| ------------------------------------------------------------------- | ------------------------------------------------------- |
+| `it has no keys yet`                                                | A hotkey, also one with modifiers only, such as `Ctrl+` |
+| `choose the key it acts as`, `say what it types`, `say how loud`, … | An action without its value; each says what to do       |
+| `there is no macro called "Hi"`, `the macro "Hi" is empty`          | `play` for a macro that is gone or not written yet      |
+| `there is no profile called "Code"`, … lighting scene …             | `profile` and `scene` for one that is gone              |
+| `choose a time`, `choose at least one day`, `choose the app`        | An automation                                           |
+| `it has no name yet`                                                | A computer macro                                        |
+| `say what you type for it`, `say what takes its place`              | A text shortcut                                         |
+
+- **Unfinished is not wrong.** What is filled in but means nothing, such as an unknown key, or cannot go together
+  with something else, is an [error](#errors). Nothing is saved until that is put right. So is a macro that
+  calls something that is gone, as half of it would be done.
+- **One judge:** the core alone decides, in `Config::matters`. The UI asks for it with `check_profiles` 150 ms
+  after an edit, and shows what it hears. `Config::compile` leaves out just what `matters` calls unfinished, so
+  hotkeys, automations, macros and `rust-via --do` cannot meet with anything half typed.
+- **Being switched off changes nothing** about it, as with everything else that is checked.
+- **In the file** they are not among the others but in a list of their own, each with its place:
+
+  ```json
+  "unfinished": [
+    { "list": "bindings", "profile": 0, "at": 2, "entry": { "trigger": "", "action": "open", "value": "" } }
+  ]
+  ```
+
+  `list` is `bindings`, `macros`, `snippets` or `rules`, and only the first has a `profile`. A version of the app from
+  before this does not know the field and works with the rest; it would set the whole file aside for a hotkey
+  without keys among the others. What it saves no longer has them. Reading puts each back into its place,
+  and leaves out one that it cannot read, as from a later version.
+
+- **Elsewhere** they are in their places: in what the UI gets and sends, in backups and in restore points. So
+  whoever restores a backup sees them, too. An earlier version refuses such a backup, and changes nothing.
+- **Older files** that have some among the others are read as if they were in the list, but for one thing. Before
+  there was _Do nothing_, a macro without text was how to switch a key off. So a hotkey among the others with an empty
+  `macro`, or with `play` of an empty one, becomes `nothing`: Caps Lock stays off when it is tapped, and F1 in a
+  game's profile goes on standing in for the default one. It is the same in backups and restore points without a
+  `version` in their `desktop` part, and in files with a profile (`src/lib/profiles/older.ts`). One that
+  is left empty from now on is unfinished.
+- **The name of what is gone stays taken.** A hotkey that is unfinished because its macro, scene or profile is gone
+  must not come to call another one (`src/lib/profiles/rename.ts`). What an import brings, a new macro and a new
+  profile get a name that nothing calls, as in `Macro 2`. While a name is typed, letter by letter,
+  only what called it at first follows, and nothing follows to a blank name. Who gives something just the name
+  that is called brings it back.
+- **Not from others:** an [imported profile](#sharing-a-profile), a hotkey made in the
+  [Keymap tab](configurator.md#keymap) and the removal of a lighting scene are refused when they would leave something
+  unfinished that was not before, with the same text and the place.
 
 ## Choosing the profile
 
@@ -240,6 +295,8 @@ the title.
   even for a terminal's profile.
 - **Recording is never affected:** its button takes the focus from the box.
 - **What they do is real,** and the box says so. The lighting goes on resting.
+- **After saving,** the message in the Hotkeys tab offers _Try it_, which leads into the box, with the profile
+  of the hotkey the user was at last. It does so when anything can be tried.
 - Hotkeys that are not saved yet do not work there, and the card names them. While the user
   [stays with a profile](#choosing-the-profile), that one's hotkeys work, as they do everywhere.
 
@@ -732,8 +789,8 @@ break is left alone, since many editors copy the whole line when nothing is sele
 
 ## Text shortcuts
 
-A text shortcut turns a few typed characters into something longer, in every app: `;mail` becomes an
-address, `;now` the date and time. `text` is [macro text](#macro-text).
+A text shortcut turns a few typed characters into something longer, in every app: `,,mail` becomes an
+address, `,,now` the date and time. `text` is [macro text](#macro-text).
 
 - **How it works:** the last 32 characters typed are remembered, and compared with the shortcuts after
   each key. The key that completes one is held back, the others are taken away with Backspace, and the
@@ -742,7 +799,8 @@ address, `;now` the date and time. `text` is [macro text](#macro-text).
   Anything that may move the cursor forgets it: other keys, shortcuts, a hotkey, another app in front,
   resting, and a pause of three seconds, since the mouse is not watched.
 - **What can be typed:** 2 to 32 letters, digits and symbols, read as on a US keyboard. On another
-  layout, use characters that are in the same place.
+  layout, use characters that are in the same place: commas and the letters of "mail" are on most, but `;mail` is
+  typed as `ömail` on a German keyboard.
 - **Refused:** two that are the same, and one that contains another, because the shorter one would
   always come first.
 - They rest and pause together with the hotkeys.
@@ -1009,23 +1067,47 @@ Wayland leaves it to each desktop what programs may know and do. The core tries 
 
 Also only in the desktop app. It shows the same settings from the side of the keys:
 
-- **Hotkeys:** the bindings of every profile in one list, with a search box. Each can be turned off
-  without losing it. A note says when keys are used twice in a profile, or when a key acts at once and is
-  also held for others, which cannot be saved, and when an app's hotkey stands in for the default
-  profile's. The cards name the profiles where the default's hotkeys and the text shortcuts rest.
-- **Finding:** the search box looks for words. _Press its keys_ takes the next key or shortcut instead, as
+- **One line each:** a hotkey is a line that reads like `CAPS+T held Open Word` (`readHotkey`), below a heading
+  for its profile when there are several. A click or Enter unfolds the form for it. So do
+  automations (`At 09:00, every day: Open Outlook`), computer macros and text shortcuts. The on/off switch is
+  on the line.
+- **What is the matter** stands on the line: what it lacks, why it cannot be saved, that keys are used twice in a
+  profile, or that a key acts at once and is also held for others, which cannot be saved either, and that an app's
+  hotkey stands in for the default profile's. It describes the form below the line, too, for screen readers that
+  are led right into it. The cards name the profiles where the default's hotkeys and the text shortcuts rest.
+- **Keys that are taken** are said as soon as they are typed, also while the rest is not filled in:
+  `Q is already used: Open Firefox`. That is a remark at the unfinished hotkey alone, which can be saved like that.
+  Once it is finished, both are marked and neither can.
+- **In words people know:** `LCTL` reads `Left Ctrl` and `BSPC` `Backspace` wherever it is said what a hotkey does, here,
+  in the overlay and in the question before an import (`keyInWords`). Keys and values stay as they were typed in
+  the fields, and so do the keys a line begins with.
+- **By the keyboard** (`src/lib/state/folds.svelte.ts`): each list is one line's worth of Tab stops, where the focus was
+  last. Up, Down, Home and End go from line to line, across profiles, by the switches or by the lines. The
+  focus is never lost: a new entry unfolds and has it on the first field that is empty, or where what was chosen
+  is gone, and when one is removed it goes to the next line, or to the button that adds one.
+- **On this tab:** links to each card, with how many entries it has. They are not there until something is saved.
+- **The first hotkeys** (`src/lib/profiles/starters.ts`): until a hotkey or a text shortcut is saved, the tab offers
+  some ready-made: Caps Lock as Esc when tapped and Ctrl when held, a key for an app, a key for the microphone
+  and a text shortcut for one's address. A click adds one, for every app, and unfolds it where something is left to
+  fill in. Each goes from the offers once it is there, or once its keys are in use. The text shortcut is one that is
+  typed the same on a US keyboard and on the layout in use: `,,mail` on most, `==post` on a French one. Where
+  neither is, there is none.
+- **Finding:** the search box looks for words, also those on the line, and Enter goes to the first hotkey it
+  found. Up to three that are found unfold by themselves, and one the user is at work on stays whatever it says
+  by then. _Press its keys_ takes the next key or shortcut instead, as
   recording does, lists what is on it in every profile, also when it is held for another key, and says so
   when it is free. A free one may still be something the system or most apps use, which it says, too. So it
   does when a hotkey for every app rests in some profile.
 - **Worth a look:** one list of hotkeys that never work or may surprise, the worst first. Each line leads to
-  its hotkey, and without any there is no list. It only advises (`src/lib/profiles/check.ts`). It names
+  its hotkey and unfolds it, and without any there is no list. It only advises (`src/lib/profiles/check.ts`). It
+  names
 
   - shortcuts that Windows keeps to itself: `Win+L` and `Ctrl+Alt+Del`. On Linux they can be taken over;
   - hotkeys that get in each other's way;
   - keys that are on no layer and in no macro of the connected keyboard. On Windows another keyboard may have
     them. Nothing is said about media keys, as knobs send them, too, nor when the keymap has a tap dance or
     another key that only the firmware knows;
-  - hotkeys without keys, or that are not finished, such as an empty macro. _Do nothing_ is meant;
+  - hotkeys that are [unfinished](#unfinished-entries), with what they lack. _Do nothing_ is meant;
   - shortcuts most people use, such as `Ctrl+C`, `Alt+F4` and `Win+D`, when pressing them does something
     else than nothing. Held or double-tapped, they leave the shortcut as it is;
   - hotkeys of the default profile that are to end staying with a profile, by being pressed again or by following the
@@ -1038,8 +1120,9 @@ Also only in the desktop app. It shows the same settings from the side of the ke
 - **Recording** takes the next key with the modifiers held. A second key pressed while the first is still
   down makes a pair, such as `CAPS+T`. Esc cancels and Tab moves on, so `ESC`, `TAB` and pairs that start with
   them are typed.
-- **Held after:** the `tapTime` of every hotkey.
-- **Say on the screen what a hotkey did:** turns [labels](#labels) on and off, at once.
+- **Settings for every hotkey** are folded away below the list:
+  - _Held after_, the `tapTime`;
+  - _Say on the screen what a hotkey did_, which turns [labels](#labels) on and off, at once.
 - **Keys of the keyboard itself:** the [Keymap tab](configurator.md#keymap) makes hotkeys too, on F13 to
   F24, for keys that should do something on the computer. They show up here like any other.
 - **Automations:** what happens by itself, each with an on/off box. Actions that could go either way
@@ -1053,7 +1136,8 @@ Also only in the desktop app. It shows the same settings from the side of the ke
 - **Saving:** hotkeys, automations, macros, text shortcuts and profiles are saved together, from either
   tab. A dot on a tab, which screen readers hear as "unsaved changes", says that it shows something not saved
   yet: a hotkey or a text shortcut marks this tab, the name of a profile the other. Quitting asks first
-  then.
+  then. The bar with _Save changes_ counts what is unfinished, which is saved all the same, and what is wrong, which
+  has to be put right first. _Show_ beside it goes from one to the next and unfolds it.
 
 ## Profiles tab
 
@@ -1071,8 +1155,8 @@ unsaved edits.
   - name;
   - apps, chosen from those [seen lately and installed](#opening-apps) or typed;
   - words for the title of the window, once there is an app;
-  - how many hotkeys it has. A button opens the Hotkeys tab with only those, and with the profile chosen for
-    new ones; another button there shows those of every profile again;
+  - how many hotkeys it has. A button opens the Hotkeys tab with only those, unfolded if there are up to three,
+    and with the profile chosen for new ones; another button there shows those of every profile again;
   - [_Only this profile's hotkeys_](#only-this-profiles-hotkeys), once there is an app;
   - _Light the keys that have hotkeys_, where the firmware can;
   - lighting, with _Use current lighting_, _Use a scene_, which copies one, _Clear lighting_ and _Match
@@ -1089,7 +1173,8 @@ unsaved edits.
 - **Saving:** _Save changes_, the same in both tabs, checks and saves everything, showing the reason if anything
   is invalid; _Revert_ drops unsaved edits. The bar with them stays at the bottom of the window while there is
   something to save. What gets the focus is scrolled to above it, and messages show above it. In a window lower than
-  about 450 pixels it stays at the end of the tab, as it would take too much room. Deleting a profile asks first.
+  about 450 pixels it stays at the end of the tab, as it would take too much room. Here it says that what is
+  unfinished or wrong is in the Hotkeys tab, and _Show_ leads there. Deleting a profile asks first.
 
 ## Sharing a profile
 
@@ -1107,7 +1192,7 @@ in the editor, and the macros and scenes that its hotkeys use, also from inside 
 ```
 
 Text shortcuts, automations and the screen colour's settings belong to no profile and are not in it. Hotkeys
-that have no keys yet are left out.
+that are [unfinished](#unfinished-entries) are left out.
 
 **Whoever opens it may not know who made it,** so a file must not be able to run, open or type anything
 that the user has not seen and agreed to:
@@ -1115,6 +1200,7 @@ that the user has not seen and agreed to:
 - **Only what is known gets in.** The file is read field by field into a new profile. Other fields, and
   macros and scenes no hotkey uses, are dropped, so they can neither be added nor go unseen. An action this
   version does not know, also in a macro, makes it refuse the file.
+- **A key that an older version switched off** with an empty macro does nothing here either, and the dialog says so.
 - **Everything is named first.** A dialog lists each hotkey with the commands it runs, the programs and links
   it opens and the text it types, in full, also those inside macros. Characters that are invisible or turn
   text around are shown by their number, as `‹202e›`. Nothing is added until _Add profile_. A macro of more
@@ -1139,8 +1225,9 @@ that the user has not seen and agreed to:
 
 **How it fits in** (`src/lib/profiles/adopt.ts`):
 
-- **Names** that exist already, saved or only edited, get a number, as in `Code (2)`, wherever the file calls
-  them. So do names that mean something to the user's own hotkeys, such as `none` or, next to a scene _Red_,
+- **Names** that exist already, saved or only edited, or that something here still calls although it
+  [is gone](#unfinished-entries), get a number, as in `Code (2)`, wherever the file calls them. So do names
+  that mean something to the user's own hotkeys, such as `none` or, next to a scene _Red_,
   `Red on`.
 - **With words for the title,** a profile goes before the user's own for the whole app, and before those with
   shorter words. The dialog names them.
@@ -1155,7 +1242,8 @@ A file that is something else, damaged, from a newer version or larger than 200 
 
 ## Errors
 
-Errors name the place at fault, so they can be shown as they are:
+Errors name the place at fault, so they can be shown as they are. The entry itself shows the last part of one. What
+is only [unfinished](#unfinished-entries) is none:
 
 | Example                                                                       | Cause                                        |
 | ----------------------------------------------------------------------------- | -------------------------------------------- |
@@ -1163,20 +1251,16 @@ Errors name the place at fault, so they can be shown as they are:
 | `profile "Code": unknown modifier "Hyper" in "Hyper+A"`                       | Modifier not recognised                      |
 | `profile "Code": "F1" is bound twice`                                         | Duplicate trigger                            |
 | `profile "Code": binding "F1": unknown key "nope"`                            | Remap target or macro key not recognised     |
-| `profile "Code": binding "F1": the command is empty`                          | `run` without a command                      |
 | `profile "Code": binding "F1": waits must be 1 to 60000 ms`                   | Macro wait out of range                      |
-| `profile "Code": binding "F1": there is no macro called "Hi"`                 | `play` with an unknown name                  |
 | `profile "Code": binding "F1": the volume can be 0 to 100, +5, -5 or mute`    | A `volume` that means nothing                |
-| `profile "Code": binding "F1": there is no lighting scene called "Calm"`      | `scene` with an unknown name                 |
+| `macro "Hi": there is no lighting scene called "Calm"`                        | `{do scene …}` with an unknown name          |
 | `profile "Code": "F1" has to be held for the microphone; …`                   | `talk` on a key that is tapped               |
 | `profile "Code": binding "F1": a macro cannot play another one`               | `{do play …}` in a macro                     |
 | `automation "at 09:00": only a key can do that`                               | `remap`, `talk` or `nothing` without a key   |
 | `profile "Code": binding "F1": cannot change text to "bold"`                  | A `text` that means nothing                  |
-| `profile "Code": binding "F1": choose a keyboard layout`                      | `language` without a value                   |
-| `automation "at 09:00": choose at least one day`                              | A time without days                          |
 | `automation "when code comes to the front": choose a keyboard layout: …`      | `language next` in an automation             |
 | `automation "when the computer is locked": say which way to turn it, …`       | A value that does the opposite when repeated |
-| `text shortcut ";mails" cannot be typed, because ";mail" comes first`         | One text shortcut inside another             |
+| `text shortcut ",,mails" cannot be typed, because ",,mail" comes first`       | One text shortcut inside another             |
 | `profile "Code": lighting needs a [channel, id] command and 1-29 value bytes` | Malformed lighting entry                     |
 | `"A" and "B" both have no apps; add the apps each one is for`                 | Two default profiles                         |
 | `"code" is in both "A" and "B"`                                               | An app in two profiles                       |

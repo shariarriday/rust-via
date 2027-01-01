@@ -20,9 +20,11 @@
     /** Only the desktop app has them. */
     profiles?: ProfilesStore | null;
     toasts: ToastStore;
+    /** Shows the Live lights tab. */
+    onlivelights?: () => void;
   }
 
-  let { controller, plugins, profiles = null, toasts }: Props = $props();
+  let { controller, plugins, profiles = null, toasts, onlivelights }: Props = $props();
   onMount(() => plugins.watch());
 
   const pages = $derived(controller.definition?.menus ?? []);
@@ -79,7 +81,7 @@
   </div>
 
   {#if lightBar}
-    <LightBarCard info={lightBar} {controller} {matrix} {effect} {shared} />
+    <LightBarCard info={lightBar} {controller} {matrix} {effect} {shared} {onlivelights} />
   {/if}
 </fieldset>
 

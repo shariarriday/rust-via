@@ -81,6 +81,7 @@ fn draw(settings: &CapsLockSettings) -> Paint {
             true => Marks::from_iter([(CAPS, color)]),
             false => Marks::default(),
         },
+        ..Paint::default()
     }
 }
 

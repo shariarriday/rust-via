@@ -1,5 +1,6 @@
 import type { QuietSettings } from '$lib/lighting/quiet';
 import type { PluginBackend } from '$lib/plugins/model';
+import { lightsKeys } from '$lib/plugins/visible';
 import type { ProfilesBackend } from '$lib/native';
 import { actsIn } from '$lib/macros/routine';
 import type { ProfilesConfig } from '$lib/profiles/model';
@@ -16,6 +17,8 @@ export interface DesktopBackup {
   readonly plugins: readonly {
     readonly id: string;
     readonly enabled: boolean;
+    /** Whether the user has had it on. Older backups do not say. */
+    readonly begun?: boolean | null;
     readonly settings: object;
   }[];
   readonly quiet: QuietSettings;
@@ -33,7 +36,7 @@ export async function collectDesktop(desktop: Desktop): Promise<DesktopBackup> {
   return {
     version: 2,
     profiles: { profiles, macros, snippets, scenes, rules, screen, tapTime },
-    plugins: plugins.map(({ id, enabled, settings }) => ({ id, enabled, settings })),
+    plugins: plugins.map(({ id, enabled, begun, settings }) => ({ id, enabled, begun, settings })),
     quiet,
   };
 }
@@ -56,7 +59,7 @@ export function readDesktop(json: unknown): DesktopBackup | null {
     Array.isArray(desktop.plugins) &&
     desktop.plugins.every((plugin) => isObject(plugin) && isObject(plugin.settings)) &&
     isObject(desktop.quiet);
-  if (!valid) throw new BackupError('The profiles and plugins in this backup are damaged.');
+  if (!valid) throw new BackupError('The profiles and live lights in this backup are damaged.');
   const backup = desktop as unknown as DesktopBackup;
   return backup.version ? backup : fromOlder(backup);
 }
@@ -106,15 +109,18 @@ export async function restoreDesktop(desktop: Desktop, backup: DesktopBackup): P
   const problems: string[] = [];
   const installed = (await desktop.plugins()).map(({ id }) => id);
   const known = backup.plugins.filter(({ id }) => installed.includes(id));
-  for (const { id, settings, enabled } of known) {
+  for (const { id, settings, enabled, begun } of known) {
     try {
       await desktop.configurePlugin(id, settings);
-      await desktop.enablePlugin(id, enabled);
+      // Where nobody knows, keys that are not lit may be the user's own choice.
+      await desktop.enablePlugin(id, enabled, begun ?? lightsKeys(settings) === false);
     } catch (error) {
-      problems.push(`Plugin "${id}": ${errorMessage(error)}`);
+      problems.push(`Live light "${id}": ${errorMessage(error)}`);
     }
   }
   await desktop.orderPlugins(known.map(({ id }) => id));
+  // Older backups have the screen's colour set up twice: for profiles and for the light bar.
+  await desktop.shareScreenLight(false);
   const missing = backup.plugins.filter(({ id }) => !installed.includes(id)).map(({ id }) => id);
   if (missing.length) problems.push(`These plugins are not installed: ${missing.join(', ')}.`);
   return problems;

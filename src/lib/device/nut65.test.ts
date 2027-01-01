@@ -5,7 +5,7 @@ import { resolveLayout } from '$lib/definition/layout';
 import { collectControls } from '$lib/definition/menus';
 import { KeycodeCodec } from '$lib/keycodes/codec';
 import { connectClient, nut65Keyboard, smallKeyboard } from '../../test/fixtures';
-import { readBar, readLeds } from './light-bar';
+import { musicKeys, readBar, readLeds } from './light-bar';
 import { GenericKeyboard } from './model';
 import { modelOf } from './models';
 
@@ -88,6 +88,38 @@ describe('NUT65', () => {
       'Layer 2 · Mac',
     ]);
     expect(model.layerTitle(9)).toBe('Layer 9');
+  });
+
+  it('names the keys for the music mode of its bar', () => {
+    const codec = new KeycodeCodec({ protocolVersion: 12 });
+    const { matrix, customKeycodes } = NUT65_DEFINITION;
+    const defaults = readDefaults(model.defaultKeymap, codec, matrix.cols);
+    const music = codec.encode({
+      type: 'custom',
+      index: customKeycodes.findIndex(({ shortName }) => shortName === 'MUS_CUT'),
+    });
+    const keys = (changed: [layer: number, row: number, col: number, code: number][]) => {
+      const keymap = defaults.map((layer) => layer.map((row) => row.map((code) => code ?? 0)));
+      for (const [layer, row, col, code] of changed) keymap[layer]![row]![col] = code;
+      return musicKeys(model, customKeycodes, codec, keymap);
+    };
+    type Change = [layer: number, row: number, col: number, code: number];
+    const windows: Change = [1, 1, 14, music];
+    const mac: Change = [3, 1, 14, music];
+    // As the maker ships it.
+    expect(keys([windows, mac])).toBe('Fn + Delete');
+    // Changed for one system only: nobody tells which one the keyboard is set to.
+    expect(keys([mac])).toBe('Fn + Delete on Mac');
+    expect(keys([windows])).toBe('Fn + Delete on Windows');
+    expect(keys([[0, 0, 14, music], mac])).toBe('Insert on Windows, or Fn + Delete on Mac');
+    // Another key for the layer, and none.
+    const fn: Change = [0, 4, 11, 0];
+    const caps: Change = [0, 2, 0, codec.parse('MO(1)')];
+    expect(keys([windows, fn, caps])).toBe('Caps Lock + Delete on Windows');
+    expect(keys([windows, fn])).toBeNull();
+    expect(keys([])).toBeNull();
+    expect(musicKeys(modelOf(1, 2), customKeycodes, codec, [])).toBeUndefined();
+    expect(musicKeys(model, [], codec, [])).toBeUndefined();
   });
 
   it('runs through the colours in Solid Reactive', () => {

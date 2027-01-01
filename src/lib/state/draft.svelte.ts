@@ -1,3 +1,4 @@
+import { tick } from 'svelte';
 import { debounce, errorMessage } from '$lib/utils/async';
 
 const APPLY_DELAY_MS = 300;
@@ -8,6 +9,9 @@ export class Draft<T extends object = object> {
   /** Why the settings were refused. */
   problem = $state('');
   private applied: string;
+  /** What was said last of what applies. */
+  private told: string;
+  private sending = false;
   private readonly later = debounce(() => this.send(), APPLY_DELAY_MS);
 
   constructor(
@@ -16,11 +20,28 @@ export class Draft<T extends object = object> {
   ) {
     this.settings = structuredClone(settings);
     this.applied = JSON.stringify(settings);
+    this.told = this.applied;
   }
 
   /** Call when the settings may have changed. */
   touch(): void {
     if (JSON.stringify(this.settings) !== this.applied) this.later();
+  }
+
+  /**
+   * Takes in the settings that apply when something else changed them, such as a hotkey, unless
+   * an edit is waiting. Returns whether it did.
+   */
+  follow(settings: T): boolean {
+    const told = JSON.stringify(settings);
+    if (told === this.told) return false;
+    if (!this.sending && JSON.stringify(this.settings) !== this.applied) return false;
+    this.told = told;
+    // What comes back of an edit, which may look a little different.
+    if (this.sending) return false;
+    this.settings = structuredClone(settings);
+    this.applied = told;
+    return true;
   }
 
   /** Applies a change that is still waiting, before the editor goes away. */
@@ -30,12 +51,17 @@ export class Draft<T extends object = object> {
 
   private async send(): Promise<void> {
     const settings = $state.snapshot(this.settings) as T;
+    this.sending = true;
     try {
       await this.apply(settings);
+      // So that `follow` has heard of it.
+      await tick();
       this.applied = JSON.stringify(settings);
       this.problem = '';
     } catch (error) {
       this.problem = errorMessage(error);
+    } finally {
+      this.sending = false;
     }
   }
 }

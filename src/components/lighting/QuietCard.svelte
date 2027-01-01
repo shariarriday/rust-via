@@ -26,7 +26,8 @@
     <div class="card-head">
       <h2>Lights out</h2>
       <p>
-        Applies to the keys, the light bar and plugins, and never changes what the keyboard saves.
+        Applies to the keys, the light bar and live lights, and never changes what the keyboard
+        saves.
       </p>
     </div>
     <div class="fields">

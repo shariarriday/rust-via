@@ -135,6 +135,7 @@ fn draw(phase: &Phase, settings: &TimerSettings) -> Paint {
         },
         strip: Some(Frame::Meters(meters)),
         keys: keys.filter(|_| settings.keys),
+        ..Paint::default()
     }
 }
 

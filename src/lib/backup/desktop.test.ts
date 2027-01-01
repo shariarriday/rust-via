@@ -37,6 +37,45 @@ describe('desktop backups', () => {
     expect((await other.plugins()).slice(0, 2).map(({ id }) => id)).toEqual(['music', 'timer']);
   });
 
+  it('leaves the keys alone on another computer if the user wanted that on theirs', async () => {
+    const native = await used();
+    native.lights = { strip: 'unsupported' };
+    await native.turnOnPlugin('timer');
+    const { settings } = (await native.plugins()).find(({ id }) => id === 'timer')!;
+    await native.configurePlugin('timer', { ...settings, keys: false });
+    await native.enablePlugin('timer', false);
+    const backup = await collectDesktop(native);
+
+    /** What turning two on does after a restore: one that was on before, and one that was not. */
+    const restored = async (from: typeof backup) => {
+      const other = new FakeNative();
+      other.lights = { strip: 'unsupported' };
+      await restoreDesktop(other, readDesktop(JSON.parse(JSON.stringify({ desktop: from })))!);
+      return [await other.turnOnPlugin('timer'), await other.turnOnPlugin('progress')];
+    };
+    const no = { first: false, lightsKeys: false };
+    expect(await restored(backup)).toEqual([no, { first: true, lightsKeys: true }]);
+    // An older one does not tell them apart, and "keys: false" is all it says.
+    const older = backup.plugins.map(({ id, enabled, settings }) => ({ id, enabled, settings }));
+    expect(await restored({ ...backup, plugins: older })).toEqual([no, no]);
+  });
+
+  it('makes one screen light of the two in an older backup, once both are back', async () => {
+    const backup = await collectDesktop(await used());
+    const own = { display: 1, mode: 'average', rate: 5 } as const;
+    const { screen } = backup.profiles;
+    const old = { ...backup, profiles: { ...backup.profiles, screen: { ...screen, ...own } } };
+    const other = new FakeNative();
+    const { shareScreenLight } = other;
+    other.shareScreenLight = async (anyway) => {
+      expect(other.profiles.screen).toMatchObject(own);
+      expect((await other.plugins())[0]).toMatchObject({ id: 'music', enabled: true });
+      await shareScreenLight.call(other, anyway);
+    };
+    await restoreDesktop(other, readDesktop(JSON.parse(JSON.stringify({ desktop: old })))!);
+    expect(other.shared).toEqual([false]);
+  });
+
   it('names what hotkeys would start', async () => {
     expect(programsIn(await collectDesktop(await used()))).toEqual(['calc']);
   });
@@ -121,7 +160,7 @@ describe('desktop backups', () => {
       await configurePlugin.call(other, id, settings);
     };
     expect(await restoreDesktop(other, { ...backup, plugins: [clock, ...backup.plugins] })).toEqual(
-      ['Plugin "usage": no such colour', 'These plugins are not installed: clock.'],
+      ['Live light "usage": no such colour', 'These plugins are not installed: clock.'],
     );
     expect((await other.plugins())[0]).toMatchObject({ id: 'music', enabled: true });
   });

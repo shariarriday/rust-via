@@ -1,6 +1,7 @@
 import type { QuietSettings } from '$lib/lighting/quiet';
 import {
   NO_LIGHTS,
+  type Beginning,
   type PluginBackend,
   type PluginFolder,
   type PluginStatus,
@@ -11,6 +12,8 @@ import { errorMessage, sleep } from '$lib/utils/async';
 const STATUS_MS = 1000;
 /** Often enough for a preview to move with the light bar. */
 const FRAME_MS = 100;
+/** How often to ask a plugin that has just begun whether it has something to show. */
+const FIRST_TRIES = 10;
 
 /** The plugins and the lights they draw on. */
 export class PluginsStore {
@@ -22,6 +25,9 @@ export class PluginsStore {
   problem = $state('');
   /** Counts switches, so that a status read before one cannot undo it. */
   private switches = 0;
+  /** Counts refreshes, and which one is shown: an older one may end after it. */
+  private asked = 0;
+  private shown = 0;
 
   constructor(private readonly backend: PluginBackend) {}
 
@@ -38,12 +44,16 @@ export class PluginsStore {
   }
 
   async refresh(): Promise<void> {
+    const asked = ++this.asked;
     try {
-      [this.plugins, this.folder] = await Promise.all([
+      const [plugins, folder] = await Promise.all([
         this.backend.plugins(),
         this.backend.pluginsFolder(),
         this.readLights(),
       ]);
+      if (asked < this.shown) return;
+      this.shown = asked;
+      [this.plugins, this.folder] = [plugins, folder];
       this.problem = '';
     } catch (error) {
       this.problem = errorMessage(error);
@@ -80,9 +90,13 @@ export class PluginsStore {
     }
   }
 
-  async enable(id: string, enabled: boolean): Promise<void> {
-    await this.backend.enablePlugin(id, enabled);
+  /** Turns a plugin on or off, and tells whether it is on for the first time. */
+  async enable(id: string, enabled: boolean): Promise<Beginning> {
+    let beginning: Beginning = { first: false, lightsKeys: false };
+    if (enabled) beginning = await this.backend.turnOnPlugin(id);
+    else await this.backend.enablePlugin(id, false);
     await this.refresh();
+    return beginning;
   }
 
   async configure(id: string, settings: object): Promise<void> {
@@ -90,14 +104,18 @@ export class PluginsStore {
     await this.refresh();
   }
 
-  /** Moves a plugin one place up (-1) or down (1). The first ones get the lights first. */
+  /** The plugin that goes just before (-1) or after (1) this one, of those that are on. */
+  beside(id: string, by: -1 | 1): string | undefined {
+    const on = this.plugins.filter((plugin) => plugin.enabled || plugin.id === id);
+    return on[on.findIndex((plugin) => plugin.id === id) + by]?.id;
+  }
+
+  /** Has a plugin go before (-1) or after (1) the one beside it. The first get the lights first. */
   async move(id: string, by: -1 | 1): Promise<void> {
-    const ids = this.plugins.map((plugin) => plugin.id);
-    const from = ids.indexOf(id);
-    const other = ids[from + by];
-    if (from < 0 || other === undefined) return;
-    ids[from + by] = id;
-    ids[from] = other;
+    const other = this.beside(id, by);
+    if (other === undefined) return;
+    const ids = this.plugins.map((plugin) => plugin.id).filter((one) => one !== id);
+    ids.splice(ids.indexOf(other) + (by > 0 ? 1 : 0), 0, id);
     await this.backend.orderPlugins(ids);
     await this.refresh();
   }
@@ -112,9 +130,16 @@ export class PluginsStore {
     return this.backend.sendSignal(words);
   }
 
-  /** Lets a plugin show for a moment. Resolves to whether it has anything to show now. */
-  show(id: string): Promise<boolean> {
-    return this.backend.showPlugin(id);
+  /**
+   * Lets a plugin show for a moment. Resolves to whether it has anything to show now. One that
+   * has just `begun` gets a second to find out.
+   */
+  async show(id: string, begun = false): Promise<boolean> {
+    for (let left = begun ? FIRST_TRIES : 1; left > 0; left--) {
+      if (await this.backend.showPlugin(id)) return true;
+      if (left > 1) await sleep(FRAME_MS);
+    }
+    return false;
   }
 
   /** When the lights go out or dim by themselves. */

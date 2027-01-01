@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import type { Binding } from '$lib/profiles/model';
+import { DEFAULT_SCREEN, type Binding } from '$lib/profiles/model';
 import { startersFor } from '$lib/profiles/starters';
 import { FakeNative, newProfile } from '../../test/fake-native';
 import { ProfilesStore } from './profiles.svelte';
@@ -215,6 +215,36 @@ describe('ProfilesStore', () => {
     expect(store.isNew).toBe(true);
     await store.save();
     expect(store.isNew).toBe(false);
+  });
+
+  it('gives up the own way of profiles to follow the screen, and keeps unsaved edits', async () => {
+    const { native, store } = await setup();
+    const own = {
+      display: 1,
+      mode: 'average',
+      rate: 5,
+      smoothing: 60,
+      saturation: 150,
+      followBrightness: false,
+    } as const;
+    native.profiles.screen = { ...native.profiles.screen, ...own, color: [2, 4] };
+    await store.reload();
+    expect(store.ownWay).toMatchObject(own);
+    expect(store.matching).toEqual([]);
+    store.setMatchScreen(true, null);
+    expect(store.matching).toEqual(['Default']);
+
+    await store.shareScreenLight();
+    expect(native.shared).toEqual([true]);
+    expect(store.ownWay).toBeNull();
+    expect(store.dirty).toBe(true);
+    expect(native.profiles.profiles[0]?.matchScreen).toBe(false);
+    await store.save();
+    expect(native.profiles.profiles[0]?.matchScreen).toBe(true);
+    expect(store.dirty).toBe(false);
+    // What it was stays in the file, for an older version of the app.
+    const screen = { ...DEFAULT_SCREEN, ...own, color: [2, 4], shared: true };
+    expect(native.profiles.screen).toEqual(screen);
   });
 
   it('does not take saving a scene for having seen what happened to the profiles', async () => {

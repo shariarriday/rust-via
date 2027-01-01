@@ -107,6 +107,7 @@ impl Picture {
             strip,
             keys: self.keys.as_ref().map(color).transpose()?,
             marks: marks.collect::<Result<Marks>>()?,
+            ..Paint::default()
         })
     }
 }

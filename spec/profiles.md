@@ -94,7 +94,7 @@ run in the Rust core, in the background, while the window is closed.
       "enabled": false
     }
   ],
-  "screen": { "display": 0, "mode": "vivid", "rate": 10 },
+  "screen": { "color": [3, 4], "brightness": [3, 1] },
   "tapTime": 200
 }
 ```
@@ -115,7 +115,7 @@ run in the Rust core, in the background, while the window is closed.
 | `snippets`                  | [Text shortcuts](#text-shortcuts): `typed` becomes `text`. `enabled` may be left out for one that is on                                                                     |
 | `scenes`                    | [Lighting scenes](#lighting-scenes): lighting with a name, in the form of `profiles[].lighting`                                                                             |
 | `rules`                     | [Automations](#automations): `trigger` says when, `action` and `value` what. `enabled` may be left out for one that is on                                                   |
-| `screen`                    | How profiles that match the screen follow it; see [screen-colour.md](screen-colour.md)                                                                                      |
+| `screen`                    | What shows the screen's colour on this keyboard; see [screen-colour.md](screen-colour.md)                                                                                   |
 | `unfinished`                | What is [only begun](#unfinished-entries), apart from the rest. Not there when nothing is                                                                                   |
 
 Missing fields take their defaults, so a hand-written file can be short.
@@ -1062,7 +1062,7 @@ is at most 2000 ms and `base` at most 31. Entries that make no sense are ignored
 Many actions give no sign: which sound output is the next one, or whether the microphone is muted now. After
 those, the overlay's window shows a few words for a second and a half, near the bottom of the display the
 mouse is on: _Sound: Headset_, _Keyboard: Russian_, _Volume 40%_, _Firefox 40%_, _Brightness 40%_, _Stays on top_, _Microphone muted_, _Keyboard lights off_, _Scene: Film night_,
-_Profile: Work_, _Staying awake_, _Plugin Music light: on_.
+_Profile: Work_, _Staying awake_, _Live lights: Music light on_.
 
 - **It tells what came of it,** not what was asked for: the core looks at the volume, the output in use and
   so on after the action.
@@ -1103,7 +1103,7 @@ _Profile: Work_, _Staying awake_, _Plugin Music light: on_.
 A scene is a look with a name, saved from the Lighting tab. The action `scene` shows one over the
 lighting of whatever profile is in use, until it is pressed again; `next` goes through all of them.
 
-- While a scene is shown, the keyboard does not follow the screen's colour. Plugins still come first.
+- While a scene is shown, the keyboard does not follow the screen's colour for a profile. Live lights still come first.
 - Like profile lighting, it is never saved on the keyboard, and it ends when the app quits.
 - _Use_ in the Lighting tab is different: it makes the scene the keyboard's own lighting, as if set
   there by hand.
@@ -1251,16 +1251,14 @@ unsaved edits.
   - [_Only this profile's hotkeys_](#only-this-profiles-hotkeys), once there is an app;
   - _Light the keys that have hotkeys_, where the firmware can;
   - lighting, with _Use current lighting_, _Use a scene_, which copies one, _Clear lighting_ and _Match
-    the screen's colour_.
+    the screen's colour_. How the screen is followed is set for all profiles under _Live lights_, in the
+    [Screen light](screen-colour.md).
 
   A second profile without apps is flagged until it gets an app.
 
 - **Export and import:** _Export…_ writes the profile to a file, _Import a profile…_ adds one. See
   [sharing a profile](#sharing-a-profile).
 
-- **Screen colour card:** sets how matching profiles follow the screen: the display, chosen from
-  those connected, plus mode, rate, smoothing, saturation and brightness. It is saved with the
-  profiles.
 - **Saving:** _Save changes_, the same in both tabs, checks and saves everything, showing the reason if anything
   is invalid; _Revert_ drops unsaved edits. The bar with them stays at the bottom of the window while there is
   something to save. What gets the focus is scrolled to above it, and messages show above it. In a window lower than
@@ -1282,7 +1280,7 @@ in the editor, and the macros and scenes that its hotkeys use, also from inside 
 }
 ```
 
-Text shortcuts, automations and the screen colour's settings belong to no profile and are not in it. Hotkeys
+Text shortcuts, automations and how the screen is followed belong to no profile and are not in it. Hotkeys
 that are [unfinished](#unfinished-entries) are left out.
 
 **Whoever opens it may not know who made it,** so a file must not be able to run, open or type anything

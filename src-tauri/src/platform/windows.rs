@@ -257,7 +257,7 @@ pub struct Capture {
 
 // SAFETY: only the pointer and handles keep this from being `Send` by itself. They
 // belong to this value alone, and each capture is opened, used and dropped by the
-// one thread that samples the screen for a profile or a plugin.
+// one thread that samples the screen for everybody.
 unsafe impl Send for Capture {}
 
 impl Capture {

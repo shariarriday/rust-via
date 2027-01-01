@@ -40,7 +40,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 use tauri::{AppHandle, Emitter, Manager, RunEvent, WindowEvent};
 
-use background::Background;
+use background::{Background, Shared};
 use check::Checks;
 use device::{Connection, Model};
 use history::History;
@@ -49,6 +49,7 @@ use layers::Layers;
 use lighting::Lights;
 use listening::Listening;
 use plugins::{Context, Host};
+use screen::Displays;
 use typing::TypingStats;
 
 /// Launched at login: start in the tray instead of opening the window.
@@ -106,7 +107,7 @@ fn start(app: &AppHandle, connection: Arc<Connection>) -> anyhow::Result<()> {
     );
     app.manage(labels.clone());
 
-    let listening = Listening::default();
+    let (listening, displays) = (Listening::default(), Displays::default());
     let for_layers = connection.clone();
     let presser = app.clone();
     let background = Background::start(
@@ -114,7 +115,10 @@ fn start(app: &AppHandle, connection: Arc<Connection>) -> anyhow::Result<()> {
         path("profiles.json")?,
         connection,
         lights.clone(),
-        listening.clone(),
+        Shared {
+            listening: listening.clone(),
+            displays: displays.clone(),
+        },
         move |act| commands::act(&presser, act),
         move |told| labels.tell(told),
     );
@@ -131,9 +135,14 @@ fn start(app: &AppHandle, connection: Arc<Connection>) -> anyhow::Result<()> {
                 paused: status.paused,
                 dark: !seen.visible(),
                 listening: listening.clone(),
+                displays: displays.clone(),
             }
         },
     );
+    let light = host.clone();
+    background.follow_screen_as(move || commands::screen_light(&light).how);
+    // Where it cannot be saved, each keeps following the screen in its own way.
+    let _ = commands::unite_screen_light(&background, &host, false);
 
     let (front, window, screen) = (background.clone(), app.clone(), app.clone());
     app.manage(Layers::start(
@@ -235,6 +244,8 @@ fn main() {
             commands::plugins,
             commands::configure_plugin,
             commands::enable_plugin,
+            commands::turn_on_plugin,
+            commands::share_screen_light,
             commands::order_plugins,
             commands::plugins_folder,
             commands::send_signal,

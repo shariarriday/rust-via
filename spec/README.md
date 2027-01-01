@@ -97,15 +97,17 @@ The status table below is the source of truth for what is done.
 | 67  | Louder and quieter for as long as the key is held                             | Done. See [profiles.md](profiles.md#louder-and-quieter-while-the-key-is-held). Tried with a real sound server on Linux, not on Windows.                                                                                      |
 | 68  | Keeping a window on top                                                       | Done. See [profiles.md](profiles.md#keeping-a-window-on-top). Tried on X11 and KDE; on Windows not yet.                                                                                                                      |
 | 69  | The brightness of a display                                                   | Done. See [profiles.md](profiles.md#the-brightness-of-a-display). Not tried with a real display.                                                                                                                             |
+| 70  | Live lights that are easy to find, and show at once the first time            | Done. See [plugins.md](plugins.md#the-first-time). Not tried with a real keyboard.                                                                                                                                           |
+| 71  | One screen light instead of two                                               | Done. See [screen-colour.md](screen-colour.md#two-that-became-one). Not tried with a real keyboard.                                                                                                                          |
 
 ### Verified so far
 
 All of this runs in Docker and on CI:
 
-- 845 UI unit and component tests, at about 95% statement coverage;
-- 38 Playwright end-to-end tests;
+- 871 UI unit and component tests, at about 95% statement coverage;
+- 40 Playwright end-to-end tests;
 - a standalone C test for the optional firmware extension;
-- 479 Rust unit tests;
+- 498 Rust unit tests;
 - clippy with warnings as errors for Linux and Windows;
 - Linux deb and rpm packages build.
 

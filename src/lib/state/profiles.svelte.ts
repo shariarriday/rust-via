@@ -10,10 +10,12 @@ import type { SharedProfile } from '$lib/profiles/share';
 import {
   appId,
   DEFAULT_SCREEN,
+  hasOwnWay,
   sameWindows,
   wordsId,
   type Binding,
-  type DisplayInfo,
+  type ColourCommands,
+  type Following,
   type Macro,
   type Profile,
   type ProfilesStatus,
@@ -23,7 +25,6 @@ import {
   type Setting,
   type Snippet,
 } from '$lib/profiles/model';
-import { errorMessage } from '$lib/utils/async';
 import { InstalledApps } from './apps.svelte';
 import { Matters, type Entry } from './matters.svelte';
 
@@ -77,13 +78,10 @@ export class ProfilesStore {
   outputs = $state.raw<readonly string[]>([]);
   /** What the computer's keyboard layouts are called. */
   layouts = $state.raw<readonly string[]>([]);
-  /** How profiles that match the screen follow it. */
+  /** How profiles that match the screen show its colour. */
   screen = $state<ScreenSettings>(structuredClone(DEFAULT_SCREEN));
   tapTime = $state(200);
   status = $state<ProfilesStatus | null>(null);
-  /** Displays the keyboard's colour can follow, and why they could not be listed. */
-  displays = $state<DisplayInfo[]>([]);
-  displaysProblem = $state<string | null>(null);
   selected = $state(0);
   loaded = $state(false);
   private saved = $state('');
@@ -142,6 +140,14 @@ export class ProfilesStore {
       all: all.filter((one) => of(one) || clashing.includes(one)),
     };
   });
+  /** The profiles that match the screen's colour, by name. */
+  readonly matching = $derived(
+    this.profiles.filter(({ matchScreen }) => matchScreen).map(({ name }) => name),
+  );
+  /** Their own way to follow the screen, if they have one. */
+  readonly ownWay = $derived.by((): Following | null =>
+    hasOwnWay(this.screen) ? this.screen : null,
+  );
 
   constructor(private readonly native: ProfilesBackend) {
     this.apps = new InstalledApps(native);
@@ -181,15 +187,12 @@ export class ProfilesStore {
     await this.look();
   }
 
-  /** Lists the displays again, as they may have changed. */
-  async loadDisplays(): Promise<void> {
-    try {
-      this.displays = await this.native.screenDisplays();
-      this.displaysProblem = null;
-    } catch (error) {
-      this.displays = [];
-      this.displaysProblem = errorMessage(error);
-    }
+  /** Has profiles follow the screen as the screen light does. Unsaved edits stay as they are. */
+  async shareScreenLight(): Promise<void> {
+    await this.native.shareScreenLight(true);
+    this.screen.shared = true;
+    const saved = JSON.parse(this.saved) as Edited;
+    this.saved = JSON.stringify({ ...saved, screen: { ...saved.screen, shared: true } });
   }
 
   /**
@@ -493,10 +496,7 @@ export class ProfilesStore {
    * Turns screen matching on or off for the selected profile. Turning it on
    * also takes the keyboard's colour settings from its definition.
    */
-  setMatchScreen(
-    on: boolean,
-    commands: Pick<ScreenSettings, 'color' | 'brightness' | 'solid'> | null,
-  ): void {
+  setMatchScreen(on: boolean, commands: ColourCommands | null): void {
     if (!this.current) return;
     this.current.matchScreen = on;
     if (on && commands) Object.assign(this.screen, structuredClone(commands));

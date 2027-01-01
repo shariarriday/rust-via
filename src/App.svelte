@@ -181,7 +181,7 @@
         onopen={app ? (page) => void app.open(page) : undefined}
       />
     {/snippet}
-    <!-- Hotkeys, profiles and plugins need no keyboard. A browser has only the demo. -->
+    <!-- Hotkeys, profiles and live lights need no keyboard. A browser has only the demo. -->
     {#if native || controller.ready}
       <Workspace
         {controller}
@@ -200,7 +200,8 @@
     {/if}
   </main>
   <footer class="muted">
-    Keyboard edits are stored on the keyboard. Profiles, hotkeys and plugins stay on this computer.
+    Keyboard edits are stored on the keyboard. Profiles, hotkeys and live lights stay on this
+    computer.
   </footer>
 </div>
 

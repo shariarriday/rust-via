@@ -25,12 +25,12 @@ definition. It is not affiliated with the VIA project.
   timer, a live microphone, Caps Lock, your keyboard language, or a signal from any script. One click turns every light off, and they can go out by themselves while you are away.
 - **True colours:** the Lighting tab works out what every LED shows with the firmware's own
   arithmetic, or reads it from the keyboard where the firmware allows that.
-- **Made to grow:** new light effects are plugins, in any language, and new keyboards are small
+- **Made to grow:** new live lights are plugins, in any language, and new keyboards are small
   drivers.
 - **A way back:** the app keeps dated copies of your setup, one before every reset or restore and one a
   day when something changed. Go back to one under Settings, _Restore points_. They stay on this
   computer.
-- **No keyboard needed:** hotkeys, profiles, plugins and settings can be changed without one connected,
+- **No keyboard needed:** hotkeys, profiles, live lights and settings can be changed without one connected,
   and if a keyboard may not be opened, the app says why and what to do.
 - **Typing statistics,** if you want them: a heatmap of your keys, and which ones fire twice. The app can
   ignore those second presses until you have cleaned or replaced the switch.
@@ -116,7 +116,7 @@ _double-tapped_: Caps Lock can be Esc when tapped and Ctrl when held. The action
 | Switch the layout                  | One of your keyboard layouts, or the next one                                                                                    | `Greek`             |
 | Lock, sleep, screen off            | One of them                                                                                                                      | `Lock the computer` |
 | Move the window, or keep it on top | A half or quarter of the display, maximise, minimise, next display, above all others                                             | `Left half`         |
-| Turn on or off                     | Every light, the microphone, staying awake, or a plugin                                                                          | `All lights`        |
+| Turn on or off                     | Every light, the microphone, staying awake, or a live light                                                                      | `All lights`        |
 | Stay with a profile                | A profile to keep, whatever app is in front; press again to let go                                                               | `Games`             |
 | Show a lighting scene              | A saved look, or the next one; press again to end it                                                                             | `Film night`        |
 | Show my hotkeys                    | Shows them on the screen for as long as the key is held                                                                          |                     |
@@ -146,10 +146,10 @@ shows it in any app, until you press it again.
 
 **Screen colour:** tick _Match the screen's colour_ in a profile, and the keyboard's colour follows
 what is on screen while that profile is in use. Tick it in the Default profile to have it everywhere.
-The _Screen colour_ card sets which display to follow, whether colourful areas count most (_Vivid_)
-or the whole screen evenly (_Average_), how often it updates, how smoothly it changes, a saturation
-boost, and whether brightness follows the screen too. Like profile lighting, nothing is saved to the
-keyboard.
+How it follows is set once, for the keys and the light bar, in the **Live lights** tab under _Screen light_: which
+display, whether colourful areas count most (_Vivid_) or the whole screen evenly (_Average_), how often it updates,
+how smoothly it changes, a saturation boost, and whether the keys are as bright as the screen. Nothing is
+saved to the keyboard.
 
 Profiles rest while the rust-via window is in front: keys pass unchanged and the keyboard shows its
 own lighting, so you can record keys and change lighting safely. Pause profiles from the tray menu
@@ -163,8 +163,8 @@ Profiles are stored in `profiles.json`:
 **Lights out:** the card in the Lighting tab turns the lights off while the computer is locked, its
 screen is off or nobody uses it, and dims them at night.
 
-**Backup:** _Settings → Backup_ saves the keyboard together with your profiles, hotkeys and plugin
-settings. Before restoring, it lists the programs that the hotkeys in the file can start.
+**Backup:** _Settings → Backup_ saves the keyboard together with your profiles, hotkeys and live
+lights. Before restoring, it lists the programs that the hotkeys in the file can start.
 
 **Limits**
 
@@ -198,9 +198,10 @@ Connect by USB and open **Lighting → Light bar**.
   keyboard's own microphone. The app never
   installs firmware. Hardware behaviour may vary by firmware revision.
 
-## Plugins
+## Live lights
 
-Open the **Plugins** tab and turn on what you like. When several are on, the first one in the list
+Open the **Live lights** tab and turn on what you like. The first time, a light shows at once: on the light bar where
+the app can draw on it, and on the keys otherwise. When several are on, the first one in the list
 with something to show gets the lights. The arrows change the order.
 
 - **Signals:** any script flashes the lights with `rust-via --signal red`: when a build is done, say.
@@ -222,11 +223,12 @@ with something to show gets the lights. The arrows change the order.
   right, or the progress of a task. Codex uses the signed-in Codex CLI on PATH, which may contact
   OpenAI. For Claude Code, expand **Connect Claude Code and Codex** and add the settings it shows.
   See the [setup guide](spec/usage-monitor.md).
-- **Music light:** the bar moves with what the computer plays. On Linux this needs `parec`, from the
+- **Music light:** the lights move with what the computer plays. The light bar also has a music mode of its own,
+  which listens with the keyboard's microphone: usually **Fn + Delete**. On Linux this needs `parec`, from the
   package `pulseaudio-utils`.
 - **System monitor:** the lights change from a cool to a hot colour with the temperature, or the
   load, of your processor and graphics card. You choose both colours and temperatures.
-- **Ambient screen light:** the bar continues the bottom edge of your screen.
+- **Screen light:** the bar continues the bottom edge of your screen, and the keys can take on its colour.
 
 **Processor temperature on Windows:** Windows does not hand it out. Most PCs need the free
 [LibreHardwareMonitor](https://github.com/LibreHardwareMonitor/LibreHardwareMonitor) running as
@@ -234,14 +236,14 @@ administrator, with _Options > Remote Web Server > Run_ turned on. The graphics 
 and all loads work without it.
 
 Drawing on the light bar needs the [firmware extension](firmware/nut65/README.md), because the
-keyboard's own firmware keeps the bar to itself. The app never installs firmware. Without it, the
-plugins except the limits can still colour the keys: tick **Light the keys too**. The extension also
+keyboard's own firmware keeps the bar to itself. The app never installs firmware. Without it, all
+of them except the limits can still colour the keys: tick **Light the keys too**. The extension also
 lets the app light single keys: only those with hotkeys, or the number row as a gauge.
 
 **RGB off** in the header, in the tray menu or on a hotkey turns every light off, and back on as it
 was. Nothing is saved on the keyboard.
 
-To add a plugin, put its folder where the Plugins tab says; it shows up by itself. To write one, see [spec/plugins.md](spec/plugins.md) and the
+To add a live light of your own, a plugin, put its folder where the tab says; it shows up by itself. To write one, see [spec/plugins.md](spec/plugins.md) and the
 [example](examples/plugins/clock).
 
 ## Development

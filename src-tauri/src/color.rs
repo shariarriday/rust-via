@@ -105,6 +105,15 @@ pub fn saturate(color: [f32; 3], percent: u16) -> [f32; 3] {
     color.map(|c| (max - (max - c) * factor).max(0.0))
 }
 
+/// The colour at its brightest; black stays black.
+pub fn full(color: [f32; 3]) -> [f32; 3] {
+    let max = color.into_iter().fold(0.0, f32::max);
+    if max == 0.0 {
+        return color;
+    }
+    color.map(|c| c / max)
+}
+
 /// Screens show half of 255 as about a fifth of full light; an LED shows it as
 /// half. Without this, orange on screen would look yellow on the keyboard.
 pub fn to_led(color: [f32; 3]) -> [f32; 3] {
@@ -149,6 +158,12 @@ mod tests {
         assert_eq!(saturate(dull, 0), [0.8; 3]);
         assert_eq!(from_unit(saturate(dull, 300)), from_unit([0.8, 0.4, 0.0]));
         assert_eq!(saturate([0.5; 3], 300), [0.5; 3]);
+    }
+
+    #[test]
+    fn brightens_a_colour_fully() {
+        assert_eq!(full([0.5, 0.25, 0.0]), [1.0, 0.5, 0.0]);
+        assert_eq!(full([0.0; 3]), [0.0; 3]);
     }
 
     #[test]

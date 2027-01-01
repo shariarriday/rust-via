@@ -35,7 +35,7 @@ describe('App', () => {
       within(tabs)
         .getAllByRole('tab')
         .map((tab) => tab.textContent?.trim()),
-    ).toEqual(['Keymap', 'Lighting', 'Plugins', 'Keyboard macros', 'Key tester', 'Settings']);
+    ).toEqual(['Keymap', 'Lighting', 'Live lights', 'Keyboard macros', 'Key tester', 'Settings']);
     expect(screen.getByText('Demo')).toBeInTheDocument();
     expect(screen.getByTestId('key-0-0')).toBeInTheDocument();
 
@@ -43,7 +43,10 @@ describe('App', () => {
     expect(await screen.findByLabelText('Brightness')).toBeInTheDocument();
 
     await fireEvent.keyDown(screen.getByRole('tab', { name: 'Lighting' }), { key: 'ArrowRight' });
-    expect(screen.getByRole('tab', { name: 'Plugins' })).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByRole('tab', { name: 'Live lights' })).toHaveAttribute(
+      'aria-selected',
+      'true',
+    );
 
     await fireEvent.click(screen.getByRole('button', { name: 'Disconnect' }));
     await waitFor(() =>
@@ -263,7 +266,7 @@ describe('App', () => {
   it('offers what needs no keyboard while there is none', async () => {
     render(App, { props: { native: new FakeNative() } });
     expect(await screen.findByText(/Waiting for a keyboard/)).toBeInTheDocument();
-    expect(tabNames()).toEqual(['Connect', 'Plugins', 'Hotkeys', 'Profiles', 'Settings']);
+    expect(tabNames()).toEqual(['Connect', 'Live lights', 'Hotkeys', 'Profiles', 'Settings']);
     await fireEvent.click(screen.getByRole('tab', { name: 'Hotkeys' }));
     await fireEvent.click(await screen.findByRole('button', { name: 'Add hotkey' }));
     expect(screen.getByRole('button', { name: 'Save changes' })).toBeEnabled();
@@ -308,13 +311,34 @@ describe('App', () => {
     expect(await screen.findByLabelText('Brightness')).toBeInTheDocument();
   });
 
+  it('goes from the light bar to the live lights, which know the profiles', async () => {
+    const native = new FakeNative();
+    native.profiles.profiles[0]!.matchScreen = true;
+    native.lights = { strip: 'unsupported' };
+    native.plug(nut65Keyboard());
+    render(App, { props: { native } });
+    await fireEvent.click(await screen.findByRole('tab', { name: 'Lighting' }));
+    await fireEvent.click(await screen.findByRole('button', { name: 'Open Live lights' }));
+    const tab = screen.getByRole('tab', { name: 'Live lights' });
+    await waitFor(() => expect(tab).toHaveFocus());
+    expect(tab).toHaveAttribute('aria-selected', 'true');
+    const light = within(await screen.findByRole('region', { name: 'Screen light' }));
+    expect(light.getByText(/The profile Default matches the screen's colour/)).toBeInTheDocument();
+    const music = within(await screen.findByRole('region', { name: 'Music light' }));
+    await fireEvent.click(music.getByRole('switch'));
+    expect(await music.findByText(/has a music mode of its own/)).toBeInTheDocument();
+  });
+
   it('keeps the settings of the demo to the demo', async () => {
     const native = new FakeNative();
+    native.profiles.profiles[0]!.matchScreen = true;
     render(App, { props: { native } });
     await fireEvent.click(await screen.findByRole('button', { name: 'Try the demo' }));
     await screen.findByText('Demo');
-    await fireEvent.click(screen.getByRole('tab', { name: 'Plugins' }));
+    await fireEvent.click(screen.getByRole('tab', { name: 'Live lights' }));
     const music = async () => within(await screen.findByRole('region', { name: 'Music light' }));
+    // Nor does the demo have the user's own profiles.
+    expect(screen.queryByText(/The profile Default matches/)).not.toBeInTheDocument();
     await fireEvent.click((await music()).getByRole('switch'));
     await fireEvent.change(await (await music()).findByLabelText('Style'), {
       target: { value: 'pulse' },

@@ -214,6 +214,15 @@ export class FakeNative extends DemoPlugins implements Native {
     return roughMatters(config);
   }
 
+  /** Whether the screen light was made one for all, and whether at any price. */
+  readonly shared: boolean[] = [];
+
+  async shareScreenLight(anyway: boolean): Promise<void> {
+    this.failIfAsked();
+    this.shared.push(anyway);
+    if (anyway) this.profiles.screen = { ...this.profiles.screen, shared: true };
+  }
+
   async pauseProfiles(paused: boolean): Promise<void> {
     this.profiles.paused = paused;
     this.setStatus({ paused });

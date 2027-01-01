@@ -9,7 +9,7 @@ keyboard's VIA definition, so another VIA keyboard needs only its definition. Co
 
 - **Automatic:** the desktop app connects as soon as a VIA keyboard is plugged in, and follows it
   being unplugged and plugged back in.
-- **Without a keyboard,** the desktop app still shows its tabs: _Hotkeys_, _Profiles_, _Plugins_ and
+- **Without a keyboard,** the desktop app still shows its tabs: _Hotkeys_, _Profiles_, _Live lights_ and
   _Settings_ work as usual, except for what needs a keyboard, which says so. The first tab, _Connect_,
   holds the connect screen in the place of the tabs that edit the keyboard. A tab in use stays in use
   when the keyboard comes and goes; one that needs the keyboard is back when the keyboard is.
@@ -192,7 +192,7 @@ another window is in front.
   layer. Assigning a shortcut shows which mapping it will replace and writes one key on confirmation.
   The demo and [compatible firmware](via-protocol.md#the-light-bar) also expose the bar's own mode,
   brightness and microphone input. On stock firmware the preview leaves the separate bar blank and
-  says so, because the app cannot read its state.
+  says so, because the app cannot read its state. The card leads to the _Live lights_.
 - **Lighting scenes** (desktop app only): saves the look of the keyboard under a name, at once. See
   [profiles.md](profiles.md#lighting-scenes).
 - **Lights out:** off while the computer is locked, its screen is off or nobody uses it, and dimmer
@@ -200,12 +200,18 @@ another window is in front.
 - **RGB off:** while every light is off, the controls are locked, since nobody would see an edit. Profiles cannot
   take the current lighting then: it would be "off".
 
-### Plugins
+### Live lights
 
-What draws on the lights: signals, a focus timer, progress, limits, music, temperatures and more, and
-programs of your own. See [plugins.md](plugins.md). Each has a switch, its settings, which
-apply by themselves, and any problem it has. Arrows move it up or down: the first with something to
-show gets the lights.
+Lights that show something: signals, a focus timer, progress, limits, music, temperatures, the colours of the
+screen and more. All are plugins, and programs of your own can be: see [plugins.md](plugins.md). "Plugin" is
+the word for those only. One that is off takes one line, with its switch. One that is on says what it does
+now, and has its settings, which apply by themselves, and any problem it has. Arrows move it past the others
+that are on: the first with something to show gets the lights.
+
+- **Screen readers:** the switch says that it unfolds the settings (`aria-expanded`, `aria-controls`), which are
+  a group with the name of the light. That it lights the keys the first time is read out. _Use these settings for
+  them too_ gives way to a sentence that says what came of it, and the focus goes there.
+- **Narrow windows:** what a light does wraps, and is never cut off.
 
 ### Keyboard macros
 
@@ -330,7 +336,7 @@ these states:
 | Lights            | The keyboard answers when asked how it is lit, and took what it was sent last                                                                                                                                                                    |
 | Light bar         | The firmware has the [extension](via-protocol.md#the-light-bar) for drawing on it                                                                                                                                                                |
 | Temperatures      | The processor's can be read; otherwise it says what that takes                                                                                                                                                                                   |
-| Plugins           | None that is on has a problem. Not checked while one rests, because everything is paused or the lights are out                                                                                                                                   |
+| Live lights       | None that is on has a problem. Not checked while one rests, because everything is paused or the lights are out                                                                                                                                   |
 | Settings folder   | A file can be written there; it is removed at once                                                                                                                                                                                               |
 | Start at login    | It is on                                                                                                                                                                                                                                         |
 
@@ -356,6 +362,8 @@ these states:
   keyboard that stops answering gives a clear error instead of hanging the UI.
 - **Unplugging:** the controller cancels pending saves, and says so if there are any. The desktop app stays in the tab in use when that
   needs no keyboard, and shows the _Connect_ tab otherwise.
+- **Narrow windows and 200% zoom:** no page is wider than the window, down to 320 pixels. In the header, the
+  name of the keyboard gives way.
 - **High contrast:** the focus ring is a shadow, which high contrast modes drop, so there is an outline as
   well, invisible elsewhere.
 - **Messages and confirmations:** errors and confirmations appear as toasts. One with a button stays for ten

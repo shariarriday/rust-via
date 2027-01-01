@@ -83,19 +83,10 @@ fn look(app: &AppHandle) -> Facts {
     if !folder.problems.is_empty() {
         problems.push("An added plugin cannot be used".into());
     }
-    for Brief {
-        manifest, problem, ..
-    } in host.briefs().into_iter().filter(|plugin| plugin.enabled)
-    {
-        // Those the user added can be called anything, and say anything.
-        let (name, problem) = match manifest.program {
-            Some(_) => ("added".into(), problem.map(|_| "failed".into())),
-            None => (manifest.id, problem),
-        };
-        problems.extend(problem.map(|problem: String| format!("Plugin {name}: {problem}")));
-        on.push(format!("plugin {name}"));
+    for (name, problem) in live_lights(host.briefs()) {
+        problems.extend(problem);
+        on.push(name);
     }
-
     Facts {
         version: app.package_info().version.to_string(),
         system: about::system(),
@@ -202,6 +193,26 @@ fn without(text: String, quote: char) -> String {
     format!("{before}{quote}…{quote}{after}")
 }
 
+/// What to call each live light that is on, and its problem.
+fn live_lights(all: Vec<Brief>) -> Vec<(String, Option<String>)> {
+    let on = all.into_iter().filter(|plugin| plugin.enabled);
+    let told = |Brief {
+                    manifest, problem, ..
+                }| match manifest.program {
+        // Those the user added can be called anything, and say anything.
+        Some(_) => (
+            "an added plugin".into(),
+            problem.map(|_| "An added plugin failed".into()),
+        ),
+        None => {
+            let name = format!("live light {}", manifest.id);
+            let problem = problem.map(|problem| format!("Live light {}: {problem}", manifest.id));
+            (name, problem)
+        }
+    };
+    on.map(told).collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -235,7 +246,7 @@ mod tests {
                 serial: Some("8713".into()),
             }),
             counts: vec![("profiles", 2), ("hotkeys", 7)],
-            on: vec!["profiles".into(), "plugin timer".into()],
+            on: vec!["profiles".into(), "live light timer".into()],
             checked: vec![
                 line("App in front", State::Works, "It was \"Jane's app\"."),
                 line(
@@ -257,7 +268,7 @@ mod tests {
              Desktop: GNOME, Wayland\n\
              Keyboard: NUT65 (0x342D:0xE51A)\n\
              Set up: profiles 2, hotkeys 7\n\
-             On: profiles, plugin timer\n\
+             On: profiles, live light timer\n\
              Checked:\n\
              - App in front: works. It was \"…\".\n\
              - Settings folder: does not work. ~\\x: full.\n\
@@ -268,6 +279,36 @@ mod tests {
         let nothing = Facts::default().text(&[]);
         assert!(nothing.contains("Keyboard: none\n"));
         assert!(nothing.ends_with("Other problems: none"));
+    }
+
+    #[test]
+    fn names_live_lights_as_the_app_does_but_not_what_the_user_added() {
+        let brief = |id: &str, program: Option<&str>, problem: Option<&str>| Brief {
+            manifest: crate::plugins::Manifest {
+                id: id.into(),
+                program: program.map(str::to_owned),
+                ..Default::default()
+            },
+            enabled: id != "off",
+            problem: problem.map(str::to_owned),
+            at_work: true,
+        };
+        let told = live_lights(vec![
+            brief("timer", None, None),
+            brief("off", None, Some("no sound")),
+            brief("music", None, Some("no sound")),
+            brief("jane", Some("jane.py"), Some("Jane is not at home")),
+        ]);
+        let text = |text: &str| Some(text.to_owned());
+        let expected = [
+            ("live light timer".into(), None),
+            (
+                "live light music".into(),
+                text("Live light music: no sound"),
+            ),
+            ("an added plugin".into(), text("An added plugin failed")),
+        ];
+        assert_eq!(told, expected);
     }
 
     #[test]

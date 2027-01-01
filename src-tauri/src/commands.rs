@@ -22,8 +22,9 @@ use crate::label::{self, Labels, Now};
 use crate::layers::{self, Layers};
 use crate::lighting::{self, Lights, Quiet};
 use crate::platform::{self, App, Awake, Display, Legends, SoundOutput};
-use crate::plugins::{self, Host};
+use crate::plugins::{self, Beginning, Host, SCREEN_LIGHT};
 use crate::profiles::{Config, Matter};
+use crate::screen::{self, ScreenLight};
 use crate::text::Change;
 use crate::typing::{Counts, TypingStats};
 use crate::{lock, overlay, report, store, tray};
@@ -284,9 +285,63 @@ pub fn configure_plugin(host: State<Arc<Host>>, id: String, settings: Value) -> 
     answer(host.configure(&id, settings))
 }
 
+/// Puts a plugin back as it was, or turns it off. See `Host::enable`.
 #[tauri::command(async)]
-pub fn enable_plugin(host: State<Arc<Host>>, id: String, enabled: bool) -> Answer<()> {
-    answer(host.enable(&id, enabled))
+pub fn enable_plugin(
+    host: State<Arc<Host>>,
+    id: String,
+    enabled: bool,
+    begun: Option<bool>,
+) -> Answer<()> {
+    answer(host.enable(&id, enabled, begun))
+}
+
+/// Turns a plugin on for the user. See `Host::turn`.
+#[tauri::command(async)]
+pub fn turn_on_plugin(host: State<Arc<Host>>, id: String) -> Answer<Beginning> {
+    answer(host.turn(&id, Turn::On))
+}
+
+/// Has profiles follow the screen as the screen light does: only where nobody sees a difference,
+/// unless `anyway`.
+#[tauri::command(async)]
+pub fn share_screen_light(
+    background: State<Arc<Background>>,
+    host: State<Arc<Host>>,
+    anyway: bool,
+) -> Answer<()> {
+    answer(unite_screen_light(&background, &host, anyway))
+}
+
+/// The settings of the screen light.
+pub fn screen_light(host: &Host) -> ScreenLight {
+    let settings = host.settings(SCREEN_LIGHT).unwrap_or_default();
+    serde_json::from_value(settings).unwrap_or_default()
+}
+
+pub fn unite_screen_light(
+    background: &Background,
+    host: &Host,
+    anyway: bool,
+) -> anyhow::Result<()> {
+    let Config {
+        screen, profiles, ..
+    } = background.config();
+    let Some(own) = screen.own_way() else {
+        return Ok(());
+    };
+    if !anyway {
+        let light = screen_light(host);
+        let used = profiles.iter().any(|profile| profile.match_screen);
+        let untouched = host.begun(SCREEN_LIGHT) == Some(false);
+        let Some(both) = screen::unite(own, used, &light, untouched) else {
+            return Ok(());
+        };
+        if both != light {
+            host.configure(SCREEN_LIGHT, serde_json::to_value(both)?)?;
+        }
+    }
+    background.share_screen_light()
 }
 
 /// Puts the plugins in this order: the first with something to show gets the lights.
@@ -489,7 +544,7 @@ pub fn act(app: &AppHandle, act: Act) -> anyhow::Result<()> {
             let on = !app.state::<Arc<Lights>>().is_off();
             set_lights_off(app, !turn.after(on))
         }
-        Act::Toggle(Switch::Plugin(id), turn) => app.state::<Arc<Host>>().turn(&id, turn),
+        Act::Toggle(Switch::Plugin(id), turn) => app.state::<Arc<Host>>().turn(&id, turn).map(drop),
         Act::Toggle(Switch::Microphone, turn) => platform::turn_microphone(turn),
         Act::Toggle(Switch::Awake, turn) => turn_awake(app, turn),
         Act::AppVolume(volume) => {

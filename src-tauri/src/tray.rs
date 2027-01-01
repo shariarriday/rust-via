@@ -27,7 +27,7 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
     let check =
         |id, text, checked| CheckMenuItem::with_id(app, id, text, true, checked, None::<&str>);
     let lights_off = check("lights-off", "Turn off RGB", off)?;
-    let pause = check("pause", "Pause profiles and plugins", paused)?;
+    let pause = check("pause", "Pause profiles and live lights", paused)?;
     let awake = check("awake", "Keep the computer awake", false)?;
     let login = check("login", "Start at login", at_login)?;
     let menu = Menu::with_items(

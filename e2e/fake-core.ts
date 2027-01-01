@@ -13,17 +13,7 @@ export const ANSWERS = {
     snippets: [],
     scenes: [],
     rules: [],
-    screen: {
-      display: 0,
-      mode: 'vivid',
-      rate: 10,
-      smoothing: 60,
-      saturation: 150,
-      followBrightness: false,
-      color: [3, 4],
-      brightness: [3, 1],
-      solid: null,
-    },
+    screen: { color: [3, 4], brightness: [3, 1], solid: null },
     profiles: [
       {
         name: 'Default',
@@ -64,6 +54,8 @@ export const ANSWERS = {
     owner: null,
     frame: null,
     keys: null,
+    keysOwner: null,
+    marksOwner: null,
     singleKeys: true,
     own: true,
     problem: null,
@@ -101,11 +93,13 @@ export const ANSWERS = {
     { name: 'Headset', current: false },
   ],
   keyboard_layouts: ['English (US)', 'Russian'],
+  /** Keycodes that differ from what `withCore` says, by the place of their key in the keymap. */
+  changed_keys: {},
 };
 
 /**
  * Stands in for the core, with other answers if given. Its keyboard has keys, and no more than
- * that. In the page, `answers` can be changed; `saved` and `tried` hold what it was sent.
+ * that. In the page, `answers` can be changed; `saved`, `tried` and `shown` hold what it was sent.
  */
 export async function withCore(page: Page, change: Record<string, unknown> = {}) {
   await page.addInitScript(
@@ -122,7 +116,9 @@ export async function withCore(page: Page, change: Record<string, unknown> = {})
         if (command === 0x11) return [command, 4];
         if (command !== 0x12) return [0xff, ...rest];
         // Every key of the first layer is a different one, from A on. The others are transparent.
-        const byte = (at: number) => (at % 2 ? (at < 180 ? 4 + (at - 1) / 2 : 1) : 0);
+        const changed = answers.changed_keys as Record<number, number>;
+        const code = (key: number) => changed[key] ?? (key < 90 ? 4 + key : 1);
+        const byte = (at: number) => (code(at >> 1) >> (at % 2 ? 0 : 8)) & 0xff;
         const start = high * 256 + low;
         return [0x12, high, low, size, ...Array.from({ length: size }, (_, i) => byte(start + i))];
       };
@@ -155,11 +151,23 @@ export async function withCore(page: Page, change: Record<string, unknown> = {})
       };
       const saved: unknown[] = [];
       const tried: unknown[] = [];
+      const shown: unknown[] = [];
+      /** As the core does for a plugin that has never been on. */
+      const turnOn = (id: string) => {
+        const plugins = answers.plugins as { id: string; settings: { keys?: boolean } }[];
+        const { strip } = answers.lights_status as { strip: string };
+        const plugin = plugins.find((one) => one.id === id)!;
+        const lightsKeys = strip === 'unsupported' && plugin.settings.keys === false;
+        Object.assign(plugin, { enabled: true });
+        if (lightsKeys) plugin.settings.keys = true;
+        return { first: true, lightsKeys };
+      };
       Object.assign(window, {
         answers,
         saved,
         keys,
         tried,
+        shown,
         isTauri: true,
         __TAURI_INTERNALS__: {
           transformCallback: () => 1,
@@ -172,7 +180,10 @@ export async function withCore(page: Page, change: Record<string, unknown> = {})
               saved.push(args.config);
             }
             if (command === 'try_hotkeys') return tried.push(args.profile) && args.profile !== null;
-            return answers[command] ?? null;
+            if (command === 'turn_on_plugin') return turnOn(args.id);
+            if (command === 'show_plugin') return shown.push(args.id) > 0;
+            // A copy, as from another process.
+            return structuredClone(answers[command] ?? null);
           },
         },
         __TAURI_EVENT_PLUGIN_INTERNALS__: { unregisterListener: () => {} },

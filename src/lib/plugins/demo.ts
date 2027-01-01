@@ -3,14 +3,17 @@ import type { Color, Frame } from '$lib/lighting/strip';
 import type { DisplayInfo } from '$lib/profiles/model';
 import {
   NO_LIGHTS,
-  type AmbientSettings,
+  SCREEN_LIGHT,
+  type Beginning,
   type LightsStatus,
   type MusicSettings,
   type PluginBackend,
   type PluginFolder,
   type PluginStatus,
+  type ScreenLight,
   TRIAL_MS,
 } from './model';
+import { lightsKeys } from './visible';
 import { DEFAULT_QUIET, type QuietSettings } from '$lib/lighting/quiet';
 import type { Field } from './fields';
 import { DEFAULT_LANGUAGE, type LanguageReadings } from './language';
@@ -52,7 +55,7 @@ function musicFrame({ rainbow, color, style }: MusicSettings, ms: number): Frame
   };
 }
 
-const ambientFrame = (_: AmbientSettings, ms: number): Frame => ({
+const screenFrame = (ms: number): Frame => ({
   colors: COLORS.map((i) => shade(hue(12 + i * 9 + Math.sin(ms / 2500) * 25), 0.85)),
 });
 
@@ -76,8 +79,11 @@ const DRAWINGS: Readonly<Record<string, (plugin: PluginStatus, ms: number) => Fr
     meters: stripMeters(meters(settings as UsageSettings, readings as UsageReadings)),
   }),
   music: ({ settings }, ms) => musicFrame(settings as MusicSettings, ms),
-  ambient: ({ settings }, ms) => ambientFrame(settings as AmbientSettings, ms),
+  [SCREEN_LIGHT]: (_, ms) => screenFrame(ms),
 };
+
+const draw = (plugin: PluginStatus): Frame | null =>
+  plugin.enabled ? (DRAWINGS[plugin.id]?.(plugin, performance.now()) ?? null) : null;
 
 function builtin(
   id: string,
@@ -94,9 +100,11 @@ function builtin(
     program: null,
     fields,
     enabled: false,
+    begun: false,
     settings,
     readings,
     problem: null,
+    showing: false,
     onlyOnStrip: false,
   };
 }
@@ -106,6 +114,7 @@ export class DemoPlugins implements PluginBackend {
   private off = false;
   private quiet = DEFAULT_QUIET;
   private trial: { readonly id: string; readonly until: number } | null = null;
+
   private readonly listeners = new Set<(off: boolean) => void>();
   private list: PluginStatus[] = [
     builtin(
@@ -236,29 +245,44 @@ export class DemoPlugins implements PluginBackend {
       { now: { code: 'en-US', name: 'English (United States)' } } satisfies LanguageReadings,
     ),
     builtin(
-      'ambient',
-      'Ambient screen light',
+      SCREEN_LIGHT,
+      'Screen light',
       'The light bar shows the colours along the bottom of your screen.',
       {
         display: 0,
+        mode: 'vivid',
         rate: 20,
         smoothing: 60,
         saturation: 130,
+        followBrightness: false,
         keys: false,
-      } satisfies AmbientSettings,
+      } satisfies ScreenLight,
     ),
   ];
 
   async plugins(): Promise<PluginStatus[]> {
-    return structuredClone(this.list);
+    return structuredClone(
+      this.list.map((plugin) => ({ ...plugin, showing: draw(plugin) !== null })),
+    );
   }
 
   async configurePlugin(id: string, settings: object): Promise<void> {
     this.change(id, { settings: structuredClone(settings) });
   }
 
-  async enablePlugin(id: string, enabled: boolean): Promise<void> {
-    this.change(id, { enabled });
+  async enablePlugin(id: string, enabled: boolean, begun?: boolean | null): Promise<void> {
+    this.change(id, { enabled, ...((enabled || begun) && { begun: true }) });
+  }
+
+  async turnOnPlugin(id: string): Promise<Beginning> {
+    const plugin = this.list.find((one) => one.id === id);
+    const first = !plugin?.begun;
+    const settings = plugin?.settings ?? {};
+    const noBar = (await this.lightsStatus()).strip === 'unsupported';
+    const lights = first && noBar && lightsKeys(settings) === false;
+    if (lights) this.change(id, { settings: { ...settings, keys: true } });
+    await this.enablePlugin(id, true);
+    return { first, lightsKeys: lights };
   }
 
   async orderPlugins(ids: readonly string[]): Promise<void> {
@@ -274,7 +298,7 @@ export class DemoPlugins implements PluginBackend {
 
   async showPlugin(id: string): Promise<boolean> {
     this.trial = { id, until: performance.now() + TRIAL_MS };
-    return (await this.lightsStatus()).owner === id;
+    return this.list.some((plugin) => plugin.id === id && draw(plugin) !== null);
   }
 
   async quietLights(): Promise<QuietSettings> {
@@ -289,11 +313,15 @@ export class DemoPlugins implements PluginBackend {
     if (this.off) return { ...NO_LIGHTS, off: true, strip: 'ready' };
     const tried = this.trial && performance.now() < this.trial.until ? this.trial.id : null;
     const first = this.list.filter(({ id }) => id === tried);
-    for (const plugin of [...first, ...this.list].filter(({ enabled }) => enabled)) {
-      const frame = DRAWINGS[plugin.id]?.(plugin, performance.now());
-      if (frame) return { ...NO_LIGHTS, own: true, strip: 'showing', owner: plugin.id, frame };
-    }
-    return { ...NO_LIGHTS, own: true, strip: 'ready' };
+    const showing = [...first, ...this.list].flatMap((plugin) => {
+      const frame = draw(plugin);
+      return frame ? [{ plugin, frame }] : [];
+    });
+    const keysOwner = showing.find(({ plugin }) => lightsKeys(plugin.settings))?.plugin.id ?? null;
+    const lights: LightsStatus = { ...NO_LIGHTS, own: true, strip: 'ready', keysOwner };
+    const [owner] = showing;
+    if (!owner) return lights;
+    return { ...lights, strip: 'showing', owner: owner.plugin.id, frame: owner.frame };
   }
 
   async turnLightsOff(off: boolean): Promise<void> {

@@ -2,7 +2,9 @@
 
 Plugins draw on the keyboard's lights: signals from scripts, a focus timer, progress, the Claude and
 Codex limits, music, temperatures and more. They run in the Rust core, in the background, while the
-window is closed. All of them are off until turned on in the **Plugins** tab.
+window is closed. All of them are off until turned on in the **Live lights** tab, right beside _Lighting_. It
+has that name because people look for music there, and not for plugins. In the app, "plugin" is the word for what
+people add themselves; in the code, the files and the scripts it is the word for all of them.
 
 | Part                                      | Code                                                         |
 | ----------------------------------------- | ------------------------------------------------------------ |
@@ -20,8 +22,8 @@ others.
 
 - **Order:** the first with something to show gets the bar; the keys are decided separately. The
   order to begin with is signals, volume, microphone, notifications, Caps Lock, focus timer, break reminder, progress,
-  Claude and Codex limits, external plugins by name, music, system monitor, keyboard language, ambient. So a download shows while it lasts, and temperatures show while the music is
-  silent. The user can change the order in the Plugins tab. It is kept in `plugins.json` as each
+  Claude and Codex limits, external plugins by name, music, system monitor, keyboard language, screen light. So a download shows while it lasts, and temperatures show while the music is
+  silent. The user can change the order in the Live lights tab, where the arrows go past plugins that are off. It is kept in `plugins.json` as each
   plugin's `place`; one that is new since then takes its usual place.
 - **Single keys:** the first plugin with marks lights them, over the keys' colour and over the profile's
   lit hotkeys. This needs the [firmware extension](via-protocol.md#lighting-single-keys), and is simply
@@ -35,8 +37,14 @@ others.
 
 ### On the keyboard
 
-The card of a plugin that is on says what the user can see of it (`src/lib/plugins/visible.ts`):
+A plugin that is off takes one line: its name, what it does, and its switch. The card of one that is on says
+what the user can see of it (`src/lib/plugins/visible.ts`):
 
+- **What it does now:** _On the light bar_, _On the keys_, or both; _once you leave this window_, as the keys
+  wait for that; _Nothing to show now_; or _Waits: Focus timer goes first_. `lights_status` has the plugins that
+  have the bar, the keys and single keys, whatever window is in front, and `showing` tells for each plugin
+  whether it has anything to show. While everything is paused, it says _Paused_, the tab says so at the top, and
+  nothing is tried out.
 - **Nothing:** the keyboard has no light bar the app can draw on, as the NUT65 with stock firmware, and the
   plugin does not light the keys. The card says so, and _Light the keys_ turns that on. This is told from
   the setting `keys`, which any plugin may have. An external plugin without it counts as needing a bar when
@@ -45,6 +53,30 @@ The card of a plugin that is on says what the user can see of it (`src/lib/plugi
   keys, although this window is in front. Then everything is as before. A plugin with nothing to show at
   that moment says so. _Flash_ in the Signals card does the same.
 
+### The first time
+
+Turning a plugin on has to show something, or people think that it does not work. So the first time ever that
+the user turns one on (`Host::turn`), in the window, with a hotkey or from a script:
+
+- Where the app cannot draw on a light bar, one that has the setting `keys` and leaves it off gets it turned
+  on. The card says so. Elsewhere the bar shows it, and the setting stays.
+- In the window, it then shows for five seconds as with _Show for 5 seconds_. It has a second to find
+  something to show; if there is nothing, such as no music, the app says that it shows by itself later.
+
+Whether a plugin has been on is noted as `begun` in `plugins.json`, so what the user chooses afterwards is
+never changed again:
+
+- **Files from before that:** a plugin that is on or that has settings of its own has begun. One that is off
+  without any may have been on at its defaults. That stays open (no `begun`), and turning it on counts as the
+  first time: with stock firmware it never showed anything.
+- **Backups** hold `begun` too, so a "no" counts on another computer as well. In one from before that,
+  `keys: false` is taken for a no. Restoring never makes a plugin forget that it has begun.
+
+### Its settings
+
+An edit applies by itself a moment later. What something else changes meanwhile, such as a hotkey that turns
+the plugin on for the first time, shows in the open card and is not undone by the next edit (`Draft.follow`).
+Only an edit that is waiting, or was refused, goes before it.
 Settings live in `plugins.json` beside `profiles.json`, by plugin id. Refused settings change
 nothing, and the reason shows in the plugin's card, also when it is off. A file that cannot be read is
 set aside as `plugins.json.broken`, as [profiles](profiles.md#loading-and-saving) are, and the tab says
@@ -155,7 +187,7 @@ can brighten along with the first, and the keys 1 to 0 can show the same as the 
   taskbar could break this. Windows 10's taskbar does not describe it; only media works there.
 - A program that shows no progress on its taskbar button cannot be followed, nor can a live stream,
   which has no end. Paused media lets go of the bar.
-- Titles and program names are shown in the Plugins tab and go nowhere else.
+- Titles and program names are shown in the Live lights tab and go nowhere else.
 
 ### System monitor
 
@@ -177,7 +209,7 @@ keys follow the warmer one.
   without a password. The card says so when a temperature is missing, and shows what it does have.
 - Thermal zones are what laptops use for their fans. They are not always the processor's.
 
-### Limits, music and ambient light
+### Limits and music
 
 **Claude and Codex limits** (`usage`): see [usage-monitor.md](usage-monitor.md).
 
@@ -190,14 +222,17 @@ keys follow the warmer one.
 - **Styles:** _Spectrum_ (bass left, treble right), _Pulse_ (the whole bar beats with the bass) and
   _Level_ (the bar fills with loudness). Sensitivity, smoothing and colours can be set.
 
-**Ambient screen light** (`ambient`) continues the bottom edge of a display on the bar.
+It can light the keys with one colour as well. The bar of the NUT65 has a music mode of its own, which works
+with any firmware and listens with the keyboard's microphone. Where the app cannot draw on the bar, the card
+names the keys for it, from the keymap: Fn + Delete as the maker ships it. Windows and Mac have layers of their
+own, and the keyboard does not tell which it is set to. So where they differ, the card says on which system the
+keys work (`musicKeys` in `src/lib/device/light-bar.ts`).
 
-- The lower half of the display is sampled as 8 × 6 patches. The lowest two rows that are not black
-  give 8 colours; black borders of films are skipped.
-- Display, updates per second (1–30), smoothing and saturation can be set.
-- On Wayland the desktop asks which screen to share, as for [screen colour](screen-colour.md).
+### The screen light
 
-Music and ambient can light the keys with one colour as well.
+`ambient` continues the bottom edge of a display on the bar, and can light the keys with the colour of the
+whole screen or of that edge. Its settings are also for profiles that match the screen's colour, even while it is
+off, so its card is open then as well. See [screen-colour.md](screen-colour.md).
 
 ## Adding a built-in plugin
 
@@ -217,7 +252,7 @@ then it also rests while [nobody can see it](architecture.md#nothing-to-see).
 
 ## Writing a plugin as a program
 
-A plugin can be a program in any language, without rebuilding the app. The Plugins tab shows the
+A plugin can be a program in any language, without rebuilding the app. The Live lights tab shows the
 folder for them, `plugins` beside `profiles.json`. Each plugin has a folder of its own there with a
 `plugin.json`, as in [examples/plugins/clock](../examples/plugins/clock):
 
@@ -238,7 +273,7 @@ folder for them, `plugins` beside `profiles.json`. Each plugin has a folder of i
 - `id` may have `a-z`, `0-9` and `-`, and must not be another plugin's.
 - The command runs in that folder, and a program found there comes first.
 - `settings` are what the program gets to begin with.
-- `fields` describe the settings, and the Plugins tab makes a form of them. Without `fields` they are
+- `fields` describe the settings, and the Live lights tab makes a form of them. Without `fields` they are
   edited as JSON.
 
 | Type     | Also has                                    | Value               |
@@ -250,7 +285,7 @@ folder for them, `plugins` beside `profiles.json`. Each plugin has a folder of i
 | `choice` | `choices`: a list of `{ "value", "label" }` | One of the values   |
 
 The folder is looked at every two seconds: a new plugin shows up by itself, one whose `plugin.json`
-changed starts anew with the user's settings, and one that was removed ends. The Plugins tab says what
+changed starts anew with the user's settings, and one that was removed ends. The Live lights tab says what
 is wrong with a plugin it cannot use.
 
 The program runs while the plugin is on. It **reads** one JSON object per line, at the start and

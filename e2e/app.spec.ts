@@ -115,6 +115,32 @@ test('works on a narrow screen', async ({ page }) => {
   await expect(page.getByTestId('key-0-0')).toBeVisible();
   await page.getByRole('tab', { name: 'Keyboard macros' }).click();
   await expect(page.getByLabel('Macro 0 text')).toBeVisible();
+
+  // Down to a window of 640 pixels at a zoom of 200%.
+  for (const width of [420, 390, 320]) {
+    await page.setViewportSize({ width, height: 844 });
+    for (const tab of await page.getByRole('tab').all()) {
+      await tab.click();
+      const wide = await page.evaluate(() => document.documentElement.scrollWidth);
+      expect(wide, `${await tab.innerText()} at ${width}`).toBeLessThanOrEqual(width);
+    }
+    await expect(page.getByRole('button', { name: 'Disconnect' })).toBeInViewport({ ratio: 1 });
+  }
+  expect(errors).toEqual([]);
+});
+
+test('tells what each live light does on a narrow screen', async ({ page }) => {
+  const errors = await openDemo(page);
+  await page.getByRole('tab', { name: 'Live lights' }).click();
+  const about = page.getByText('Any script flashes the lights with one command');
+  const head = async () => (await about.boundingBox())!.height;
+  const line = await head();
+  for (const width of [420, 320]) {
+    await page.setViewportSize({ width, height: 844 });
+    expect(await head()).toBeGreaterThan(line * 1.5);
+    const cut = await about.evaluate((it) => it.scrollWidth > it.clientWidth);
+    expect(cut).toBe(false);
+  }
   expect(errors).toEqual([]);
 });
 
@@ -135,7 +161,7 @@ test('previews the lighting', async ({ page }) => {
 
 test('shows usage limits and task activity without a live account', async ({ page }) => {
   const errors = await openDemo(page);
-  await page.getByRole('tab', { name: 'Plugins' }).click();
+  await page.getByRole('tab', { name: 'Live lights' }).click();
   const usage = page.getByRole('region', { name: 'Claude and Codex limits' });
   await usage.getByRole('switch').check();
   await expect(usage.getByText('Claude · 35% used')).toBeVisible();
@@ -150,14 +176,14 @@ test('shows usage limits and task activity without a live account', async ({ pag
   // The preview shows what the plugin draws, and the settings are still there later.
   await page.getByRole('tab', { name: 'Lighting' }).click();
   await expect(page.getByText('The light bar shows Claude and Codex limits.')).toBeVisible();
-  await page.getByRole('tab', { name: 'Plugins' }).click();
+  await page.getByRole('tab', { name: 'Live lights' }).click();
   await expect(usage.getByLabel('Show')).toHaveValue('auto');
   expect(errors).toEqual([]);
 });
 
 test('moves the light bar with music, until every light is turned off', async ({ page }) => {
   const errors = await openDemo(page);
-  await page.getByRole('tab', { name: 'Plugins' }).click();
+  await page.getByRole('tab', { name: 'Live lights' }).click();
   const music = page.getByRole('region', { name: 'Music light' });
   await music.getByRole('switch').check();
   await expect(music.getByText('On the light bar')).toBeVisible();
@@ -176,14 +202,16 @@ test('moves the light bar with music, until every light is turned off', async ({
 
 test('shows progress and temperatures, the higher in the list first', async ({ page }) => {
   const errors = await openDemo(page);
-  await page.getByRole('tab', { name: 'Plugins' }).click();
+  await page.getByRole('tab', { name: 'Live lights' }).click();
   const progress = page.getByRole('region', { name: 'Progress' });
   const system = page.getByRole('region', { name: 'System monitor' });
   await progress.getByRole('switch').check();
   await expect(progress.getByText('File Explorer · 42%')).toBeVisible();
   await system.getByRole('switch').check();
   await expect(system.getByText('64 °C · 38% busy')).toBeVisible();
-  await expect(progress.getByText('On the light bar')).toBeVisible();
+  // It goes first for five seconds, as it is on for the first time.
+  await expect(system.getByText('On the light bar')).toBeVisible();
+  await expect(progress.getByText('On the light bar')).toBeVisible({ timeout: 10_000 });
 
   const up = system.getByRole('button', { name: 'Move System monitor up' });
   // The button may go off between a look at it and the click, which would then wait for ever.

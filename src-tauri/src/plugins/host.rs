@@ -16,7 +16,7 @@ use serde_json::Value;
 use super::external::{self, Stamp};
 use super::{Context, EXTERNAL_PLACE, Manifest, Plugin};
 use crate::actions::Turn;
-use crate::lighting::{Lights, Paint};
+use crate::lighting::{Lights, Paint, StripState};
 use crate::{lock, store};
 
 /// How often a plugin that is off or rests checks whether that changed.
@@ -33,11 +33,25 @@ pub struct Status {
     #[serde(flatten)]
     pub manifest: Manifest,
     pub enabled: bool,
+    /// The user has had it on; `None` if an older version left that open.
+    pub begun: Option<bool>,
     pub settings: Value,
     pub readings: Value,
     pub problem: Option<String>,
+    /// It has something to show now, whether it gets the lights or not.
+    pub showing: bool,
     /// What it showed last needs a light bar.
     pub only_on_strip: bool,
+}
+
+/// What came of turning a plugin on.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Beginning {
+    /// It has never been on before.
+    pub first: bool,
+    /// It lights the keys from now on, as this keyboard has no light bar to draw on.
+    pub lights_keys: bool,
 }
 
 /// How a plugin does. Known even while it hangs.
@@ -71,10 +85,24 @@ pub struct Folder {
 #[serde(default)]
 struct Saved {
     enabled: bool,
+    /// Whether the user has had it on. Older versions did not note it, so it is `None` for one
+    /// that is off and was never set up: it may have been on at its defaults.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    begun: Option<bool>,
     settings: Value,
     /// Where the user put it in the list; `None` until the order is changed.
     #[serde(skip_serializing_if = "Option::is_none")]
     place: Option<usize>,
+}
+
+impl Saved {
+    /// A plugin nobody has touched yet.
+    fn untouched() -> Self {
+        Self {
+            begun: Some(false),
+            ..Self::default()
+        }
+    }
 }
 
 /// How a plugin did last. Nothing is known of one that is off or rests.
@@ -88,6 +116,7 @@ struct Slot {
     manifest: Manifest,
     plugin: Mutex<Box<dyn Plugin>>,
     news: Mutex<News>,
+    showing: AtomicBool,
     only_on_strip: AtomicBool,
     /// Why its saved settings are not in use, until new ones are.
     refused: Mutex<Option<String>>,
@@ -134,14 +163,22 @@ impl Host {
         lights: Arc<Lights>,
         context: impl Fn() -> Context + Send + Sync + 'static,
     ) -> Arc<Self> {
-        let (saved, problem) = store::load_or_default::<BTreeMap<String, Saved>>(&path);
+        let (mut saved, problem) = store::load_or_default::<BTreeMap<String, Saved>>(&path);
+        for saved in saved.values_mut() {
+            // Only what has been on could be set up.
+            if saved.enabled || !saved.settings.is_null() {
+                saved.begun.get_or_insert(true);
+            }
+        }
         let host = Arc::new(Self {
             path,
             folder,
             slots: Mutex::default(),
             broken: Mutex::default(),
             notice: problem.map(|problem| {
-                format!("Every plugin is off, because its settings could not be read: {problem}")
+                format!(
+                    "Every live light is off, because their settings could not be read: {problem}"
+                )
             }),
             saved: Mutex::new(saved),
             lights,
@@ -184,6 +221,7 @@ impl Host {
             manifest,
             plugin: Mutex::new(plugin),
             news: Mutex::default(),
+            showing: AtomicBool::default(),
             only_on_strip: AtomicBool::default(),
             refused: Mutex::new(refused),
             wake,
@@ -264,9 +302,11 @@ impl Host {
                 Status {
                     manifest: slot.manifest.clone(),
                     enabled: self.is_on(&slot.manifest.id),
+                    begun: self.begun(&slot.manifest.id),
                     settings: plugin.settings(),
                     readings: plugin.readings(),
                     problem: slot.problem(),
+                    showing: slot.showing.load(Ordering::Relaxed),
                     only_on_strip: slot.only_on_strip.load(Ordering::Relaxed),
                 }
             })
@@ -301,14 +341,47 @@ impl Host {
         self.save(&slot, |saved| saved.settings = settings)
     }
 
-    pub fn enable(&self, id: &str, enabled: bool) -> Result<()> {
-        self.save(&*self.slot(id)?, |saved| saved.enabled = enabled)
+    pub fn settings(&self, id: &str) -> Result<Value> {
+        let slot = self.slot(id)?;
+        let settings = lock(&slot.plugin).settings();
+        Ok(settings)
     }
 
-    pub fn turn(&self, id: &str, turn: Turn) -> Result<()> {
+    /// Puts a plugin back as it was, on or off, with the settings it has. `begun` says whether
+    /// the user has had it on, where that is known: then they have chosen those settings.
+    pub fn enable(&self, id: &str, enabled: bool, begun: Option<bool>) -> Result<()> {
         self.save(&*self.slot(id)?, |saved| {
-            saved.enabled = turn.after(saved.enabled);
+            saved.enabled = enabled;
+            if begun == Some(true) {
+                saved.begun = begun;
+            }
         })
+    }
+
+    /// Turns a plugin on or off for the user. One that is on for the first time ever shows
+    /// something, even without a light bar to draw on.
+    pub fn turn(&self, id: &str, turn: Turn) -> Result<Beginning> {
+        let no_bar = self.lights.status().strip == StripState::Unsupported;
+        self.turn_with(id, turn, no_bar)
+    }
+
+    fn turn_with(&self, id: &str, turn: Turn, no_bar: bool) -> Result<Beginning> {
+        let slot = self.slot(id)?;
+        let known = lock(&self.saved).get(id).cloned().unwrap_or_default();
+        let enabled = turn.after(known.enabled);
+        let first = enabled && !known.enabled && known.begun != Some(true);
+        let lit = match first && no_bar {
+            true => light_keys(&mut **lock(&slot.plugin))?,
+            false => None,
+        };
+        let lights_keys = lit.is_some();
+        self.save(&slot, |saved| {
+            saved.enabled = enabled;
+            if let Some(settings) = lit {
+                saved.settings = settings;
+            }
+        })?;
+        Ok(Beginning { first, lights_keys })
     }
 
     /// Changes which plugins go first when several want the same lights. Those
@@ -323,7 +396,8 @@ impl Host {
             let mut saved = lock(&self.saved);
             let mut next = saved.clone();
             for (place, id) in order.iter().enumerate() {
-                next.entry(id.clone()).or_default().place = Some(place);
+                let entry = next.entry(id.clone()).or_insert_with(Saved::untouched);
+                entry.place = Some(place);
             }
             store::save(&self.path, &next)?;
             *saved = next;
@@ -361,10 +435,21 @@ impl Host {
         lock(&self.saved).get(id).is_some_and(|saved| saved.enabled)
     }
 
+    /// Whether the user has had it on, if that is known.
+    pub fn begun(&self, id: &str) -> Option<bool> {
+        let saved = lock(&self.saved);
+        saved.get(id).map_or(Some(false), |saved| saved.begun)
+    }
+
     fn save(&self, slot: &Slot, change: impl FnOnce(&mut Saved)) -> Result<()> {
         let mut saved = lock(&self.saved);
         let mut next = saved.clone();
-        change(next.entry(slot.manifest.id.clone()).or_default());
+        let id = slot.manifest.id.clone();
+        let entry = next.entry(id).or_insert_with(Saved::untouched);
+        change(entry);
+        if entry.enabled {
+            entry.begun = Some(true);
+        }
         store::save(&self.path, &next)?;
         *saved = next;
         let _ = slot.wake.send(());
@@ -388,6 +473,7 @@ impl Host {
                 };
                 let at_work = true;
                 *lock(&slot.news) = News { at_work, problem };
+                slot.showing.store(!paint.is_empty(), Ordering::Relaxed);
                 if !paint.is_empty() {
                     (slot.only_on_strip).store(paint.only_on_strip(), Ordering::Relaxed);
                 }
@@ -398,6 +484,7 @@ impl Host {
                     lock(&slot.plugin).rest();
                     *lock(&slot.news) = News::default();
                     slot.only_on_strip.store(false, Ordering::Relaxed);
+                    slot.showing.store(false, Ordering::Relaxed);
                     self.lights.set_paint(id, Paint::default());
                     resting = true;
                 }
@@ -411,6 +498,17 @@ impl Host {
         // Also ends the program of an external plugin.
         lock(&slot.plugin).rest();
     }
+}
+
+/// Has a plugin light the keys if it can and does not. Returns its settings then.
+fn light_keys(plugin: &mut dyn Plugin) -> Result<Option<Value>> {
+    let mut settings = plugin.settings();
+    match settings.get_mut("keys") {
+        Some(keys) if *keys == Value::Bool(false) => *keys = true.into(),
+        _ => return Ok(None),
+    }
+    plugin.configure(settings)?;
+    Ok(Some(plugin.settings()))
 }
 
 #[cfg(test)]
@@ -427,6 +525,8 @@ mod tests {
     struct Probe {
         id: &'static str,
         fail: bool,
+        /// Its setting to light the keys, if it has one.
+        keys: Option<bool>,
         rests: Arc<AtomicUsize>,
         ticks: Arc<AtomicUsize>,
         rests_in_the_dark: bool,
@@ -442,9 +542,13 @@ mod tests {
             }
         }
         fn settings(&self) -> Value {
-            json!({ "fail": self.fail })
+            match self.keys {
+                Some(keys) => json!({ "fail": self.fail, "keys": keys }),
+                None => json!({ "fail": self.fail }),
+            }
         }
         fn configure(&mut self, settings: Value) -> Result<()> {
+            self.keys = settings.get("keys").and_then(Value::as_bool);
             self.fail = settings["fail"]
                 .as_bool()
                 .ok_or_else(|| anyhow!("fail must be true or false"))?;
@@ -510,7 +614,7 @@ mod tests {
         let host = start("not json");
         assert!(!host.status()[0].enabled);
         let notice = host.folder().notice.unwrap();
-        assert!(notice.starts_with("Every plugin is off"), "{notice}");
+        assert!(notice.starts_with("Every live light is off"), "{notice}");
         std::fs::remove_dir_all(dir).unwrap();
     }
 
@@ -538,9 +642,9 @@ mod tests {
         let keys = || lights.status().keys;
         assert!(!host.status()[0].enabled, "off until asked for");
 
-        host.enable("probe", true).unwrap();
+        host.enable("probe", true, None).unwrap();
         eventually("shows its colour", || keys() == Some([1, 2, 3]));
-
+        eventually("says that it shows", || host.status()[0].showing);
         assert!(host.configure("probe", json!({})).is_err());
         host.configure("probe", json!({ "fail": true })).unwrap();
         eventually("shows its problem", || {
@@ -561,12 +665,97 @@ mod tests {
         let before = rests.load(Ordering::Relaxed);
         host.turn("probe", Turn::Flip).unwrap();
         eventually("rests", || rests.load(Ordering::Relaxed) > before);
-        assert!(host.enable("nope", true).is_err());
+        eventually("shows nothing", || !host.status()[0].showing);
+        assert!(host.enable("nope", true, None).is_err());
 
         let again = start(false).status().remove(0);
         assert!(!again.enabled);
         assert_eq!(again.settings, json!({ "fail": true }));
         lights.stop(&Connection::default());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn lights_the_keys_the_first_time_ever_where_there_is_no_bar() {
+        let dir = std::env::temp_dir().join(format!("rust-via-first-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let begin = || {
+            let ids = [
+                "new", "bar", "none", "old", "tried", "back", "no", "yes", "open",
+            ];
+            let plugins = ids.map(|id| {
+                let keys = (id != "none").then_some(false);
+                Box::new(Probe {
+                    id,
+                    keys,
+                    ..Probe::default()
+                }) as Box<dyn Plugin>
+            });
+            Host::start(
+                plugins.into(),
+                dir.join("plugins"),
+                dir.join("plugins.json"),
+                Lights::start(dir.join("lights.json"), Arc::default()),
+                Context::default,
+            )
+        };
+        // As older versions left them: one is on, and one was set up and turned off again.
+        let before = r#"{
+            "old": { "enabled": true, "settings": null },
+            "tried": { "enabled": false, "settings": { "fail": false, "keys": false } },
+            "new": { "enabled": false, "settings": null, "place": 0 }
+        }"#;
+        std::fs::write(dir.join("plugins.json"), before).unwrap();
+        let host = begin();
+        let on = |id: &str, no_bar| host.turn_with(id, Turn::On, no_bar).unwrap();
+        let off = |id: &str| host.turn_with(id, Turn::Off, true).unwrap();
+        let keys = |host: &Host, id: &str| host.settings(id).unwrap()["keys"].clone();
+        let said = |first, lights_keys| Beginning { first, lights_keys };
+
+        assert_eq!(on("new", true), said(true, true));
+        assert_eq!(keys(&host, "new"), true);
+        // The user chose otherwise, and that is all that counts from then on.
+        host.configure("new", json!({ "fail": false, "keys": false }))
+            .unwrap();
+        off("new");
+        assert_eq!(on("new", true), said(false, false));
+        assert_eq!(keys(&host, "new"), false);
+
+        assert_eq!(on("bar", false), said(true, false), "the bar shows it");
+        off("bar");
+        assert_eq!(on("bar", true), said(false, false));
+        assert_eq!(
+            on("none", true),
+            said(true, false),
+            "it has no such setting"
+        );
+        for id in ["old", "tried"] {
+            off(id);
+            assert_eq!(on(id, true), said(false, false), "{id}");
+            assert_eq!(keys(&host, id), false);
+        }
+        // A backup puts back what it holds, and nothing else.
+        host.enable("back", true, None).unwrap();
+        assert_eq!(keys(&host, "back"), false);
+        assert!(host.is_on("back"));
+        // One that is off in it, and whose user had it on, and the keys not lit.
+        for (id, begun) in [("no", Some(true)), ("yes", Some(false)), ("open", None)] {
+            let settings = json!({ "fail": false, "keys": false });
+            host.configure(id, settings).unwrap();
+            host.enable(id, false, begun).unwrap();
+            let told = host.status().into_iter().find(|s| s.manifest.id == id);
+            assert_eq!(told.unwrap().begun, Some(begun == Some(true)), "{id}");
+            let new = begun != Some(true);
+            assert_eq!(on(id, true), said(new, new), "{id}");
+            assert_eq!(keys(&host, id), new);
+        }
+
+        let again = begin();
+        assert_eq!(keys(&again, "new"), false);
+        let once_more = again.turn_with("new", Turn::Flip, true).unwrap();
+        assert_eq!(once_more, said(false, false), "off");
+        let once_more = again.turn_with("new", Turn::Flip, true).unwrap();
+        assert_eq!(once_more, said(false, false), "and on");
         std::fs::remove_dir_all(dir).unwrap();
     }
 
@@ -594,7 +783,7 @@ mod tests {
             },
         );
         for id in ["rests", "counts"] {
-            host.enable(id, true).unwrap();
+            host.enable(id, true, None).unwrap();
         }
         let count = |ticks: &AtomicUsize| ticks.load(Ordering::Relaxed);
         eventually("both work", || count(&ticks) > 0 && count(&counting) > 0);
@@ -638,7 +827,7 @@ mod tests {
         };
         let host = start();
         assert_eq!(host.order(), ["a", "b", "c"]);
-        host.enable("b", true).unwrap();
+        host.enable("b", true, None).unwrap();
         host.reorder(&["c".into()]).unwrap();
         assert_eq!(host.order(), ["c", "a", "b"]);
         assert!(host.reorder(&["nope".into()]).is_err());

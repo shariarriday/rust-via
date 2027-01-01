@@ -92,7 +92,7 @@
             app needs its VIA definition: a small JSON file that says which keys it has. Look for it
             on the download page of the keyboard's maker, or in the collection that VIA keeps of the
             keyboards it knows.
-            {#if desktop}Hotkeys, profiles and plugins work without it.{/if}
+            {#if desktop}Hotkeys, profiles and live lights work without it.{/if}
           </p>
           <p class="row">
             <span>The right file has these numbers in it: <code>{ids}</code></span>
@@ -145,8 +145,8 @@
             <AccessHelp {refusal} />
           {:else}
             <p class="muted waiting" role="status">
-              Waiting for a keyboard. Plug it in with a USB cable. Hotkeys, profiles and plugins can
-              be set up without it.
+              Waiting for a keyboard. Plug it in with a USB cable. Hotkeys, profiles and live lights
+              can be set up without it.
             </p>
           {/if}
         {/if}

@@ -74,6 +74,8 @@ pub struct Paint {
     pub strip: Option<Frame>,
     /// One colour for all the keys.
     pub keys: Option<Rgb>,
+    /// The keys keep the brightness they have, whatever that of their colour is.
+    pub steady: bool,
     pub marks: Marks,
 }
 
@@ -122,6 +124,10 @@ pub struct Status {
     pub frame: Option<Frame>,
     /// The colour a plugin gives the keys.
     pub keys: Option<Rgb>,
+    /// The plugin that has the keys, or gets them once this app's window is not in front.
+    pub keys_owner: Option<String>,
+    /// The same for single keys.
+    pub marks_owner: Option<String>,
     /// Whether single keys can be lit.
     pub single_keys: bool,
     /// Whether the keys show the lighting saved on the keyboard. Only then is what the
@@ -158,12 +164,35 @@ struct Scene {
     dimmed: Option<u8>,
     profile: Vec<Setting>,
     keys: Option<Rgb>,
+    /// `keys` leaves the brightness alone.
+    steady: bool,
     marks: Marks,
     only_marks: bool,
     strip: Option<(String, Frame)>,
 }
 
 impl Wanted {
+    /// The plugins, by who goes first now, and whether each is being tried out.
+    fn in_order(&self) -> Vec<(&String, &Paint, bool)> {
+        let trial = self.trial.as_ref();
+        let trial = trial.filter(|(_, until)| Instant::now() < *until);
+        let tried = |id: &String| trial.is_some_and(|(trial, _)| trial == id);
+        let plugins = self.plugins.iter();
+        let mut plugins: Vec<_> = plugins.map(|(id, paint)| (id, paint, tried(id))).collect();
+        plugins.sort_by_key(|(_, _, tried)| !tried);
+        plugins
+    }
+
+    /// The first plugin that paints this, whichever window is in front.
+    fn owner(&self, paints: impl Fn(&Paint) -> bool) -> Option<String> {
+        if self.stopped || self.off || self.unseen {
+            return None;
+        }
+        let mut plugins = self.in_order().into_iter();
+        let first = plugins.find(|(_, paint, _)| paints(paint));
+        first.map(|(id, ..)| id.clone())
+    }
+
     fn scene(&self) -> Scene {
         if self.stopped {
             return Scene::default();
@@ -174,18 +203,14 @@ impl Wanted {
                 ..Scene::default()
             };
         }
-        let trial = self.trial.as_ref();
-        let trial = trial.filter(|(_, until)| Instant::now() < *until);
-        let tried = |id: &String| trial.is_some_and(|(trial, _)| trial == id);
-        let mut plugins: Vec<&(String, Paint)> = self.plugins.iter().collect();
-        plugins.sort_by_key(|(id, _)| !tried(id));
-        let strip = (plugins.iter()).find_map(|(id, paint)| Some((id, paint.strip.clone()?)));
+        let plugins = self.in_order();
+        let strip = (plugins.iter()).find_map(|(id, paint, _)| Some((id, paint.strip.clone()?)));
         let dim = |frame: Frame| match self.dimmed {
             Some(percent) => frame.dimmed(percent),
             None => frame,
         };
         let mut scene = Scene {
-            strip: strip.map(|(id, frame)| (id.clone(), dim(frame))),
+            strip: strip.map(|(id, frame)| ((*id).clone(), dim(frame))),
             ..Scene::default()
         };
         if !self.resting {
@@ -193,9 +218,11 @@ impl Wanted {
             scene.only_marks = self.profile.only_marks;
             scene.marks = self.profile.marks.clone();
         }
-        let on_keys = plugins.iter().filter(|(id, _)| !self.resting || tried(id));
-        let on_keys: Vec<&Paint> = on_keys.map(|(_, paint)| paint).collect();
-        scene.keys = on_keys.iter().find_map(|paint| paint.keys);
+        let on_keys = (plugins.iter()).filter(|(_, _, tried)| !self.resting || *tried);
+        let on_keys: Vec<&Paint> = on_keys.map(|(_, paint, _)| *paint).collect();
+        if let Some(paint) = on_keys.iter().find(|paint| paint.keys.is_some()) {
+            (scene.keys, scene.steady) = (paint.keys, paint.steady);
+        }
         if let Some(paint) = on_keys.iter().find(|paint| !paint.marks.is_empty()) {
             // A plugin's marks go over the profile's.
             scene.marks.extend(&paint.marks);
@@ -221,7 +248,9 @@ impl Scene {
         }
         let mut settings = self.profile.clone();
         if let Some(color) = self.keys {
-            overlay(&mut settings, backlight.show(color));
+            let mut shown = backlight.show(color);
+            shown.retain(|setting| !self.steady || setting.command != backlight.brightness);
+            overlay(&mut settings, shown);
         }
         settings
     }
@@ -270,8 +299,11 @@ impl Lights {
 
     pub fn status(&self) -> Status {
         let mut status = lock(&self.status).clone();
+        let wanted = lock(&self.wanted);
         // Anything else that is wanted may be on its way to the keyboard already.
-        status.own &= lock(&self.wanted).scene().is_own();
+        status.own &= wanted.scene().is_own();
+        status.keys_owner = wanted.owner(|paint| paint.keys.is_some());
+        status.marks_owner = wanted.owner(|paint| !paint.marks.is_empty());
         status
     }
 
@@ -429,6 +461,9 @@ impl Lights {
             owner,
             frame,
             keys: scene.keys,
+            // As plugins change: `status` finds them.
+            keys_owner: None,
+            marks_owner: None,
             single_keys: painted.single_keys,
             own,
             problem: painted.problem,
@@ -484,6 +519,45 @@ mod tests {
                 Setting::new([3, 1], [255]),
             ]
         );
+    }
+
+    #[test]
+    fn a_plugin_can_leave_the_brightness_alone() {
+        let mut wanted = wanted();
+        wanted.plugins[2].1.steady = true;
+        let scene = wanted.scene();
+        let expected = [
+            Setting::new([3, 1], [9]),
+            Setting::new([3, 3], [7]),
+            Setting::new([3, 2], [1]),
+            Setting::new([3, 4], [0, 255]),
+        ];
+        assert_eq!(scene.settings(Some(Backlight::RGB_MATRIX)), expected);
+        // Only that of the one that has the keys counts.
+        wanted.plugins[1].1.keys = Some([255, 0, 0]);
+        assert!(!wanted.scene().steady);
+    }
+
+    #[test]
+    fn tells_who_gets_the_keys_whatever_window_is_in_front() {
+        let key = Key::parse("A").unwrap();
+        let mut wanted = Wanted {
+            resting: true,
+            ..wanted()
+        };
+        let keys = |wanted: &Wanted| wanted.owner(|paint| paint.keys.is_some());
+        assert_eq!(wanted.scene().keys, None);
+        assert_eq!(keys(&wanted).as_deref(), Some("ambient"));
+        wanted.plugins[0].1.keys = Some([1; 3]);
+        assert_eq!(keys(&wanted).as_deref(), Some("usage"));
+        wanted.trial = Some(("ambient".into(), Instant::now() + TRIAL));
+        assert_eq!(keys(&wanted).as_deref(), Some("ambient"));
+        assert_eq!(wanted.owner(|paint| !paint.marks.is_empty()), None);
+        wanted.plugins[1].1.marks = Marks::from([(key, [1; 3])]);
+        let marks = wanted.owner(|paint| !paint.marks.is_empty());
+        assert_eq!(marks.as_deref(), Some("music"));
+        wanted.off = true;
+        assert_eq!(keys(&wanted), None);
     }
 
     #[test]

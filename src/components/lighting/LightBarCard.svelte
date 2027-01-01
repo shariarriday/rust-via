@@ -12,9 +12,11 @@
     matrix: MenuControl | undefined;
     effect: number | undefined;
     shared: boolean;
+    /** Shows the Live lights tab. */
+    onlivelights?: (() => void) | undefined;
   }
 
-  let { info, controller, matrix, effect, shared }: Props = $props();
+  let { info, controller, matrix, effect, shared, onlivelights }: Props = $props();
   const bar = $derived(controller.lightBar);
   const choices = $derived(
     matrix?.choices.filter((c) => info.sharedEffects.includes(c.value)) ?? [],
@@ -107,6 +109,13 @@
     {/if}
 
     <LightBarShortcuts {controller} {info} />
+
+    {#if onlivelights}
+      <p class="live">
+        Music, usage limits, a timer and more can show on the lights, too.
+        <button class="btn btn-sm" onclick={onlivelights}>Open Live lights</button>
+      </p>
+    {/if}
   </div>
 </section>
 
@@ -140,5 +149,13 @@
   .music {
     display: flex;
     align-items: center;
+  }
+
+  .live {
+    display: grid;
+    justify-items: start;
+    gap: 0.5rem;
+    border-top: 1px solid var(--border);
+    padding-top: 1rem;
   }
 </style>

@@ -95,7 +95,7 @@ pub fn all(app: &AppHandle) -> Vec<Part> {
             let needed = app.state::<Arc<Host>>().briefs().iter().any(misses);
             temperatures(&Sensors::new().read(), needed)
         }),
-        part("Plugins", |app, _| {
+        part("Live lights", |app, _| {
             let host = app.state::<Arc<Host>>();
             let paused = app.state::<Arc<Background>>().config().paused;
             plugins(&host.briefs(), host.folder().problems.len(), paused)
@@ -404,7 +404,7 @@ fn plugins(all: &[Brief], broken: usize, paused: bool) -> Found {
     let resting: Vec<String> = resting.map(name_of).collect();
     let mut problems: Vec<String> = on.clone().filter_map(complaint).collect();
     if broken > 0 {
-        problems.push("One that was added cannot be used. The Plugins tab says why.".into());
+        problems.push("An added plugin cannot be used. The Live lights tab says why.".into());
     }
     match (problems.is_empty(), on.count()) {
         (false, _) => Found::fails(problems.join(" ")),

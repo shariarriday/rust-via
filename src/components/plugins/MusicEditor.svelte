@@ -3,7 +3,7 @@
   import RangeField from '../common/RangeField.svelte';
   import type { MusicSettings } from '$lib/plugins/model';
 
-  let { draft }: EditorProps = $props();
+  let { draft, store, musicKeys }: EditorProps = $props();
   const settings = $derived(draft.settings as MusicSettings);
 </script>
 
@@ -42,3 +42,16 @@
     <input type="checkbox" bind:checked={settings.keys} /> Light the keys too
   </label>
 </div>
+{#if store.lights.strip === 'unsupported' && musicKeys !== undefined}
+  <p class="muted">
+    The light bar has a music mode of its own, which listens with the keyboard's microphone:
+    {#if musicKeys}press {musicKeys}.{:else}give it a key in the Lighting tab, under Light bar.{/if}
+  </p>
+{/if}
+
+<style>
+  p {
+    margin: 0;
+    font-size: 0.88rem;
+  }
+</style>

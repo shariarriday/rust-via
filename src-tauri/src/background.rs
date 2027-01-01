@@ -14,7 +14,6 @@ use tauri::{AppHandle, Emitter};
 use tauri_plugin_autostart::ManagerExt;
 
 use crate::actions::{Act, Action, Wish};
-use crate::color::Rgb;
 use crate::device::Connection;
 use crate::engine::{Engine, Step};
 use crate::label::Told;
@@ -22,13 +21,11 @@ use crate::lighting::{Lights, Look, Marks};
 use crate::listening::{Heard, Listening};
 use crate::lock;
 use crate::paste::{Lender, Writer};
-use crate::platform::{
-    self, ANY_KEYBOARD, Capture, Foreground, Languages, Presence, Problem, Title,
-};
-use crate::profiles::{Config, Setting, app_id, overlay};
+use crate::platform::{self, ANY_KEYBOARD, Foreground, Languages, Presence, Problem, Title};
+use crate::profiles::{Config, app_id};
 use crate::profiles_file::ProfilesFile;
 use crate::rules::{Needs, Seen, Watcher};
-use crate::screen::{GRID, Matcher, ScreenSettings};
+use crate::screen::{Displays, Follower, Following, ScreenSettings};
 use crate::talk;
 use crate::titles::Titles;
 use crate::trial::{self, LEASE, Trial};
@@ -37,8 +34,6 @@ use crate::worker::{Asker, Report, Task, Worker};
 const POLL: Duration = Duration::from_millis(250);
 /// How often to ask whether the computer is locked.
 const LOCK_POLL: Duration = Duration::from_secs(1);
-/// How long to wait before trying to read the screen again after it failed.
-const SCREEN_RETRY: Duration = Duration::from_secs(5);
 const RECENT_APPS: usize = 12;
 
 /// What the profiles are doing now, for the UI.
@@ -79,6 +74,12 @@ pub struct Sight {
     pub titles: Option<bool>,
 }
 
+/// What plugins look at, too, so that each is looked at once.
+pub struct Shared {
+    pub listening: Listening,
+    pub displays: Displays,
+}
+
 pub struct Background {
     /// Hears about each change of the status.
     tell: Box<dyn Fn(&Status) + Send + Sync>,
@@ -86,6 +87,8 @@ pub struct Background {
     file: Mutex<ProfilesFile>,
     engine: Arc<Mutex<Engine>>,
     lights: Arc<Lights>,
+    /// Shows on the lights what profiles want, and the screen's colour over that.
+    follower: Arc<Follower>,
     status: Mutex<Status>,
     keys_problem: Problem,
     /// Carries out what takes time.
@@ -101,13 +104,16 @@ pub struct Background {
 
 impl Background {
     /// Starts the profiles in `path`. `act` does what hotkeys ask of the app itself, and
-    /// `tell` hears what became of what they do. `listening` knows about calls.
+    /// `tell` hears what became of what they do.
     pub fn start(
         app: &AppHandle,
         path: PathBuf,
         keyboard: Arc<Connection>,
         lights: Arc<Lights>,
-        listening: Listening,
+        Shared {
+            listening,
+            displays,
+        }: Shared,
         act: impl Fn(Act) -> Result<()> + Clone + Send + 'static,
         tell: impl Fn(Told) + Send + Sync + 'static,
     ) -> Arc<Self> {
@@ -155,6 +161,8 @@ impl Background {
             talk::follow(&microphone, talk::Computer, note, move |news| told(news));
         });
 
+        let shown = lights.clone();
+        let show = move |look, resting| shown.set_profile(look, resting);
         let (window, own) = (app.clone(), app.clone());
         let (trial_asked, asked) = mpsc::channel();
         let this = Arc::new(Self {
@@ -167,6 +175,7 @@ impl Background {
             file: Mutex::new(file),
             engine,
             lights,
+            follower: Follower::start(displays, show),
             keys_problem,
             worker: Worker::start(later, todo, perform, move |news| tell(news)),
             found_no_text,
@@ -193,6 +202,21 @@ impl Background {
     pub fn let_go_of_microphone(&self) {
         let microphone = lock(&self.engine).microphone.clone();
         microphone.close();
+    }
+
+    /// Has profiles follow the screen as the screen light does.
+    pub fn follow_screen_as(&self, light: impl Fn() -> Following + Send + Sync + 'static) {
+        self.follower.follow_as(light);
+    }
+
+    /// Has profiles follow the screen as the screen light does from now on.
+    pub fn share_screen_light(&self) -> Result<()> {
+        let config = self.config();
+        let screen = ScreenSettings {
+            shared: true,
+            ..config.screen
+        };
+        self.save(Config { screen, ..config })
     }
 
     /// The last app in front other than this one.
@@ -364,7 +388,7 @@ impl Background {
         }
     }
 
-    /// Follows the app in front and the screen, asking for lighting as they change.
+    /// Follows the app in front, asking for lighting as it changes.
     /// Wayland does not always tell which app is in front, but the own window knows.
     fn watch(
         &self,
@@ -384,7 +408,6 @@ impl Background {
             ..Senses::default()
         };
         let mut watcher = Watcher::default();
-        let mut screen = Screen::default();
         let mut languages = None;
         loop {
             let now = foreground.app();
@@ -424,7 +447,7 @@ impl Background {
                 due.into_iter().for_each(|task| self.worker.send(task));
             }
 
-            let (profile, pinned, only_own, scene, (mut wanted, marks, following)) = {
+            let (profile, pinned, only_own, scene, (wanted, marks, screen)) = {
                 let mut engine = lock(&self.engine);
                 engine.set_resting(resting && !lock(&self.trial).is_on());
                 (
@@ -440,13 +463,8 @@ impl Background {
                 )
             };
             // Nobody sees the colour without a keyboard, or while every light is out.
-            let following =
-                following.filter(|_| keyboard.info().is_some() && self.lights.visible());
-            if let Some(settings) = &following {
-                overlay(&mut wanted, screen.colour(settings));
-            } else {
-                screen = Screen::default();
-            }
+            let screen = screen.filter(|_| keyboard.info().is_some() && self.lights.visible());
+            let following = screen.is_some();
             let look = match marks {
                 Some((keys, color, only_marks)) => Look {
                     settings: wanted,
@@ -458,7 +476,7 @@ impl Background {
                     ..Look::default()
                 },
             };
-            self.lights.set_profile(look, resting);
+            self.follower.show(look, resting, screen);
 
             let (needed, titled) = {
                 let engine = lock(&self.engine);
@@ -474,6 +492,8 @@ impl Background {
             };
             let [asked, by_itself] = self.worker.problems();
             let microphone = lock(&self.engine).microphone.clone();
+            let screen_problem = self.follower.problem();
+            let follows_screen = following && screen_problem.is_none();
             let problems = [
                 foreground.problem().filter(|_| needed),
                 titles.problem().filter(|_| titled),
@@ -484,26 +504,19 @@ impl Background {
                 microphone.problem(),
                 senses.deaf.clone(),
                 self.lights.status().problem,
-                screen.problem.clone(),
+                screen_problem,
             ];
             self.update_status(|status| {
                 status.resting = resting;
                 (status.profile, status.pinned) = (profile, pinned);
                 status.only_own_hotkeys = only_own;
                 status.scene = scene;
-                status.screen = following.is_some() && screen.problem.is_none();
+                status.screen = follows_screen;
                 // Read here, so a notice dismissed meanwhile does not come back.
                 status.notice = lock(&self.file).notice.clone();
                 status.problems = problems.into_iter().flatten().collect();
             });
-            // Faster while following the screen, so its colour keeps up.
-            let pause = match &following {
-                Some(settings) if screen.problem.is_none() => {
-                    Duration::from_secs(1) / u32::from(settings.rate.max(1))
-                }
-                _ => POLL,
-            };
-            thread::sleep(pause);
+            thread::sleep(POLL);
         }
     }
 
@@ -606,56 +619,16 @@ impl Senses {
     }
 }
 
-/// Follows the screen's colour while a profile asks for it.
-#[derive(Default)]
-struct Screen {
-    /// The display being sampled, and how.
-    capture: Option<(usize, Capture)>,
-    matcher: Matcher,
-    problem: Option<String>,
-    failed_at: Option<Instant>,
-}
-
-impl Screen {
-    /// The settings that show the screen's colour now.
-    fn colour(&mut self, settings: &ScreenSettings) -> Vec<Setting> {
-        if self.failed_at.is_some_and(|at| at.elapsed() < SCREEN_RETRY) {
-            return Vec::new();
-        }
-        match self.sample(settings.display) {
-            Ok(samples) => {
-                (self.problem, self.failed_at) = (None, None);
-                self.matcher.update(&samples, settings)
-            }
-            Err(error) => {
-                self.capture = None;
-                self.problem = Some(format!("Screen colour: {error:#}"));
-                self.failed_at = Some(Instant::now());
-                Vec::new()
-            }
-        }
-    }
-
-    fn sample(&mut self, display: usize) -> Result<Vec<Rgb>> {
-        if self
-            .capture
-            .as_ref()
-            .is_none_or(|(shown, _)| *shown != display)
-        {
-            let capture = Capture::new(platform::area(display)?, GRID)?;
-            self.capture = Some((display, capture));
-        }
-        let (_, capture) = self.capture.as_mut().expect("opened above");
-        capture.sample()
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use std::fs;
 
     use super::*;
+    use crate::actions::Turn;
+    use crate::commands::{screen_light, unite_screen_light};
     use crate::platform::Microphone;
+    use crate::plugins::{self, Context, Host, SCREEN_LIGHT};
+    use crate::screen::ScreenLight;
 
     /// One with a folder of its own, and what it types.
     fn begin(
@@ -674,6 +647,7 @@ mod tests {
             file: Mutex::new(file),
             engine: Arc::default(),
             lights: Lights::start(dir.join("lights.json"), Arc::default()),
+            follower: Follower::start(Displays::default(), |_, _| {}),
             status: Mutex::default(),
             keys_problem: Problem::default(),
             worker: Worker::start(
@@ -836,6 +810,108 @@ mod tests {
         drop(background);
         assert!(typed.recv().is_err(), "stopped before the rest");
 
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn follows_the_screen_after_an_update_as_before() {
+        let (background, dir, _) = begin("screen", |_| {});
+        let mut config = background.config();
+        // As older versions wrote them, and backups hold them.
+        config.screen = serde_json::from_str(
+            r#"{ "display": 1, "mode": "average", "rate": 5, "smoothing": 60,
+                 "saturation": 150, "followBrightness": true, "color": [2, 4] }"#,
+        )
+        .unwrap();
+        config.profiles[0].match_screen = true;
+        background.save(config.clone()).unwrap();
+        let own = config.screen.own.clone().unwrap();
+        let host = Host::start(
+            plugins::all(),
+            dir.join("plugins"),
+            dir.join("plugins.json"),
+            background.lights.clone(),
+            Context::default,
+        );
+        let unite = |anyway| unite_screen_light(&background, &host, anyway).unwrap();
+
+        // Only profiles did: the screen light has their settings now, and still is off.
+        unite(false);
+        let light = screen_light(&host);
+        assert_eq!((&light.how, light.keys), (&own, false));
+        assert!(!host.is_on(SCREEN_LIGHT));
+        let (_, loaded) = ProfilesFile::open(dir.join("profiles.json"));
+        for config in [background.config(), loaded.config] {
+            assert_eq!(config.screen.own_way(), None);
+            assert_eq!(config.screen.color, [2, 4]);
+            assert_eq!(
+                config.screen.own.as_ref(),
+                Some(&own),
+                "for an older version"
+            );
+            assert!(config.profiles[0].match_screen);
+        }
+        let first = host.turn(SCREEN_LIGHT, Turn::On).unwrap().first;
+        assert!(first, "that was not the user's doing");
+
+        // Both do, each in its own way, until the user says otherwise.
+        config.screen.own = Some(Following { rate: 9, ..own });
+        background.save(config.clone()).unwrap();
+        unite(false);
+        assert_eq!(background.config().screen, config.screen);
+        unite(true);
+        assert_eq!(background.config().screen.own_way(), None);
+        assert_eq!(screen_light(&host), light);
+        drop(background);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_screen_light_that_was_on_keeps_what_it_showed() {
+        let (background, dir, _) = begin("was-on", |_| {});
+        let mut config = background.config();
+        let screen = r#"{ "display": 1, "rate": 5, "saturation": 150 }"#;
+        config.screen = serde_json::from_str(screen).unwrap();
+        config.profiles[0].match_screen = true;
+        background.save(config).unwrap();
+        let start = |saved: &str| {
+            fs::write(dir.join("plugins.json"), saved).unwrap();
+            Host::start(
+                plugins::all(),
+                dir.join("plugins"),
+                dir.join("plugins.json"),
+                background.lights.clone(),
+                Context::default,
+            )
+        };
+        let apart = |host: &Host| {
+            unite_screen_light(&background, host, false).unwrap();
+            let light = screen_light(host);
+            background.config().screen.own_way().is_some() && light == ScreenLight::default()
+        };
+        // Whether it was ever on is not known of one that an older version left like this.
+        let host = start(r#"{ "ambient": { "enabled": false, "settings": null } }"#);
+        assert!(apart(&host));
+        // Nor does it get known by anything else that is saved.
+        host.reorder(&["music".into()]).unwrap();
+        host.enable(SCREEN_LIGHT, false, None).unwrap();
+        let saved = fs::read_to_string(dir.join("plugins.json")).unwrap();
+        assert!(apart(&start(&saved)));
+
+        // On at its defaults, and off again before the next start.
+        let host = start("{}");
+        host.turn(SCREEN_LIGHT, Turn::On).unwrap();
+        assert!(apart(&host));
+        host.turn(SCREEN_LIGHT, Turn::Off).unwrap();
+        let saved = fs::read_to_string(dir.join("plugins.json")).unwrap();
+        assert!(apart(&start(&saved)));
+
+        // In a list that was put in order, it is known that it never was on.
+        let host = start("{}");
+        host.reorder(&["music".into()]).unwrap();
+        let saved = fs::read_to_string(dir.join("plugins.json")).unwrap();
+        assert!(!apart(&start(&saved)));
+        drop(background);
         fs::remove_dir_all(dir).unwrap();
     }
 

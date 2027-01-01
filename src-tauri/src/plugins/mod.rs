@@ -32,8 +32,9 @@ use crate::color::{self, Rgb};
 use crate::keys::Key;
 use crate::lighting::{Marks, Meter, Paint};
 use crate::listening::Listening;
+use crate::screen::Displays;
 use fields::Field;
-pub use host::{Brief, Folder, Host, Status};
+pub use host::{Beginning, Brief, Folder, Host, Status};
 
 /// Every built-in plugin, most important first: when several want the same
 /// lights, the first one with something to show gets them. So those that show
@@ -59,6 +60,9 @@ pub fn all() -> Vec<Box<dyn Plugin>> {
 
 /// The place after which plugins of the user's own go to begin with: `usage`.
 const EXTERNAL_PLACE: usize = 8;
+
+/// The plugin that has the settings of the screen light.
+pub const SCREEN_LIGHT: &str = <ambient::Ambient as Effect>::ID;
 
 /// The path of this app, for scripts that run it to leave word.
 fn this_program() -> Value {
@@ -123,6 +127,8 @@ pub struct Context {
     pub dark: bool,
     /// Tells whether a program listens to the microphone.
     pub listening: Listening,
+    /// What the displays show.
+    pub displays: Displays,
 }
 
 /// What a plugin wants for now, and when to ask it again.

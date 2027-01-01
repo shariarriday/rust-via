@@ -41,7 +41,7 @@ pub struct Config {
     pub scenes: Vec<Scene>,
     /// What happens by itself, without a key.
     pub rules: Vec<Rule>,
-    /// How profiles that match the screen follow it.
+    /// How profiles that match the screen show its colour on this keyboard.
     pub screen: ScreenSettings,
     /// Milliseconds that tell a tap from a hold, and two taps from a double one.
     pub tap_time: u16,
@@ -635,7 +635,7 @@ impl Compiled {
             .collect()
     }
 
-    /// How to follow the screen, while the profile in use matches it. An app
+    /// How to show the screen's colour, while the profile in use matches it. An app
     /// profile with lighting of its own decides; otherwise the default does.
     pub fn screen(&self, front: &Front) -> Option<&ScreenSettings> {
         if self.paused || self.scene(front).is_some() {
@@ -1311,7 +1311,7 @@ mod tests {
     #[test]
     fn checks_the_screen_settings() {
         let mut config = config();
-        config.screen.rate = 0;
+        config.screen = serde_json::from_str(r#"{ "rate": 0 }"#).unwrap();
         assert_eq!(
             format!("{:#}", config.compile().unwrap_err()),
             "screen colour: updates per second must be 1 to 30"

@@ -6,7 +6,7 @@ enables independent control over USB for developers building the
 It exposes the keyboard's existing four animations, eight solid colours, off, five brightness
 levels and music input through [VIA custom reports](../../spec/via-protocol.md#optional-direct-control).
 It also lets the app [draw on the 80 bottom LEDs](../../spec/via-protocol.md#drawing-on-the-bar), which
-the [plugins](../../spec/plugins.md) for usage limits, music and ambient light need, and
+the [plugins](../../spec/plugins.md) for usage limits, music and the screen light need, and
 [light single keys](../../spec/via-protocol.md#lighting-single-keys), for hotkeys and the number row, and
 [read what every LED shows](../../spec/via-protocol.md#reading-the-leds) for the live preview.
 
@@ -42,7 +42,7 @@ On a compatible board, open **Lighting → Light bar**, choose **Separate lighti
 **Blue**. Check that the keys retain their original effect. Adjust brightness, toggle music
 mode on and off, then reconnect after the save delay and check that the settings persist.
 
-For the meters, turn on **Claude and Codex limits** in the Plugins tab and choose **Claude and Codex
+For the meters, turn on **Claude and Codex limits** in the Live lights tab and choose **Claude and Codex
 side by side** and **Task progress**. Run
 `rust-via --usage claude 50` and `rust-via --usage codex 100`.
 Expect 20 lit LEDs on the left and 40 on the right. Verify the physical direction on your
@@ -52,6 +52,6 @@ For single keys, tick **Light the keys that have hotkeys** in the Profiles tab a
 window: only those keys should light up. With **Focus timer** on, tick **Show it on the keys 1 to 0
 too** and check that the number row fills from the left.
 
-For colours, turn on **Ambient screen light** and move a colourful window along the bottom of the
+For colours, turn on **Screen light** and move a colourful window along the bottom of the
 screen. For the LEDs, open the Lighting tab: the preview should say **Live from the keyboard** and
 match the keys.

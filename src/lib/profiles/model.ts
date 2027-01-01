@@ -106,12 +106,15 @@ export interface Profile {
   hotkeyLight: HotkeyLight | null;
 }
 
-/** How profiles that match the screen follow it (src-tauri/src/screen.rs). */
-export interface ScreenSettings {
+/** How lights follow the screen (src-tauri/src/screen.rs). */
+export interface Following {
   /** The display to follow, by its place in the display list: the primary one is 0. */
   display: number;
-  /** `vivid` lets the screen's colourful areas count most; `average` treats all alike. */
-  mode: 'average' | 'vivid';
+  /**
+   * The colour of the keys. `vivid` lets the screen's colourful areas count most, `average`
+   * treats all alike, and `edge` takes only the bottom, as the light bar does.
+   */
+  mode: 'average' | 'vivid' | 'edge';
   /** Updates per second, 1-30. */
   rate: number;
   /** How much of the previous colour each update keeps, 0-95 %: higher is calmer. */
@@ -119,6 +122,10 @@ export interface ScreenSettings {
   /** The keyboard's saturation as a percentage of the screen's, 0-300. */
   saturation: number;
   followBrightness: boolean;
+}
+
+/** The keyboard's settings that show one colour. */
+export interface ColourCommands {
   /** The keyboard's colour and brightness settings, `[channel, id]`. */
   color: number[];
   brightness: number[];
@@ -126,14 +133,19 @@ export interface ScreenSettings {
   solid: Setting | null;
 }
 
+/**
+ * How profiles show the screen's colour. They follow the screen as the screen light does, unless
+ * they have a way of their own from before that was for both. Once it is `shared`, that is only
+ * kept for an older version of the app.
+ */
+export type ScreenSettings = ColourCommands & Partial<Following> & { shared?: boolean };
+
+/** Whether profiles have a way of their own to follow the screen. */
+export const hasOwnWay = (screen: ScreenSettings): screen is ColourCommands & Following =>
+  screen.rate !== undefined && !screen.shared;
+
 /** The desktop app's defaults, which suit QMK's RGB matrix. */
 export const DEFAULT_SCREEN: ScreenSettings = {
-  display: 0,
-  mode: 'vivid',
-  rate: 10,
-  smoothing: 60,
-  saturation: 150,
-  followBrightness: false,
   color: [3, 4],
   brightness: [3, 1],
   solid: { command: [3, 2], value: [1] },
@@ -275,9 +287,7 @@ export function currentLighting(
  * The settings that show one colour on this keyboard, from its definition's
  * lighting controls; null when it has no colour setting.
  */
-export function screenCommands(
-  controls: LightingControls,
-): Pick<ScreenSettings, 'color' | 'brightness' | 'solid'> | null {
+export function screenCommands(controls: LightingControls): ColourCommands | null {
   const { color, brightness, effect } = controls;
   if (!color) return null;
   const solid = effect?.choices.find((choice) => /solid/i.test(choice.label));
@@ -286,6 +296,25 @@ export function screenCommands(
     brightness: [...(brightness?.command ?? DEFAULT_SCREEN.brightness)],
     solid: effect && solid ? { command: [...effect.command], value: [solid.value] } : null,
   };
+}
+
+const MODES: Record<Following['mode'], string> = {
+  vivid: 'vivid colours',
+  average: 'the average colour',
+  edge: 'the colour along the bottom',
+};
+
+/** How lights follow the screen, such as `display 1, vivid colours, 10 times a second, …`. */
+export function describeFollowing(how: Following): string {
+  const parts = [
+    `display ${how.display + 1}`,
+    MODES[how.mode],
+    how.rate === 1 ? 'once a second' : `${how.rate} times a second`,
+    `smoothing ${how.smoothing}%`,
+    `saturation ${how.saturation}%`,
+    how.followBrightness && 'as bright as the screen',
+  ];
+  return parts.filter(Boolean).join(', ');
 }
 
 /** How a display is named in a list, such as `Display 1: DP-1, 2560×1440 (primary)`. */

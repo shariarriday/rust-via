@@ -9,6 +9,7 @@
   import ProfilesTab from './profiles/ProfilesTab.svelte';
   import KeyTesterTab from './tester/KeyTesterTab.svelte';
   import SettingsTab from './settings/SettingsTab.svelte';
+  import { musicKeys } from '$lib/device/light-bar';
   import type { Native } from '$lib/native';
   import type { DefinitionRegistry } from '$lib/definition/registry';
   import type { Profile } from '$lib/profiles/model';
@@ -83,7 +84,7 @@
         label: 'Lighting',
         visible: ready && (controller.definition?.menus.length ?? 0) > 0,
       },
-      { id: 'plugins', label: 'Plugins', visible: true },
+      { id: 'plugins', label: 'Live lights', visible: true },
       {
         id: 'macros',
         label: 'Keyboard macros',
@@ -119,12 +120,24 @@
     entry = one;
   }
 
-  async function showHotkeys(profile: Profile) {
-    open('hotkeys', profile);
+  /** Goes to another tab from a button in this one. */
+  async function goTo(tab: TabId, profile: Profile | null = null) {
+    open(tab, profile);
     await tick();
     // The button that was pressed is gone.
-    document.getElementById('tab-hotkeys')?.focus();
+    document.getElementById(`tab-${tab}`)?.focus();
   }
+
+  const barMusic = $derived(
+    controller.codec && controller.definition
+      ? musicKeys(
+          controller.model,
+          controller.definition.customKeycodes,
+          controller.codec,
+          controller.keymap,
+        )
+      : undefined,
+  );
   const current = $derived(tabs.some((tab) => tab.id === active) ? active : tabs[0]!.id);
 
   function onKeydown(event: KeyboardEvent, index: number) {
@@ -170,11 +183,17 @@
   {:else if current === 'keymap'}
     <KeymapTab {controller} {profiles} {plugins} {toasts} {native} />
   {:else if current === 'lighting'}
-    <LightingTab {controller} {plugins} {profiles} {toasts} />
+    <LightingTab {controller} {plugins} {profiles} {toasts} onlivelights={() => goTo('plugins')} />
   {:else if current === 'plugins'}
     <!-- Leaving the demo changes the store: edits of its settings must not end up in the other. -->
     {#key plugins}
-      <PluginsTab store={plugins} {toasts} demo={controller.isDemo} />
+      <PluginsTab
+        store={plugins}
+        {toasts}
+        demo={controller.isDemo}
+        profiles={controller.isDemo ? null : profiles}
+        musicKeys={barMusic}
+      />
     {/key}
   {:else if current === 'macros'}
     <MacrosTab {controller} {toasts} {confirm} />
@@ -196,8 +215,9 @@
       {plugins}
       {toasts}
       {confirm}
-      onhotkeys={showHotkeys}
+      onhotkeys={(profile) => goTo('hotkeys', profile)}
       onentry={showEntry}
+      onlivelights={() => goTo('plugins')}
     />
   {:else if current === 'tester'}
     <KeyTesterTab {controller} typing={native} />

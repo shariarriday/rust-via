@@ -22,7 +22,7 @@
       if (controller.ready && !setup.customValues) {
         toasts.push(
           'info',
-          "The backup has no lighting: a profile or a plugin shows, not the keyboard's own.",
+          "The backup has no lighting: a profile or a live light shows, not the keyboard's own.",
         );
       }
     });
@@ -38,10 +38,10 @@
   <p class="muted">
     {#if controller.ready}
       Save the keymap, keyboard macros and lighting to a file{native
-        ? ', with your profiles, hotkeys and plugin settings,'
+        ? ', with your profiles, hotkeys and live lights,'
         : ''} or restore them from one. Backups use QMK keycode names, so they stay readable.
     {:else}
-      Save your profiles, hotkeys and plugin settings to a file, or restore them from one. With a
+      Save your profiles, hotkeys and live lights to a file, or restore them from one. With a
       keyboard connected, a backup holds its keymap, keyboard macros and lighting too.
     {/if}
   </p>

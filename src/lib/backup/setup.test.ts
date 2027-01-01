@@ -71,7 +71,7 @@ describe('planRestore', () => {
     const places = await setup();
     const { message, ...plan } = planRestore(await collectSetup(places), 'the copy', places);
     expect(message).toBe(
-      'The keymap, macros and lighting on the keyboard, and the profiles, hotkeys and plugin settings on this computer, will be replaced with the copy.',
+      'The keymap, macros and lighting on the keyboard, and the profiles, hotkeys and live lights on this computer, will be replaced with the copy.',
     );
     expect(plan).toMatchObject({ keyboard: true, leftOut: null });
   });
@@ -89,7 +89,7 @@ describe('planRestore', () => {
     const other = { ...(await collectSetup(places)), vendorProductId: 1, name: 'Other' };
     const plan = planRestore(other, 'the copy', places);
     expect(plan.keyboard).toBe(false);
-    expect(plan.message).toMatch(/^The profiles, hotkeys and plugin settings on this computer/);
+    expect(plan.message).toMatch(/^The profiles, hotkeys and live lights on this computer/);
     expect(plan.message).toContain('they are for Other, not for the connected keyboard.');
 
     const before = places.device.keymap;

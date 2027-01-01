@@ -115,6 +115,7 @@ fn draw(activity: &Activity, settings: &ProgressSettings) -> Paint {
         keys: settings
             .keys
             .then(|| shaded(color, first.done.unwrap_or(0.5))),
+        ..Paint::default()
     }
 }
 

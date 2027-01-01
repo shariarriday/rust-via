@@ -12,7 +12,6 @@
     currentLighting,
     describeSettings,
     describeUse,
-    displayLabel,
     screenCommands,
     type Profile,
   } from '$lib/profiles/model';
@@ -37,9 +36,12 @@
     onhotkeys: (profile: Profile) => void;
     /** Shows something there that is unfinished or wrong. */
     onentry: (entry: Entry) => void;
+    /** Shows the Live lights tab. */
+    onlivelights: () => void;
   }
 
-  let { controller, store, plugins, toasts, confirm, onhotkeys, onentry }: Props = $props();
+  let { controller, store, plugins, toasts, confirm, onhotkeys, onentry, onlivelights }: Props =
+    $props();
   const lighting = $derived(
     findLightingControls(collectControls(controller.definition?.menus ?? [])),
   );
@@ -65,10 +67,7 @@
   let newApp = $state('');
   let newWords = $state('');
 
-  onMount(() => {
-    void store.loadDisplays();
-    void store.loadComputer();
-  });
+  onMount(() => void store.loadComputer());
 
   /** Copies the lighting of a scene: the profile keeps it when the scene changes. */
   function takeScene(select: HTMLSelectElement) {
@@ -284,7 +283,7 @@
         {/if}
 
         <h3>Hotkeys</h3>
-        <p class="hotkeys">
+        <p class="beside">
           {countHotkeys(profile.bindings)}
           <button class="btn btn-sm" onclick={() => onhotkeys(profile)}>
             {profile.bindings.length ? 'Show them' : 'Add some'} in the Hotkeys tab
@@ -351,6 +350,14 @@
             This keyboard's lighting has no colour to follow the screen with.
           </p>
         {/if}
+        {#if profile.matchScreen}
+          <p class="beside muted small">
+            {store.ownWay
+              ? 'Profiles follow the screen in their own way for now.'
+              : 'The Screen light in the Live lights tab says how, for every profile.'}
+            <button class="btn btn-sm" onclick={onlivelights}>Open Live lights</button>
+          </p>
+        {/if}
         <p>
           {#if profile.lighting.length && !controller.ready}
             Lighting of its own. Connect a keyboard to see what it is.
@@ -401,53 +408,6 @@
     {/if}
   </div>
 
-  <section class="card" aria-label="Screen colour">
-    <h3><Icon name="lighting" /> Screen colour</h3>
-    <p class="muted">
-      How profiles that match the screen colour the keyboard. Profiles rest while this window is in
-      front, so switch to another window to see it.
-    </p>
-    <div class="screen">
-      <label>
-        <span class="label">Display</span>
-        <select bind:value={store.screen.display}>
-          {#each store.displays as display, index (index)}
-            <option value={index}>{displayLabel(display, index)}</option>
-          {/each}
-          {#if store.screen.display >= store.displays.length}
-            <option value={store.screen.display}>
-              Display {store.screen.display + 1} (not connected)
-            </option>
-          {/if}
-        </select>
-      </label>
-      <label>
-        <span class="label">Colour</span>
-        <select bind:value={store.screen.mode}>
-          <option value="vivid">Vivid: colourful areas count most</option>
-          <option value="average">Average of the whole screen</option>
-        </select>
-      </label>
-      <label>
-        <span class="label">Updates per second: {store.screen.rate}</span>
-        <input type="range" min="1" max="30" bind:value={store.screen.rate} />
-      </label>
-      <label>
-        <span class="label">Smoothing: {store.screen.smoothing}%</span>
-        <input type="range" min="0" max="95" step="5" bind:value={store.screen.smoothing} />
-      </label>
-      <label>
-        <span class="label">Saturation: {store.screen.saturation}%</span>
-        <input type="range" min="0" max="300" step="10" bind:value={store.screen.saturation} />
-      </label>
-      <label class="check">
-        <input type="checkbox" bind:checked={store.screen.followBrightness} />
-        Follow the screen's brightness too
-      </label>
-    </div>
-    {#if store.displaysProblem}<p class="error-text">{store.displaysProblem}</p>{/if}
-  </section>
-
   <SaveBar {store} {toasts} onshow={onentry} where=" in the Hotkeys tab" />
 {:else}
   <p class="muted">Loading profiles…</p>
@@ -483,10 +443,6 @@
 
   .layout .card + .card {
     margin-top: 0;
-  }
-
-  .layout + .card {
-    margin-top: 1rem;
   }
 
   .list {
@@ -532,7 +488,7 @@
     margin: 0;
   }
 
-  .hotkeys {
+  .beside {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
@@ -586,18 +542,6 @@
 
   .chip.app button:hover {
     color: var(--danger);
-  }
-
-  .screen {
-    display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(15rem, 1fr));
-    gap: 0.8rem 1.2rem;
-    align-items: end;
-  }
-
-  .screen select,
-  .screen input[type='range'] {
-    width: 100%;
   }
 
   @media (max-width: 760px) {

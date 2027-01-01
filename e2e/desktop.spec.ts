@@ -259,7 +259,7 @@ test('goes back to a restore point without a keyboard', async ({ page }) => {
   await page.goto('/');
   await expect(page.getByText('Waiting for a keyboard.')).toBeVisible();
   const tabs = page.getByRole('tab');
-  await expect(tabs).toHaveText(['Connect', 'Plugins', 'Hotkeys', 'Profiles', 'Settings']);
+  await expect(tabs).toHaveText(['Connect', 'Live lights', 'Hotkeys', 'Profiles', 'Settings']);
   await page.getByRole('tab', { name: 'Settings' }).click();
   const points = page.getByRole('region', { name: 'Restore points' });
   await expect(points).toContainText('Before the factory reset · NUT65');
@@ -797,6 +797,7 @@ test("has the other hotkeys rest in a game's profile", async ({ page }) => {
   await page.setViewportSize({ width: 480, height: 400 });
   await rest.uncheck();
   await expect(save).toBeEnabled();
+  await page.evaluate(() => window.scrollTo(0, 0));
   await expect(save).not.toBeInViewport();
 });
 
@@ -835,4 +836,55 @@ test('puts back a keymap that a firmware update has reset', async ({ page }) => 
     [0, 0, 2, 0, 0x69],
     [0, 0, 3, 1, 0x06],
   ]);
+});
+
+test('shows music on the keys the first time, where the bar cannot be drawn on', async ({
+  page,
+}) => {
+  const music = {
+    id: 'music',
+    name: 'Music light',
+    description: 'The light bar moves with the sound your computer plays.',
+    program: null,
+    fields: [],
+    enabled: false,
+    begun: false,
+    settings: {
+      style: 'spectrum',
+      rainbow: true,
+      color: '#7c4dff',
+      sensitivity: 100,
+      smoothing: 70,
+      keys: false,
+    },
+    readings: null,
+    problem: null,
+    showing: true,
+    onlyOnStrip: false,
+  };
+  await withCore(page, {
+    plugins: [music],
+    lights_status: { ...ANSWERS.lights_status, strip: 'unsupported', singleKeys: false },
+    // As the maker ships it: Fn, and the music mode of the bar on Fn + Delete, for both systems.
+    changed_keys: { 71: 0x5221, 119: 0x7e0c, [180 + 71]: 0x5223, [180 + 119]: 0x7e0c },
+  });
+  await page.goto('/');
+  await page.getByRole('tab', { name: 'Lighting' }).click();
+  await page.getByRole('button', { name: 'Open Live lights' }).click();
+  await expect(page.getByRole('tab', { name: 'Live lights' })).toBeFocused();
+
+  const card = page.getByRole('region', { name: 'Music light' });
+  await expect(card.getByLabel('Style')).toBeHidden();
+  const { height } = (await card.boundingBox())!;
+  expect(height).toBeLessThan(70);
+  await card.getByRole('switch').check();
+  await expect(card.getByRole('button', { name: 'Showing…' })).toBeDisabled();
+  await expect(card.getByText(/so this lights the keys instead/)).toBeVisible();
+  await expect(card.getByLabel('Light the keys too')).toBeChecked();
+  await expect(card.getByText(/music mode of its own/)).toContainText('press Fn + Delete.');
+  const shown = () => page.evaluate(() => (window as unknown as { shown: string[] }).shown);
+  expect(await shown()).toEqual(['music']);
+  await expect(card.getByRole('button', { name: 'Show for 5 seconds' })).toBeEnabled({
+    timeout: 10_000,
+  });
 });

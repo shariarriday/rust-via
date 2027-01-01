@@ -140,10 +140,21 @@
     display: flex;
     align-items: center;
     gap: 0.4rem;
+    min-width: 0;
     margin-left: auto;
   }
 
+  /* On a narrow window the names of keyboards give way, and nothing else. */
+  .right select {
+    min-width: 3rem;
+  }
+
+  .right :is(.btn, .badge, .dot) {
+    flex: none;
+  }
+
   .device {
+    min-width: 0;
     display: flex;
     align-items: center;
     gap: 0.5rem;
@@ -199,8 +210,18 @@
   }
 
   @media (max-width: 480px) {
-    .name {
-      max-width: 6.5rem;
+    .header {
+      gap: 0.5rem;
+      padding-inline: 0.75rem;
+    }
+
+    /* The picture is enough to see here. */
+    .title {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      overflow: hidden;
+      clip: rect(0 0 0 0);
     }
   }
 </style>

@@ -105,7 +105,7 @@ export function planRestore(json: unknown, source: string, places: SetupPlaces):
   const lighting = isObject(json) && json.customValues !== undefined;
   const parts = [
     keyboard && `keymap${lighting ? ', macros and lighting' : ' and macros'} on the keyboard`,
-    desktop && 'profiles, hotkeys and plugin settings on this computer',
+    desktop && 'profiles, hotkeys and live lights on this computer',
   ].filter(Boolean);
   const what = parts.length > 1 ? `The ${parts.join(', and the ')},` : `The ${parts[0]}`;
   const programs = desktop ? programsIn(desktop) : [];

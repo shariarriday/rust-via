@@ -5,15 +5,15 @@ import type { HistoryBackend } from '$lib/backup/history';
 import type { Legends } from '$lib/keycodes/legends';
 import type { LayerBackend, LayerOverlayStatus, OverlayView } from '$lib/layers/model';
 import type { QuietSettings } from '$lib/lighting/quiet';
-import type { LightsStatus, PluginBackend, PluginFolder, PluginStatus } from '$lib/plugins/model';
-import type { InstalledApp } from '$lib/profiles/apps';
 import type {
-  DisplayInfo,
-  Matter,
-  ProfilesConfig,
-  ProfilesStatus,
-  SoundOutput,
-} from '$lib/profiles/model';
+  Beginning,
+  LightsStatus,
+  PluginBackend,
+  PluginFolder,
+  PluginStatus,
+} from '$lib/plugins/model';
+import type { InstalledApp } from '$lib/profiles/apps';
+import type { Matter, ProfilesConfig, ProfilesStatus, SoundOutput } from '$lib/profiles/model';
 import type { TypingBackend, TypingCounts } from '$lib/typing/stats';
 
 /** A VIA keyboard found by the desktop app. */
@@ -80,8 +80,11 @@ export interface ProfilesBackend {
   endScene(): Promise<void>;
   /** Called in the overlay's window whenever it is to show something else, or null for nothing. */
   onOverlayShown(listener: (view: OverlayView | null) => void): Promise<() => void>;
-  /** The displays the keyboard's colour can follow, the primary one first. */
-  screenDisplays(): Promise<DisplayInfo[]>;
+  /**
+   * Has profiles follow the screen as the screen light does: only where nobody sees a
+   * difference, unless `anyway`.
+   */
+  shareScreenLight(anyway: boolean): Promise<void>;
   /** The devices that can play sound. */
   soundOutputs(): Promise<SoundOutput[]>;
   /** What the computer's keyboard layouts are called; rejects where nobody can tell. */
@@ -144,7 +147,9 @@ export function tauriNative(): Native | null {
     installedApps: () => invoke('installed_apps'),
     plugins: () => invoke<PluginStatus[]>('plugins'),
     configurePlugin: (id, settings) => invoke('configure_plugin', { id, settings }),
-    enablePlugin: (id, enabled) => invoke('enable_plugin', { id, enabled }),
+    enablePlugin: (id, enabled, begun = null) => invoke('enable_plugin', { id, enabled, begun }),
+    turnOnPlugin: (id) => invoke<Beginning>('turn_on_plugin', { id }),
+    shareScreenLight: (anyway) => invoke('share_screen_light', { anyway }),
     orderPlugins: (ids) => invoke('order_plugins', { ids }),
     pluginsFolder: () => invoke<PluginFolder>('plugins_folder'),
     sendSignal: (words) => invoke('send_signal', { words }),

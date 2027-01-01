@@ -1,5 +1,5 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { createDemoKeyboard } from '$lib/device/demo';
 import { Command } from '$lib/via/constants';
 import { ProfilesStore } from '$lib/state/profiles.svelte';
@@ -8,6 +8,17 @@ import { FakeNative } from '../../test/fake-native';
 import { nut65Keyboard } from '../../test/fixtures';
 import LightingTab from './LightingTab.svelte';
 import MenuControl from './MenuControl.svelte';
+
+describe('Light bar', () => {
+  it('leads to the live lights', async () => {
+    const { controller, plugins, toasts } = await connectedDemo();
+    const onlivelights = vi.fn();
+    render(LightingTab, { props: { controller, plugins, toasts, onlivelights } });
+    const card = within(await screen.findByRole('region', { name: 'Light bar' }));
+    await fireEvent.click(card.getByRole('button', { name: 'Open Live lights' }));
+    expect(onlivelights).toHaveBeenCalledOnce();
+  });
+});
 
 describe('Lights out', () => {
   it('turns the lights off while nobody is there, and dims them at night', async () => {

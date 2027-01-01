@@ -5,6 +5,8 @@ import {
   currentLighting,
   describeSettings,
   displayLabel,
+  describeFollowing,
+  hasOwnWay,
   screenCommands,
   triggerFromEvent,
 } from './model';
@@ -94,6 +96,27 @@ describe('screen colour', () => {
       solid: null,
     });
     expect(screenCommands({ brightness: controls.brightness })).toBeNull();
+  });
+
+  it('puts into words how the screen is followed', () => {
+    const how = {
+      display: 0,
+      mode: 'vivid',
+      rate: 10,
+      smoothing: 60,
+      saturation: 150,
+      followBrightness: false,
+    } as const;
+    expect(describeFollowing(how)).toBe(
+      'display 1, vivid colours, 10 times a second, smoothing 60%, saturation 150%',
+    );
+    const other = { ...how, display: 1, mode: 'edge', rate: 1, followBrightness: true } as const;
+    expect(describeFollowing(other)).toBe(
+      'display 2, the colour along the bottom, once a second, smoothing 60%, saturation 150%, as bright as the screen',
+    );
+    expect(hasOwnWay({ ...DEFAULT_SCREEN, ...how })).toBe(true);
+    expect(hasOwnWay({ ...DEFAULT_SCREEN, ...how, shared: true })).toBe(false);
+    expect(hasOwnWay(DEFAULT_SCREEN)).toBe(false);
   });
 
   it('names displays', () => {

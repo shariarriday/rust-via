@@ -240,7 +240,7 @@ impl Engine {
         self.profiles.hotkey_light(&self.front)
     }
 
-    /// How to follow the screen, while the profile in use matches it.
+    /// How to show the screen's colour, while the profile in use matches it.
     pub fn screen(&self) -> Option<ScreenSettings> {
         if self.resting {
             return None;

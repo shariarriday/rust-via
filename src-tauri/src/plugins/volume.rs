@@ -110,6 +110,7 @@ fn draw(now: Loudness, settings: &VolumeSettings) -> Paint {
             .keys
             .then(|| shaded(color, f32::from(percent) / 100.0)),
         strip: Some(Frame::Meters(meters)),
+        ..Paint::default()
     }
 }
 

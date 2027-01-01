@@ -1,7 +1,7 @@
 # Claude Code and Codex usage monitor
 
 The **Claude and Codex limits** [plugin](plugins.md) shows how much of the limits is used, on the
-light bar. It is off by default; turn it on in the **Plugins** tab. The browser demo shows sample
+light bar. It is off by default; turn it on in the **Live lights** tab. The browser demo shows sample
 values without configuring either tool. The card shows real readings on a stock NUT65 too. The
 physical strip requires the [updated firmware add-on](../firmware/nut65/README.md).
 The app checks for support and never flashes firmware.

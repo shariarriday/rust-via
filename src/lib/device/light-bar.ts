@@ -4,7 +4,7 @@ import type { ViaClient } from '$lib/via/client';
 import type { Rgb } from '$lib/utils/color';
 import { ProtocolVersion } from '$lib/via/constants';
 import type { Keymap } from '$lib/via/keymap';
-import type { LightBarModel } from './model';
+import type { KeyboardModel, LightBarModel } from './model';
 import { modelOf } from './models';
 
 // The optional firmware extension uses a separate channel so saving the bar
@@ -99,6 +99,52 @@ export function barActions(
     });
   }
   return actions;
+}
+
+/**
+ * The keys that switch the bar to the music mode of the keyboard itself, such as `Fn + Delete`.
+ * Nobody tells which system the keyboard is set to, so they name it where it matters. Null when
+ * no key does it, and undefined on keyboards without that mode.
+ */
+export function musicKeys(
+  model: KeyboardModel,
+  custom: readonly CustomKeycodeDef[],
+  codec: KeycodeCodec,
+  keymap: Keymap,
+): string | null | undefined {
+  if (!model.lightBar) return undefined;
+  const actions = barActions(model.lightBar, custom, codec, keymap);
+  const music = actions.find(({ action }) => action === 'Music mode');
+  if (!music) return undefined;
+
+  /** What the maker printed on the first key of a layer with such a keycode. */
+  const cap = (layer: number, wanted: (code: number) => boolean): string | null => {
+    for (const [r, row] of (keymap[layer] ?? []).entries()) {
+      const col = row.findIndex(wanted);
+      if (col < 0) continue;
+      const name = model.defaultKeymap[0]?.[r * row.length + col] ?? '-';
+      if (name.startsWith('MO(')) return 'Fn';
+      return name === '-' ? null : (codec.info(codec.parse(name))?.title ?? name);
+    }
+    return null;
+  };
+  const isMusic = (code: number) => code === music.code;
+  const from = (base: number): string | null => {
+    const alone = cap(base, isMusic);
+    if (alone) return alone;
+    for (const layer of keymap.keys()) {
+      const holds = codec.encode({ type: 'layer', fn: 'MO', layer });
+      const held = cap(base, (code) => code === holds);
+      const key = held && cap(layer, isMusic);
+      if (key) return `${held} + ${key}`;
+    }
+    return null;
+  };
+  const all = model.baseLayers.map((base) => ({ keys: from(base), on: model.layerNames[base] }));
+  const [first] = all;
+  if (all.every(({ keys }) => keys === first?.keys)) return first?.keys ?? null;
+  const some = all.filter(({ keys }) => keys !== null);
+  return some.map(({ keys, on }) => (on ? `${keys} on ${on}` : keys)).join(', or ');
 }
 
 /**

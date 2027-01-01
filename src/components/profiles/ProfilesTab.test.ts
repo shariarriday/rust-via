@@ -28,12 +28,12 @@ async function setup(prepare: (native: FakeNative) => void = () => {}, keyboard 
   await store.load();
   const plugins = new PluginsStore(native);
   await plugins.refresh();
-  const [onhotkeys, onentry] = [vi.fn(), vi.fn()];
-  const props = { controller, store, plugins, toasts, confirm, onhotkeys, onentry };
+  const [onhotkeys, onentry, onlivelights] = [vi.fn(), vi.fn(), vi.fn()];
+  const props = { controller, store, plugins, toasts, confirm, onhotkeys, onentry, onlivelights };
   render(ProfilesTab, { props });
   const toast = () => toasts.items.at(-1)?.message;
   await screen.findByRole('navigation', { name: 'Profiles' });
-  return { native, toast, confirm, onhotkeys };
+  return { native, toast, confirm, onhotkeys, onlivelights };
 }
 
 const saveButton = () => screen.getByRole('button', { name: 'Save changes' });
@@ -329,33 +329,18 @@ describe('ProfilesTab', () => {
     expect(screen.getByText("The keyboard's own lighting.")).toBeInTheDocument();
   });
 
-  it('makes a profile follow the screen, as set up in Screen colour', async () => {
-    const { native, toast } = await setup();
-    const card = within(screen.getByRole('region', { name: 'Screen colour' }));
-    const display = card.getByLabelText('Display');
-    await waitFor(() =>
-      expect(
-        within(display)
-          .getAllByRole('option')
-          .map((o) => o.textContent),
-      ).toEqual(['Display 1: DP-1, 2560×1440 (primary)', 'Display 2: HDMI-1, 1920×1080']),
-    );
-
+  it('makes a profile follow the screen, as set up under Live lights', async () => {
+    const { native, toast, onlivelights } = await setup();
+    expect(screen.queryByRole('button', { name: 'Open Live lights' })).not.toBeInTheDocument();
     await fireEvent.click(screen.getByLabelText("Match the screen's colour"));
-    await fireEvent.change(display, { target: { value: '1' } });
-    await fireEvent.change(card.getByLabelText('Colour'), { target: { value: 'average' } });
-    await fireEvent.input(card.getByLabelText(/Updates per second/), { target: { value: '20' } });
-    await fireEvent.click(card.getByLabelText("Follow the screen's brightness too"));
-    expect(card.getByText('Updates per second: 20')).toBeInTheDocument();
+    expect(screen.getByText(/The Screen light in the Live lights tab says how/)).toBeVisible();
+    await fireEvent.click(screen.getByRole('button', { name: 'Open Live lights' }));
+    expect(onlivelights).toHaveBeenCalledOnce();
 
     await fireEvent.click(saveButton());
     await waitFor(() => expect(toast()).toBe('Changes saved.'));
     expect(native.profiles.profiles[0]?.matchScreen).toBe(true);
-    expect(native.profiles.screen).toMatchObject({
-      display: 1,
-      mode: 'average',
-      rate: 20,
-      followBrightness: true,
+    expect(native.profiles.screen).toEqual({
       color: [3, 4],
       brightness: [3, 1],
       solid: { command: [3, 2], value: [1] },
@@ -369,11 +354,12 @@ describe('ProfilesTab', () => {
     );
   });
 
-  it('explains when the screen cannot be followed', async () => {
-    const problem = 'following the screen needs an X11 session; Wayland does not allow it';
-    await setup((native) => (native.displaysError = problem));
-    expect(await screen.findByText(problem)).toBeInTheDocument();
-    expect(screen.getByRole('option', { name: 'Display 1 (not connected)' })).toBeInTheDocument();
+  it('says so while profiles follow the screen in their own way', async () => {
+    await setup((native) => {
+      native.profiles.profiles = [newProfile('Default', { matchScreen: true })];
+      native.profiles.screen = { ...native.profiles.screen, display: 1, rate: 5 };
+    });
+    expect(screen.getByText(/in their own way for now/)).toBeInTheDocument();
   });
 
   describe('with a profile from a file', () => {

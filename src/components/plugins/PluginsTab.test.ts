@@ -2,8 +2,9 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/sve
 import { describe, expect, it } from 'vitest';
 import type { PluginStatus } from '$lib/plugins/model';
 import { PluginsStore } from '$lib/state/plugins.svelte';
+import { ProfilesStore } from '$lib/state/profiles.svelte';
 import { ToastStore } from '$lib/state/toasts.svelte';
-import { FakeNative } from '../../test/fake-native';
+import { FakeNative, newProfile } from '../../test/fake-native';
 import PluginsTab from './PluginsTab.svelte';
 
 const EXTERNAL: PluginStatus = {
@@ -13,9 +14,11 @@ const EXTERNAL: PluginStatus = {
   program: 'python clock.py',
   fields: [],
   enabled: true,
+  begun: true,
   settings: { hours: 12 },
   readings: null,
   problem: 'python was not found',
+  showing: false,
   onlyOnStrip: false,
 };
 
@@ -32,20 +35,27 @@ class WithExternal extends FakeNative {
   }
 }
 
-async function setup(native = new FakeNative()) {
+async function setup(native = new FakeNative(), musicKeys?: string | null) {
   const toasts = new ToastStore();
   const store = new PluginsStore(native);
-  render(PluginsTab, { props: { store, toasts, demo: false } });
+  const profiles = new ProfilesStore(native);
+  await profiles.load();
+  render(PluginsTab, { props: { store, toasts, demo: false, profiles, musicKeys } });
   const card = async (name: string) => within(await screen.findByRole('region', { name }));
   const saved = async (id: string) => (await native.plugins()).find((p) => p.id === id)!;
-  return { native, store, toasts, card, saved };
+  return { native, store, profiles, toasts, card, saved };
 }
 
 describe('PluginsTab', () => {
   it('turns a plugin on and shows that it has the light bar', async () => {
     const { card, saved } = await setup();
     const music = await card('Music light');
+    // One line, until it is on.
+    expect(
+      music.getByText('The light bar moves with the sound your computer plays.'),
+    ).toBeVisible();
     expect(music.queryByLabelText('Style')).not.toBeInTheDocument();
+    expect(music.queryByRole('button')).not.toBeInTheDocument();
     await fireEvent.click(music.getByRole('switch'));
     expect(await music.findByLabelText('Style')).toHaveValue('spectrum');
     expect(music.getByText('On the light bar')).toBeInTheDocument();
@@ -69,12 +79,63 @@ describe('PluginsTab', () => {
       return native;
     };
 
-    it('says that a plugin shows nothing, and lights the keys when asked to', async () => {
-      const { card, saved } = await setup(stock(new FakeNative()));
+    it('lights the keys the first time one is on, says so, and shows it', async () => {
+      const { native, toasts, card, saved } = await setup(stock(new FakeNative()), 'Fn + Delete');
       const music = await card('Music light');
-      expect(music.queryByText(/You see nothing/)).not.toBeInTheDocument();
       await fireEvent.click(music.getByRole('switch'));
-      expect(await music.findByText(/leaves the keys alone/)).toBeInTheDocument();
+      expect(await music.findByRole('button', { name: 'Showing…' })).toBeDisabled();
+      expect(native.tried).toEqual(['music']);
+      expect(music.getByText(/so this lights the keys instead/)).toBeVisible();
+      expect(music.getByLabelText('Light the keys too')).toBeChecked();
+      expect((await saved('music')).settings).toMatchObject({ keys: true, style: 'spectrum' });
+      expect(music.getByText(/has a music mode of its own/)).toHaveTextContent(
+        "which listens with the keyboard's microphone: press Fn + Delete.",
+      );
+      expect(toasts.items).toHaveLength(0);
+    });
+
+    it('shows at once what a hotkey changed, and does not undo it', async () => {
+      const native = stock(new FakeNative());
+      const { store, card, saved } = await setup(native);
+      const music = await card('Music light');
+      // With a hotkey or from a script, while the tab is open.
+      await native.turnOnPlugin('music');
+      await store.refresh();
+      expect(await music.findByLabelText('Light the keys too')).toBeChecked();
+      expect(music.queryByText(/You see nothing/)).not.toBeInTheDocument();
+      await fireEvent.change(music.getByLabelText('Style'), { target: { value: 'pulse' } });
+      await waitFor(async () =>
+        expect((await saved('music')).settings).toMatchObject({ style: 'pulse', keys: true }),
+      );
+    });
+
+    it('leaves it to the user from then on', async () => {
+      const native = stock(new FakeNative());
+      const { card, saved } = await setup(native, null);
+      const music = await card('Music light');
+      const flip = () => fireEvent.click(music.getByRole('switch'));
+      await flip();
+      await music.findByRole('button', { name: 'Showing…' });
+      await fireEvent.click(music.getByLabelText('Light the keys too'));
+      await waitFor(async () =>
+        expect((await saved('music')).settings).toMatchObject({ keys: false }),
+      );
+      await flip();
+      await waitFor(async () => expect((await saved('music')).enabled).toBe(false));
+      await flip();
+      expect(await music.findByText(/the keys are left alone/)).toBeInTheDocument();
+      expect((await saved('music')).settings).toMatchObject({ keys: false });
+      expect(native.tried).toEqual(['music']);
+      expect(music.getByText(/give it a key in the Lighting tab/)).toBeInTheDocument();
+    });
+
+    it('says that one shows nothing, and lights the keys when asked to', async () => {
+      const native = stock(new FakeNative());
+      // Not by the user's hand: from a backup.
+      await native.enablePlugin('music', true);
+      const { card, saved } = await setup(native);
+      const music = await card('Music light');
+      expect(await music.findByText(/the keys are left alone/)).toBeInTheDocument();
       expect(music.queryByRole('button', { name: /Show for/ })).not.toBeInTheDocument();
       await fireEvent.click(music.getByRole('button', { name: 'Light the keys' }));
       expect(music.queryByText(/You see nothing/)).not.toBeInTheDocument();
@@ -84,31 +145,140 @@ describe('PluginsTab', () => {
       );
     });
 
-    it('says that a plugin needs a light bar when it lights nothing else', async () => {
+    it('says that one needs a light bar when it lights nothing else', async () => {
       const native = stock(new WithExternal());
       native.clock = { ...EXTERNAL, onlyOnStrip: true };
       const { card } = await setup(native);
       const clock = await card('Clock');
-      expect(clock.getByText(/the plugin needs one/)).toBeInTheDocument();
+      expect(clock.getByText(/and this needs one/)).toBeInTheDocument();
       expect(clock.queryByRole('button', { name: 'Light the keys' })).not.toBeInTheDocument();
     });
   });
 
   it('lets a plugin show for a moment while the window is in front', async () => {
-    const { native, toasts, card } = await setup();
+    const native = new FakeNative();
+    for (const id of ['music', 'volume']) await native.enablePlugin(id, true);
+    const { toasts, card } = await setup(native);
     const music = await card('Music light');
-    await fireEvent.click(music.getByRole('switch'));
     await fireEvent.click(await music.findByRole('button', { name: 'Show for 5 seconds' }));
     expect(await music.findByRole('button', { name: 'Showing…' })).toBeDisabled();
     expect(native.tried).toEqual(['music']);
     expect(toasts.items).toHaveLength(0);
 
     const volume = await card('Volume');
-    await fireEvent.click(volume.getByRole('switch'));
+    expect(volume.getByText('Nothing to show now')).toBeInTheDocument();
     await fireEvent.click(await volume.findByRole('button', { name: 'Show for 5 seconds' }));
     await waitFor(() =>
       expect(toasts.items[0]?.message).toBe('Volume has nothing to show at this moment.'),
     );
+  });
+
+  it('says what one that was just turned on waits for', async () => {
+    const { native, toasts, card } = await setup();
+    const volume = await card('Volume');
+    await fireEvent.click(volume.getByRole('switch'));
+    await waitFor(
+      () => expect(toasts.items[0]?.message).toMatch(/It shows by itself as soon as it has.$/),
+      { timeout: 3000 },
+    );
+    expect(new Set(native.tried)).toEqual(new Set(['volume']));
+    expect(volume.getByRole('button', { name: 'Show for 5 seconds' })).toBeEnabled();
+  });
+
+  it('says that everything is paused, and promises nothing', async () => {
+    const native = new FakeNative();
+    native.status = { ...native.status, paused: true };
+    native.lights = { strip: 'unsupported' };
+    const { toasts, card } = await setup(native);
+    const volume = await card('Volume');
+    expect(screen.getByRole('status')).toHaveTextContent('Everything is paused, so nothing shows.');
+    await fireEvent.click(volume.getByRole('switch'));
+    expect(await volume.findByText('Paused')).toBeInTheDocument();
+    expect(volume.queryByRole('button', { name: /Show for/ })).not.toBeInTheDocument();
+    expect(native.tried).toEqual([]);
+    expect(toasts.items).toEqual([]);
+
+    native.setStatus({ paused: false });
+    expect(await volume.findByText('Nothing to show now')).toBeInTheDocument();
+  });
+
+  it('tells screen readers that the switch unfolds the settings', async () => {
+    const { card } = await setup();
+    const music = await card('Music light');
+    const box = music.getByRole('switch');
+    expect(box).toHaveAttribute('aria-expanded', 'false');
+    expect(box).not.toHaveAttribute('aria-controls');
+    await fireEvent.click(box);
+    const body = await music.findByRole('group', { name: 'Music light: settings' });
+    expect(box).toHaveAttribute('aria-expanded', 'true');
+    expect(box).toHaveAttribute('aria-controls', body.id);
+    expect(within(body).getByLabelText('Style')).toBeInTheDocument();
+  });
+
+  describe('the screen light', () => {
+    const own = {
+      display: 1,
+      mode: 'average',
+      rate: 5,
+      smoothing: 60,
+      saturation: 150,
+      followBrightness: false,
+    } as const;
+
+    it('has the settings for profiles that match the screen, also while it is off', async () => {
+      const native = new FakeNative();
+      native.profiles.profiles.push(newProfile('Film', { apps: ['vlc'], matchScreen: true }));
+      const { card, saved } = await setup(native);
+      const light = await card('Screen light');
+      expect(light.getByRole('switch')).not.toBeChecked();
+      expect(light.getByText(/The profile Film matches .* also while this is off/)).toBeVisible();
+      const display = light.getByLabelText('Display');
+      await waitFor(() =>
+        expect(
+          within(display)
+            .getAllByRole('option')
+            .map((o) => o.textContent),
+        ).toEqual(['Display 1: DP-1, 2560×1440 (primary)', 'Display 2: HDMI-1, 1920×1080']),
+      );
+      // It lights the keys by itself only while it is on.
+      expect(light.queryByLabelText('Light the keys too')).not.toBeInTheDocument();
+      expect(light.queryByRole('button', { name: /Show for/ })).not.toBeInTheDocument();
+      await fireEvent.change(display, { target: { value: '1' } });
+      await fireEvent.change(light.getByLabelText('Colour of the keys'), {
+        target: { value: 'edge' },
+      });
+      await fireEvent.click(light.getByLabelText('Keys as bright as the screen'));
+      await waitFor(async () =>
+        expect(await saved('ambient')).toMatchObject({
+          enabled: false,
+          settings: { display: 1, mode: 'edge', followBrightness: true, keys: false },
+        }),
+      );
+    });
+
+    it('is one line while nobody uses it', async () => {
+      const { card } = await setup();
+      expect((await card('Screen light')).queryByLabelText('Display')).not.toBeInTheDocument();
+    });
+
+    it('takes over from the way profiles had of their own', async () => {
+      const native = new FakeNative();
+      native.profiles.profiles[0]!.matchScreen = true;
+      native.profiles.screen = { ...native.profiles.screen, ...own };
+      const { card } = await setup(native);
+      const light = await card('Screen light');
+      expect(light.getByText(/display 2, the average colour, 5 times a second/)).toBeVisible();
+      const button = () => light.getByRole('button', { name: 'Use these settings for them too' });
+      native.rejectSave = 'the disk is full';
+      await fireEvent.click(button());
+      expect(await light.findByRole('alert')).toHaveTextContent('the disk is full');
+      await fireEvent.click(button());
+      const said = await light.findByText(/Done\. Profiles .* The profile Default matches/);
+      // The button is gone: the focus is on what came of it.
+      await waitFor(() => expect(said).toHaveFocus());
+      expect(native.shared).toEqual([true]);
+      expect(light.queryByRole('alert')).not.toBeInTheDocument();
+    });
   });
 
   it('applies settings by itself and explains refused ones', async () => {
@@ -127,7 +297,7 @@ describe('PluginsTab', () => {
 
   it('applies an edit that is still waiting when the tab is left', async () => {
     const { card, saved } = await setup();
-    const ambient = await card('Ambient screen light');
+    const ambient = await card('Screen light');
     await fireEvent.click(ambient.getByRole('switch'));
     const display = await ambient.findByLabelText('Display');
     await waitFor(() => expect(within(display).getAllByRole('option')).toHaveLength(2));
@@ -225,7 +395,7 @@ describe('PluginsTab', () => {
       await fireEvent.click(signals.getByRole('button', { name }));
     }
     await waitFor(() => expect(native.signals).toEqual(['blue', 'blue stay', 'off']));
-    expect(native.tried).toEqual(['signals', 'signals', 'signals']);
+    expect(new Set(native.tried)).toEqual(new Set(['signals']));
     expect(signals.getByLabelText<HTMLTextAreaElement>('Signal hooks JSON').value).toContain(
       '--signal green',
     );
@@ -287,11 +457,11 @@ describe('PluginsTab', () => {
     native.clock = { ...EXTERNAL, enabled: false, problem: 'speed must be a number' };
     native.folder = {
       ...native.folder,
-      notice: 'Every plugin is off, because its settings could not be read',
+      notice: 'Every live light is off, because their settings could not be read',
     };
     const { card } = await setup(native);
     expect((await card('Clock')).getByRole('alert')).toHaveTextContent('speed must be a number');
-    expect(screen.getByText(/^Every plugin is off/)).toBeInTheDocument();
+    expect(screen.getByText(/^Every live light is off/)).toBeInTheDocument();
   });
 
   it('gives programs that want attention a colour', async () => {
@@ -343,16 +513,15 @@ describe('PluginsTab', () => {
     const system = await card('System monitor');
     for (const plugin of [music, system]) await fireEvent.click(plugin.getByRole('switch'));
     expect(await music.findByText('On the light bar')).toBeInTheDocument();
-    await fireEvent.click(system.getByRole('button', { name: 'Move System monitor up' }));
-    expect(await system.findByText('On the light bar')).toBeInTheDocument();
+    await fireEvent.click(await system.findByRole('button', { name: 'Move System monitor up' }));
+    expect(await system.findByText(/^On the light bar/)).toBeInTheDocument();
     expect(music.queryByText('On the light bar')).not.toBeInTheDocument();
-
-    const signals = await card('Signals');
-    expect(signals.getByRole('button', { name: 'Move Signals up' })).toBeDisabled();
+    expect(music.getByText('Waits: System monitor goes first')).toBeInTheDocument();
+    expect(system.getByRole('button', { name: 'Move System monitor up' })).toBeDisabled();
     native.orderPlugins = async () => {
       throw new Error('the disk is full');
     };
-    await fireEvent.click(signals.getByRole('button', { name: 'Move Signals down' }));
+    await fireEvent.click(system.getByRole('button', { name: 'Move System monitor down' }));
     await waitFor(() => expect(toasts.items[0]?.message).toBe('the disk is full'));
   });
 
@@ -360,7 +529,7 @@ describe('PluginsTab', () => {
     const native = new FakeNative();
     native.displaysError = 'needs an X11 session';
     const { store, card } = await setup(native);
-    const ambient = await card('Ambient screen light');
+    const ambient = await card('Screen light');
     await fireEvent.click(ambient.getByRole('switch'));
     expect(await ambient.findByText('needs an X11 session')).toBeInTheDocument();
     await store.turnOff(true);

@@ -40,7 +40,7 @@ flowchart LR
 | `device/`                | Finding, opening and talking to keyboards (`Connection`, the `Via` trait); `keymap.rs` reads keycodes and switches; `driver.rs` and one file per model that needs its own `Driver`                         |
 | `lighting/`              | `Lights`: who gets the lights. `painter.rs` shows it on one keyboard; `overrides.rs` and `notes.rs` keep and restore its own values; `quiet.rs` turns the lights off or down by themselves                 |
 | `plugins/`               | The `Plugin` and `Effect` interfaces, the host, the built-in plugins and external ones. See [plugins.md](plugins.md)                                                                                       |
-| `background.rs`          | Follows the app in front, rests in its own window, sets automations off, asks for profile lighting and screen colour, reports status                                                                       |
+| `background.rs`          | Follows the app in front, rests in its own window, sets automations off, asks for profile lighting, reports status                                                                                         |
 | `actions.rs`             | What hotkeys can do besides pressing keys: `Act`, carried out by `platform` and `commands`                                                                                                                 |
 | `titles.rs`              | Which words of a profile the title of the window in front has. Titles are compared and dropped here                                                                                                        |
 | `overlay.rs`             | The window that shows the hotkeys or a layer while a key is held, or a label for a moment                                                                                                                  |
@@ -64,7 +64,7 @@ flowchart LR
 | `last_word.rs`           | The keys of the last word, while a hotkey needs them, and what ends it. Pure logic                                                                                                                         |
 | `retype.rs`              | Types the last word, or what is selected, as in another keyboard layout                                                                                                                                    |
 | `macros.rs`              | Parses macro text into steps, and the actions in it                                                                                                                                                        |
-| `screen.rs`              | Screen colour: its settings, and turning screen samples into an eased keyboard colour                                                                                                                      |
+| `screen.rs`              | [Screen colour](screen-colour.md): its settings, and making one of the two there were. `screen/` turns samples into colours, reads displays once for everybody, and follows one for profiles               |
 | `color.rs`               | Colour conversions, and the difference between screens and LEDs                                                                                                                                            |
 | `history.rs`             | Restore points: the last 20 copies of the setup, which the UI collects and puts back                                                                                                                       |
 | `check.rs`               | Whether everything works here: looks at each part on a thread of its own. `check/parts.rs` has the parts, `check/uses.rs` what the user's setup relies on                                                  |
@@ -168,7 +168,7 @@ keyboard is unplugged before an edit is saved.
 #### Nothing to see
 
 While every light is off or no keyboard is connected, the screen is not sampled, and plugins that only
-light the keyboard (`rests_in_the_dark`: music and ambient) rest. The others go on, so that a timer or a
+light the keyboard (`rests_in_the_dark`: music and the screen light) rest. The others go on, so that a timer or a
 notification is right when the lights are back.
 
 ### Supporting another keyboard
@@ -192,7 +192,9 @@ With several keyboards plugged in, the header lets the user choose one; the choi
 | ----------------------------------- | ----------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Tauri main                          | events                                                                        | Window, tray, commands from the UI                                                                                                                                                                         |
 | `device::watch`                     | every 1 s                                                                     | Connects to the chosen keyboard, or the first that opens; drops it when unplugged; emits `keyboard-changed`                                                                                                |
-| `Background::watch`                 | every 250 ms, or at the screen colour rate while following the screen         | Reads the app in front, sets the engine's app and resting state, reads what automations need and sets them off, samples the screen when asked, emits status                                                |
+| `Background::watch`                 | every 250 ms                                                                  | Reads the app in front, sets the engine's app and resting state, reads what automations need and sets them off, says what profiles want the lights to show, emits status                                   |
+| `screen::Follower`                  | at the screen light's rate, while the profile in use matches the screen       | Asks for the display's colour and shows it over the profile's lighting. Never takes the engine's lock                                                                                                      |
+| `screen::Displays`                  | when the follower or the screen light asks                                    | The only one that opens, reads and closes displays. Starts with the first question                                                                                                                         |
 | `Lights` painter                    | a change, or every 500 ms                                                     | The only one that sends lighting to the keyboard on the core's behalf                                                                                                                                      |
 | One per plugin                      | when the plugin asks to be called again; every 500 ms while off               | Calls `tick` and hands the result to `Lights`                                                                                                                                                              |
 | `quiet`                             | every 1 s                                                                     | Turns the lights off or down while nobody is there, and at night                                                                                                                                           |
@@ -239,8 +241,10 @@ The UI reaches the core through Tauri commands (`src/lib/native/index.ts`):
 | `profiles_status`, `pause_profiles`                         | The current `Status`; pauses or resumes profiles and plugins, also in the tray                                                                                 |
 | `dismiss_profiles_notice`                                   | The user has read that their profiles were set aside                                                                                                           |
 | `screen_displays`                                           | The displays that can be followed (`name`, `width`, `height`, `primary`), primary first                                                                        |
-| `lights_status`, `turn_lights_off`                          | What the lights show and which plugin draws it; RGB off, also in the tray                                                                                      |
-| `plugins`, `configure_plugin`, `enable_plugin`              | Every plugin with its settings, readings and problem; changes one                                                                                              |
+| `lights_status`, `turn_lights_off`                          | What the lights show and which plugins have the bar, the keys and single keys; RGB off, also in the tray                                                       |
+| `plugins`, `configure_plugin`, `enable_plugin`              | Every plugin with its settings, readings and problem; changes one, or puts it back as it was                                                                   |
+| `turn_on_plugin`                                            | Turns a plugin on for the user. Says whether it is the [first time](plugins.md#the-first-time), and if it lights the keys                                      |
+| `share_screen_light`                                        | Has profiles follow the screen [as the screen light does](screen-colour.md#two-that-became-one)                                                                |
 | `order_plugins`                                             | Sets which plugins go first; kept in `plugins.json`                                                                                                            |
 | `plugins_folder`                                            | Where external plugins go, and what is wrong with those that cannot be used                                                                                    |
 | `send_signal`                                               | Flashes the lights, as `rust-via --signal` does                                                                                                                |
@@ -303,7 +307,7 @@ app's own resources and IPC.
   [says so once](configurator.md#first-start).
 - **Close to tray:** closing the window hides it. The app quits only from _Quit_, in the tray or in
   Settings, for desktops without a tray such as stock GNOME.
-- **Tray menu:** _Open rust-via_, _Turn off RGB_, _Pause profiles and plugins_,
+- **Tray menu:** _Open rust-via_, _Turn off RGB_, _Pause profiles and live lights_,
   _Keep the computer awake_, _Start at login_ and _Quit_. Left-clicking
   the icon opens the window.
 - **Quitting:** a microphone that [a key holds](profiles.md#push-to-talk) is let go, and the

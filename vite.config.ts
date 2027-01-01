@@ -34,6 +34,9 @@ export default defineConfig({
   test: {
     environment: 'jsdom',
     setupFiles: ['./src/test/setup.ts'],
+    // A busy machine takes long for the first test of a file. It has to be longer than a search
+    // takes (see the setup file), or nobody gets to read what was not found.
+    testTimeout: 20_000,
     include: ['src/**/*.test.ts'],
     restoreMocks: true,
     coverage: {

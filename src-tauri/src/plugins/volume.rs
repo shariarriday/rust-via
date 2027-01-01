@@ -96,8 +96,9 @@ fn draw(now: Loudness, settings: &VolumeSettings) -> Paint {
         &settings.color
     };
     let color = color::parse_hex(color).unwrap_or_default();
+    let percent = now.percent.min(100) as u8;
     let meters = vec![Meter {
-        fill: Some(now.percent),
+        fill: Some(percent),
         color,
     }];
     Paint {
@@ -107,7 +108,7 @@ fn draw(now: Loudness, settings: &VolumeSettings) -> Paint {
         },
         keys: settings
             .keys
-            .then(|| shaded(color, f32::from(now.percent) / 100.0)),
+            .then(|| shaded(color, f32::from(percent) / 100.0)),
         strip: Some(Frame::Meters(meters)),
     }
 }
@@ -128,10 +129,11 @@ mod tests {
         assert_eq!(volume.changed, Some(now));
 
         let mut settings = VolumeSettings::default();
-        assert_eq!(
-            draw(loud(100, false), &settings).keys,
-            Some([0x30, 255, 0x90])
-        );
+        // There is no more than full.
+        for percent in [100, 150, 300] {
+            let keys = draw(loud(percent, false), &settings).keys;
+            assert_eq!(keys, Some([0x30, 255, 0x90]), "{percent}");
+        }
         assert_eq!(
             draw(loud(100, true), &settings).keys,
             Some([255, 0x20, 0x20])

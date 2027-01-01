@@ -544,6 +544,60 @@ test('sets up a call: push to talk, the volume of the app and an automation', as
   ]);
 });
 
+test('keeps a window on top and dims the screen with keys, in a macro and by itself', async ({
+  page,
+}) => {
+  await withCore(page);
+  await page.setViewportSize({ width: 720, height: 900 });
+  await page.goto('/');
+  await page.getByRole('tab', { name: 'Hotkeys' }).click();
+  const hotkeys = page.getByRole('region', { name: 'Hotkeys', exact: true });
+  const add = async (key: string, action: string, value: string) => {
+    await hotkeys.getByRole('button', { name: 'Add hotkey' }).click();
+    await hotkeys.getByLabel('Key or shortcut').last().fill(key);
+    await hotkeys.getByLabel('Action', { exact: true }).last().selectOption(action);
+    await hotkeys.getByLabel('Action value').last().selectOption(value);
+  };
+  await add('F14', 'Move the window, or keep it on top', 'Keep on top, or not');
+  await add('F15', 'Set the screen brightness', 'Darker by');
+  await hotkeys.getByLabel('Brightness in percent').fill('20');
+  await expect(hotkeys).toContainText('the one with the window in front');
+
+  const library = page.getByRole('region', { name: 'Computer macros' });
+  await library.getByRole('button', { name: 'New macro' }).click();
+  await library.getByRole('button', { name: 'Add action to Macro 1' }).click();
+  await library.getByLabel('Action', { exact: true }).selectOption('Set the screen brightness');
+  await library.getByLabel('Action value').selectOption('Exactly');
+  await library.getByRole('button', { name: 'Insert' }).click();
+  await expect(library.getByLabel('What Macro 1 types')).toHaveValue('{do brightness 10}');
+
+  // Nobody looks how things are, so it has to say which way.
+  const automations = page.getByRole('region', { name: 'Automations' });
+  await automations.getByRole('button', { name: 'New automation' }).click();
+  await automations.getByLabel('When').selectOption('A call begins');
+  await automations.getByLabel('Action', { exact: true }).selectOption('window');
+  const value = automations.getByLabel('Action value');
+  await expect(value.getByRole('option', { name: 'Keep on top, or not' })).toHaveCount(0);
+  await value.selectOption('Keep on top');
+  const wide = await page.evaluate(
+    () => document.documentElement.scrollWidth > document.documentElement.clientWidth,
+  );
+  expect(wide).toBe(false);
+  await page.getByRole('button', { name: 'Save changes' }).click();
+  await expect(page.getByText('Changes saved.')).toBeVisible();
+  const saved = await page.evaluate(
+    () => (window as unknown as { saved: (typeof ANSWERS.get_profiles)[] }).saved,
+  );
+  const common = { when: 'press', enabled: true };
+  expect(saved[0]?.profiles[0]?.bindings.slice(-2)).toEqual([
+    { trigger: 'F14', action: 'window', value: 'on-top', ...common },
+    { trigger: 'F15', action: 'brightness', value: '-20', ...common },
+  ]);
+  expect(saved[0]?.rules).toEqual([
+    { trigger: { on: 'callBegan' }, action: 'window', value: 'on-top on', enabled: true },
+  ]);
+});
+
 test('switches keyboard layouts with keys, for an app and for a mistyped word', async ({
   page,
 }) => {

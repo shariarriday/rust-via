@@ -1,11 +1,13 @@
 <script lang="ts">
   import AppField from './AppField.svelte';
+  import BrightnessField from './BrightnessField.svelte';
   import VolumeField from './VolumeField.svelte';
   import {
     ACTIONS,
     choicesOf,
     firstValue,
     splitTurn,
+    splitVolume,
     TURNS,
     turns,
     type References,
@@ -101,7 +103,15 @@
     </select>
   {/if}
 {:else if action === 'volume'}
-  <VolumeField bind:value {explicit} />
+  <VolumeField
+    bind:value
+    {explicit}
+    title={ofKey && /^[+-]/.test(splitVolume(value)[1])
+      ? 'It goes on while the key is held.'
+      : undefined}
+  />
+{:else if action === 'brightness'}
+  <BrightnessField bind:value />
 {:else if action === 'overlay'}
   <span class="grow muted">On screen, for as long as the key is held.</span>
 {:else if action === 'nothing'}
@@ -128,6 +138,11 @@
     For what you typed with the wrong keyboard layout: the word just before the cursor, or else the
     selected text. Press it again to go back. For this, the keys of the last word are remembered, in
     memory only.
+  </p>
+{:else if action === 'brightness'}
+  <p class="hint muted">
+    With several displays, it is that of the one with the window in front. Not every monitor lets it
+    be set over the cable.
   </p>
 {:else if action === 'talk' && value === 'push'}
   <p class="hint muted">

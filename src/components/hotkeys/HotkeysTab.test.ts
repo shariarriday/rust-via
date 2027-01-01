@@ -324,6 +324,36 @@ describe('HotkeysTab', () => {
     ]);
   });
 
+  it('has keys keep a window on top and make the screen brighter or darker', async () => {
+    const { native, save } = await setup();
+    const [first, second] = hotkeys().getAllByLabelText('Action');
+    await fireEvent.change(first!, { target: { value: 'volume' } });
+    const value = () => hotkeys().getAllByLabelText('Action value')[0]!;
+    expect(value()).toHaveAttribute('title', 'It goes on while the key is held.');
+    await fireEvent.change(value(), { target: { value: 'mute' } });
+    expect(value()).not.toHaveAttribute('title');
+    await fireEvent.change(first!, { target: { value: 'window' } });
+    await fireEvent.change(value(), { target: { value: 'on-top' } });
+
+    await fireEvent.change(second!, { target: { value: 'brightness' } });
+    expect(hotkeys().getByText(/the one with the window in front/)).toBeInTheDocument();
+    const percent = hotkeys().getByLabelText('Brightness in percent');
+    expect(percent).toHaveValue(10);
+    await fireEvent.change(hotkeys().getAllByLabelText('Action value')[1]!, {
+      target: { value: '-' },
+    });
+    await fireEvent.input(percent, { target: { value: '20' } });
+    await save();
+    await waitFor(() =>
+      expect(
+        native.profiles.profiles.map(({ bindings }) => [bindings[0]?.action, bindings[0]?.value]),
+      ).toEqual([
+        ['window', 'on-top'],
+        ['brightness', '-20'],
+      ]),
+    );
+  });
+
   it('has a key hold the microphone, and another one change the volume of the app', async () => {
     const { native, save } = await setup();
     const [first, second] = hotkeys().getAllByLabelText('Action');

@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { canRun, doingsOf, listens } from './doings';
+import core from '../../../src-tauri/src/actions.rs?raw';
+import { ACTIONS } from './actions';
+import { canRun, doingsOf, listens, RISKS } from './doings';
 import type { Action, Binding } from './model';
 
 const hotkey = (action: Action, value: string): Binding => ({
@@ -45,6 +47,10 @@ describe('what a hotkey does to the computer', () => {
     expect(doingsOf(hotkey('macro', '{do language German}{do text retype}'), to)).toEqual([
       { verb: '', what: 'Keyboard layout German' },
       { verb: '', what: 'Retype in the next layout' },
+    ]);
+    expect(doingsOf(hotkey('macro', '{do window on-top on}{do brightness 40}'), to)).toEqual([
+      { verb: '', what: 'Keep on top' },
+      { verb: '', what: 'Screen brightness 40%' },
     ]);
     expect(doingsOf(hotkey('remap', 'KC_ESC'), to)).toEqual([{ verb: '', what: 'Acts as Escape' }]);
     expect(doingsOf(hotkey('play', 'Gone'), to)).toEqual([{ verb: '', what: 'Nothing' }]);
@@ -102,6 +108,8 @@ describe('what a hotkey does to the computer', () => {
     ['open', 'https://example.com/a?b=c'],
     ['remap', 'KC_ESC'],
     ['volume', '+5'],
+    ['brightness', '40'],
+    ['window', 'on-top'],
     ['language', 'German'],
     ['text', 'retype'],
     ['text', 'plain'],
@@ -110,6 +118,20 @@ describe('what a hotkey does to the computer', () => {
     ['toggle', 'rgb'],
   ] as const)('is no command: %s %s', (action, value) => {
     expect(canRun(hotkey(action, value), to)).toBe(false);
+  });
+
+  it('has been thought about for every action of the core', () => {
+    const [, list = ''] = /pub enum Action \{(.*?)\n\}/s.exec(core) ?? [];
+    const names = [...list.matchAll(/^ {4}(\w+),$/gm)].map(([, name = '']) => name.toLowerCase());
+    expect(names).toContain('run');
+    expect(Object.keys(RISKS).sort()).toEqual(names.sort());
+    expect(ACTIONS.map(({ value }) => value).sort()).toEqual(names);
+  });
+
+  it('could be a command when nobody knows what it is', () => {
+    expect(canRun(hotkey('explode' as Action, ''), to)).toBe(true);
+    expect(canRun(hotkey('macro', '{do explode now}'), to)).toBe(true);
+    expect(canRun(hotkey('macro', '{do constructor}'), to)).toBe(true);
   });
 
   it('could be anything while nobody knows the apps there are', () => {

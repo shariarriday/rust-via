@@ -26,6 +26,7 @@ mod activity;
 mod alerts;
 mod apps;
 mod audio;
+mod brightness;
 mod clicks;
 mod clipboard;
 mod desktop;
@@ -41,8 +42,11 @@ pub use activity::Watcher;
 pub use alerts::Alerts;
 pub use apps::{Start, launch, listed_apps};
 pub use audio::Recording;
+pub use brightness::{display_in_front, panel_of};
 pub use clipboard::{Clipboard, Contents, clipboard_in_reach};
-pub use desktop::{Foreground, app_in_front, can_raise, place_window, raise, start};
+pub use desktop::{
+    Foreground, app_in_front, bring_up, can_raise, keep_on_top, place_window, raise, start,
+};
 pub use ending::on_ending;
 pub use language::{Languages, caps_lock, composes, layouts, legends, use_layout, writing};
 pub use power::{Awake, power};

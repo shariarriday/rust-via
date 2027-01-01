@@ -45,10 +45,15 @@ pub fn set_volume(volume: Volume) -> Result<()> {
             pactl(&["set-sink-mute", OUTPUT, muted(turn)])?;
             return Ok(());
         }
-        Volume::To(percent) => format!("{percent}%"),
-        Volume::By(percent) => format!("{percent:+}%"),
+        Volume::To(percent) => Some(format!("{percent}%")),
+        Volume::By(_) => {
+            let now = loudness()?;
+            step(now, now.after(volume))
+        }
     };
-    pactl(&["set-sink-volume", OUTPUT, &level])?;
+    if let Some(level) = level {
+        pactl(&["set-sink-volume", OUTPUT, &level])?;
+    }
     // Louder has to be heard.
     if volume != Volume::To(0) {
         pactl(&["set-sink-mute", OUTPUT, "0"])?;
@@ -56,10 +61,21 @@ pub fn set_volume(volume: Volume) -> Result<()> {
     Ok(())
 }
 
+/// What `pactl` is told to change a volume, if that changes anything. It sets no limit of its
+/// own. A step leaves left and right as different as they are, but it refuses one over 100.
+fn step(from: Loudness, to: Loudness) -> Option<String> {
+    match i32::from(to.percent) - i32::from(from.percent) {
+        0 => None,
+        by @ -100..=100 => Some(format!("{by:+}%")),
+        _ => Some(format!("{}%", to.percent)),
+    }
+}
+
 /// How loud the computer is now.
 pub fn loudness() -> Result<Loudness> {
+    let answer = pactl(&["get-sink-volume", OUTPUT])?;
     Ok(Loudness {
-        percent: percent(&pactl(&["get-sink-volume", OUTPUT])?).unwrap_or(0),
+        percent: percent(&answer).context("the sound server does not tell how loud it is")?,
         muted: pactl(&["get-sink-mute", OUTPUT])?.trim().ends_with("yes"),
     })
 }
@@ -119,12 +135,13 @@ impl Drop for VolumeWatcher {
     }
 }
 
-/// The first one, in `Volume: front-left: 26214 /  40% / -23.88 dB,   front-right: …`.
-fn percent(answer: &str) -> Option<u8> {
-    let (before, _) = answer.split_once('%')?;
-    let number: u32 = before.rsplit([' ', '/']).next()?.parse().ok()?;
-    // Louder than 100 is possible.
-    Some(number.min(100) as u8)
+/// The loudest, in `Volume: front-left: 26214 /  40% / -23.88 dB,   front-right: …`.
+fn percent(answer: &str) -> Option<u16> {
+    let numbers = answer.split('%').filter_map(|before| {
+        let number = before.rsplit([' ', '/']).next()?;
+        number.parse().ok()
+    });
+    numbers.max()
 }
 
 /// Something a program plays.
@@ -138,11 +155,9 @@ pub struct Stream {
 impl Stream {
     pub fn set(&self, to: Loudness) -> Result<()> {
         let muted = if to.muted { "1" } else { "0" };
-        pactl(&[
-            "set-sink-input-volume",
-            &self.id,
-            &format!("{}%", to.percent),
-        ])?;
+        if let Some(step) = step(self.now, to) {
+            pactl(&["set-sink-input-volume", &self.id, &step])?;
+        }
         pactl(&["set-sink-input-mute", &self.id, muted]).map(drop)
     }
 }
@@ -307,8 +322,56 @@ mod tests {
         let answer =
             "Volume: front-left: 26214 /  40% / -23.88 dB,   front-right: 0 / 0% / -inf dB";
         assert_eq!(percent(answer), Some(40));
-        assert_eq!(percent("Volume: mono: 98304 / 150% / 10.57 dB"), Some(100));
+        // The balance is on the right.
+        let answer = "Volume: front-left: 26214 / 40% / -23.88 dB,   front-right: 65536 / 100% / 0.00 dB\n\
+                      \x20       balance 0.60";
+        assert_eq!(percent(answer), Some(100));
+        assert_eq!(percent("Volume: mono: 98304 / 150% / 10.57 dB"), Some(150));
         assert_eq!(percent("no such sink"), None);
+    }
+
+    #[test]
+    fn stops_at_as_loud_as_it_gets() {
+        let change = |percent, volume| {
+            let now = Loudness {
+                percent,
+                muted: false,
+            };
+            step(now, now.after(volume))
+        };
+        let told = |percent, by| change(percent, Volume::By(by));
+        assert_eq!(told(40, 5).as_deref(), Some("+5%"));
+        assert_eq!(told(98, 5).as_deref(), Some("+2%"));
+        assert_eq!(told(100, 5), None);
+        assert_eq!(told(150, 5), None, "turned up on purpose");
+        assert_eq!(told(150, -5).as_deref(), Some("-5%"));
+        assert_eq!(told(3, -5).as_deref(), Some("-3%"));
+        assert_eq!(change(150, Volume::To(40)).as_deref(), Some("40%"));
+    }
+
+    #[test]
+    #[ignore = "changes the volume, and needs `pacat` to play; run it by hand with --ignored"]
+    fn never_gets_louder_than_all_there_is() {
+        let app = || crate::platform::app_loudness("pacat").map(|now| now.percent);
+        let all = || loudness().map(|now| now.percent);
+        let change = |volume| {
+            set_volume(volume).unwrap();
+            crate::platform::set_app_volume("pacat", volume).unwrap();
+            [all().unwrap(), app().unwrap()]
+        };
+        assert_eq!(change(Volume::To(90)), [90; 2]);
+        let louder = [(); 5].map(|()| change(Volume::By(5)));
+        assert_eq!(louder, [[95; 2], [100; 2], [100; 2], [100; 2], [100; 2]]);
+        pactl(&["set-sink-volume", OUTPUT, "150%"]).unwrap();
+        streams().unwrap()[0]
+            .set(Loudness {
+                percent: 150,
+                muted: false,
+            })
+            .unwrap();
+        assert_eq!(change(Volume::By(5)), [150; 2]);
+        assert_eq!(change(Volume::By(-5)), [145; 2]);
+        assert_eq!(change(Volume::To(40)), [40; 2]);
     }
 
     #[test]

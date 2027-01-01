@@ -79,16 +79,18 @@ pub fn program_behind(process: u32, look: impl Fn(u32) -> Option<(u32, String)>)
 }
 
 impl Loudness {
-    /// What becomes of it.
-    fn after(self, volume: Volume) -> Self {
-        let set = |percent: i16| Self {
-            percent: percent.clamp(0, 100) as u8,
+    /// What becomes of it. Nothing gets louder than 100%, but what the user has turned up
+    /// beyond that elsewhere stays so, and gets quieter from there.
+    pub(super) fn after(self, volume: Volume) -> Self {
+        let now = i32::from(self.percent);
+        let set = |percent: i32| Self {
+            percent: percent.clamp(0, now.max(100)) as u16,
             // Louder has to be heard.
             muted: self.muted && volume == Volume::To(0),
         };
         match volume {
             Volume::To(percent) => set(percent.into()),
-            Volume::By(percent) => set(i16::from(self.percent) + i16::from(percent)),
+            Volume::By(percent) => set(now + i32::from(percent)),
             Volume::Mute(turn) => Self {
                 muted: turn.after(self.muted),
                 ..self
@@ -101,7 +103,7 @@ impl Loudness {
 mod tests {
     use super::*;
 
-    const fn loud(percent: u8, muted: bool) -> Loudness {
+    const fn loud(percent: u16, muted: bool) -> Loudness {
         Loudness { percent, muted }
     }
 
@@ -113,6 +115,12 @@ mod tests {
             (loud(50, true), Volume::To(0), loud(0, true)),
             (loud(98, false), Volume::By(5), loud(100, false)),
             (loud(3, true), Volume::By(-5), loud(0, false)),
+            (loud(100, false), Volume::By(5), loud(100, false)),
+            // Turned up on purpose, with the settings of the desktop.
+            (loud(150, false), Volume::By(5), loud(150, false)),
+            (loud(150, false), Volume::By(-5), loud(145, false)),
+            (loud(103, false), Volume::By(-5), loud(98, false)),
+            (loud(150, false), Volume::To(100), loud(100, false)),
             (loud(50, false), Volume::Mute(Turn::Flip), loud(50, true)),
             (loud(50, true), Volume::Mute(Turn::Off), loud(50, false)),
         ] {

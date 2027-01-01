@@ -13,9 +13,9 @@ use wayland_protocols_wlr::foreign_toplevel::v1::client::zwlr_foreign_toplevel_m
 
 use super::{Desktop, program};
 use crate::actions::Move;
-use crate::platform::Title;
 use crate::platform::apps::Program;
 use crate::platform::round::{Go, Windows as Own};
+use crate::platform::{NO_WINDOW, Title};
 
 struct Window {
     handle: Handle,
@@ -134,7 +134,7 @@ impl Desktop for Wlr {
     }
 
     fn place(&mut self, to: Move) -> Result<()> {
-        let window = self.active().context("no window is in front")?;
+        let window = self.active().context(NO_WINDOW)?;
         match to {
             Move::Minimize => window.handle.set_minimized(),
             Move::Maximize(turn) if turn.after(window.maximized) => window.handle.set_maximized(),

@@ -7,15 +7,15 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::time::Duration;
 
-use anyhow::{Context, Result, ensure};
+use anyhow::{Context, Result, bail, ensure};
 use zbus::blocking::{Connection, connection};
 
-use super::{Desktop, file_of, program};
+use super::{Desktop, Output, file_of, program};
 use crate::actions::{Move, Turn};
 use crate::lock;
-use crate::platform::Title;
 use crate::platform::apps::{Program, file_name};
 use crate::platform::round::{Go, Windows};
+use crate::platform::{NO_WINDOW, NOT_OWN_WINDOW, Title};
 
 const KWIN: &str = "org.kde.KWin";
 const PATH: &str = "/io/github/rustvia";
@@ -64,6 +64,18 @@ windows()
     answer([number(w), isTop, w.resourceClass].join('\\n'), w.pid);
   });
 answer('', 0);
+";
+
+/// Keeps the window in front above the others, and tells whether it is then.
+const ON_TOP: &str = "
+let w = front();
+while (w && w.transientFor) w = w.transientFor;
+if (!w || w.desktopWindow || w.dock) answer('', 0);
+else if (w.pid === OWN) answer('own', 0);
+else {
+  w.keepAbove = WANTED;
+  answer(String(w.keepAbove), 0);
+}
 ";
 
 /// Receives what scripts answer: a text and a number.
@@ -273,6 +285,21 @@ impl Desktop for KWin {
         Ok(())
     }
 
+    fn output(&mut self) -> Option<Output> {
+        const SCRIPT: &str = "
+            const output = front() ? front().output : null;
+            const isAlone = () =>
+              workspace.screens.filter((it) => it.model === output.model).length === 1;
+            answer(output ? [output.name, isAlone() ? output.model : ''].join('\\n') : '', 0);
+        ";
+        let (told, _) = Script::run(SCRIPT).ok()?.answer().ok()?;
+        let (connector, model) = told.split_once('\n')?;
+        Some(Output {
+            connector: connector.to_owned(),
+            model: model.to_owned(),
+        })
+    }
+
     fn place(&mut self, to: Move) -> Result<()> {
         let script = match to {
             Move::Minimize => "w.minimized = true;".into(),
@@ -297,8 +324,24 @@ impl Desktop for KWin {
         let script =
             format!("const w = front(); if (w) {{ {script} }} answer(w ? 'done' : '', 0);");
         let (done, _) = Script::run(&script)?.answer()?;
-        ensure!(!done.is_empty(), "no window is in front");
+        ensure!(!done.is_empty(), NO_WINDOW);
         Ok(())
+    }
+
+    fn keep_on_top(&mut self, turn: Turn) -> Result<bool> {
+        let on = match turn {
+            Turn::Flip => "!w.keepAbove",
+            Turn::On => "true",
+            Turn::Off => "false",
+        };
+        let script = ON_TOP.replace("OWN", &std::process::id().to_string());
+        let (now, _) = Script::run(&script.replace("WANTED", on))?.answer()?;
+        match now.as_str() {
+            "true" => Ok(true),
+            "false" => Ok(false),
+            "own" => bail!(NOT_OWN_WINDOW),
+            _ => bail!(NO_WINDOW),
+        }
     }
 }
 

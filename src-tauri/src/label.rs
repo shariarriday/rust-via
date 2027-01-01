@@ -13,7 +13,7 @@ use anyhow::Result;
 use serde::Serialize;
 
 use crate::actions::Act;
-use crate::platform::Loudness;
+use crate::platform::{Loudness, Shine};
 use crate::{lock, store};
 
 /// Long enough for a few words.
@@ -35,6 +35,8 @@ pub enum Now {
     Volume(Loudness),
     /// How loud one app is.
     App(String, Loudness),
+    /// How bright a display is.
+    Brightness(Shine),
     /// The device that plays sound.
     Output(String),
     /// The keyboard layout in use.
@@ -44,6 +46,8 @@ pub enum Now {
     },
     Lights(bool),
     Awake(bool),
+    /// The window in front stays above the others.
+    OnTop(bool),
     /// A plugin, by its name.
     Plugin(String, bool),
     Scene(Option<String>),
@@ -63,6 +67,10 @@ impl fmt::Display for Now {
             Self::Volume(now) => write!(f, "Volume {}%", now.percent),
             Self::App(app, now) if now.muted => write!(f, "{} muted", app_name(app)),
             Self::App(app, now) => write!(f, "{} {}%", app_name(app), now.percent),
+            Self::Brightness(now) => match &now.display {
+                Some(name) => write!(f, "{name}: brightness {}%", now.percent),
+                None => write!(f, "Brightness {}%", now.percent),
+            },
             Self::Output(name) => write!(f, "Sound: {name}"),
             Self::Layout(name) => write!(f, "Keyboard: {name}"),
             Self::Microphone { muted: true } => write!(f, "Microphone muted"),
@@ -70,6 +78,8 @@ impl fmt::Display for Now {
             Self::Lights(on) => write!(f, "Keyboard lights {}", word(on)),
             Self::Awake(true) => write!(f, "Staying awake"),
             Self::Awake(false) => write!(f, "May go to sleep again"),
+            Self::OnTop(true) => write!(f, "Stays on top"),
+            Self::OnTop(false) => write!(f, "No longer on top"),
             Self::Plugin(name, on) => write!(f, "Plugin {name}: {}", word(on)),
             Self::Scene(Some(name)) => write!(f, "Scene: {name}"),
             Self::Scene(None) => write!(f, "No scene"),
@@ -220,7 +230,7 @@ mod tests {
             takes_focus,
             |act| match act {
                 Act::Volume(Volume::To(percent)) => Some(Now::Volume(Loudness {
-                    percent: *percent,
+                    percent: u16::from(*percent),
                     muted: false,
                 })),
                 _ => None,
@@ -242,7 +252,13 @@ mod tests {
     fn says_how_things_are_now() {
         let loud = |muted| Now::Volume(Loudness { percent: 40, muted });
         let app = |name: &str, muted| Now::App(name.into(), Loudness { percent: 40, muted });
+        let bright = |display: Option<&str>| {
+            let (display, percent) = (display.map(str::to_owned), 40);
+            Now::Brightness(Shine { display, percent })
+        };
         for (now, words) in [
+            (bright(None), "Brightness 40%"),
+            (bright(Some("LG HDR 4K")), "LG HDR 4K: brightness 40%"),
             (loud(false), "Volume 40%"),
             (loud(true), "Sound muted"),
             (app("firefox.exe", false), "Firefox 40%"),
@@ -252,6 +268,8 @@ mod tests {
             (Now::Microphone { muted: true }, "Microphone muted"),
             (Now::Lights(false), "Keyboard lights off"),
             (Now::Awake(true), "Staying awake"),
+            (Now::OnTop(true), "Stays on top"),
+            (Now::OnTop(false), "No longer on top"),
             (Now::Plugin("Volume".into(), true), "Plugin Volume: on"),
             (Now::Scene(Some("Film night".into())), "Scene: Film night"),
             (Now::Profile(Some("Work".into())), "Profile: Work"),

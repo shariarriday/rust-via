@@ -8,7 +8,7 @@ run in the Rust core, in the background, while the window is closed.
 | Settings file and checking                       | `src-tauri/src/profiles.rs`, `src-tauri/src/profiles_file.rs`                                                                            |
 | What is unfinished                               | `src-tauri/src/profiles/unfinished.rs`, `src/lib/state/matters.svelte.ts`                                                                |
 | Titles of windows                                | `src-tauri/src/titles.rs`                                                                                                                |
-| Key logic                                        | `src-tauri/src/engine.rs`; whole sequences of keys are tested in `src-tauri/src/engine/arrives.rs`                                       |
+| Key logic                                        | `src-tauri/src/engine.rs` and `src-tauri/src/engine/`; whole sequences of keys are tested in `engine/arrives.rs`                         |
 | What hotkeys can do                              | `src-tauri/src/actions.rs`                                                                                                               |
 | Overlay                                          | `src-tauri/src/overlay.rs`, `src-tauri/src/layers.rs`, `src/components/overlay/`                                                         |
 | Labels                                           | `src-tauri/src/label.rs`, `src-tauri/src/overlay.rs`                                                                                     |
@@ -20,6 +20,9 @@ run in the Rust core, in the background, while the window is closed.
 | Automations                                      | `src-tauri/src/rules.rs`                                                                                                                 |
 | The microphone while a key is held               | `src-tauri/src/talk.rs`                                                                                                                  |
 | The volume of an app                             | `src-tauri/src/platform/app_sound.rs`                                                                                                    |
+| Louder and quieter while a key is held           | `src-tauri/src/engine/going_on.rs`                                                                                                       |
+| Keeping a window on top                          | `src-tauri/src/platform/windows/desktop.rs`, `src-tauri/src/platform/linux/desktop/`                                                     |
+| The brightness of a display                      | `src-tauri/src/platform/brightness.rs`, `src-tauri/src/platform/*/brightness.rs`                                                         |
 | Apps to open                                     | `src-tauri/src/platform/apps.rs`, `src-tauri/src/platform/*/apps.rs`, `src-tauri/src/platform/start_menu.rs`, `src/lib/profiles/apps.ts` |
 | Opening them                                     | `src-tauri/src/platform/opening.rs`                                                                                                      |
 | Going through windows                            | `src-tauri/src/platform/round.rs`                                                                                                        |
@@ -388,25 +391,26 @@ A trigger is a key, optionally with modifiers: `CAPS`, `F13`, `Ctrl+Shift+F1`, `
 
 ### Actions
 
-| Action     | Value                                                                                                                                                           | Effect                                                                                                                                                                           |
-| ---------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `remap`    | A key name                                                                                                                                                      | The key acts as that key: down, repeat and up follow the physical key. It comes [without the shortcut's modifiers](#how-keys-are-handled)                                        |
-| `macro`    | Macro text                                                                                                                                                      | Plays the macro once per press; the key itself is swallowed                                                                                                                      |
-| `run`      | A command line                                                                                                                                                  | Starts it without waiting: `cmd /C` with no console window on Windows, `sh -c` on Linux                                                                                          |
-| `play`     | The name of a computer macro                                                                                                                                    | Plays that macro, as `macro` does                                                                                                                                                |
-| `open`     | The name of an app, such as `Word`, a program's name or path, or a link                                                                                         | [Brings the last used window](#opening-apps) of that app to the front, or else starts it. [Pressed again](#pressing-the-key-again), it goes on to the next window                |
-| `volume`   | `30`, `+5`, `-5`, `mute`, `mute on` or `mute off`                                                                                                               | Sets, raises or lowers the computer's volume in percent, or mutes it and back. With `app` before it, as in `app +5`, that of [the app in front](#the-volume-of-the-app-in-front) |
-| `output`   | A device's name, or `next`                                                                                                                                      | Plays sound through that device, or the next one. Calls keep the device chosen for them                                                                                          |
-| `language` | A layout's name, or `next`                                                                                                                                      | Has the app in front use that [keyboard layout](#keyboard-layouts), or the next one                                                                                              |
-| `system`   | `lock`, `sleep` or `screen-off`                                                                                                                                 | Locks the computer, sends it to sleep, or turns the screen off until a key or the mouse is used                                                                                  |
-| `text`     | `plain`, `upper`, `lower`, `words`, `sentence`, `join` or `retype`                                                                                              | [Changes the selected text](#changing-the-selected-text); `plain` pastes without formatting                                                                                      |
-| `window`   | `left`, `right`, `top`, `bottom`, `top-left`, `top-right`, `bottom-left`, `bottom-right`, `maximize`, `maximize on`, `maximize off`, `minimize`, `next-display` | Moves the window in front. A half or quarter leaves room for the taskbar; `maximize` again puts it back                                                                          |
-| `toggle`   | `rgb`, `microphone`, `awake` or `plugin:<id>`, and [which way](#on-off-or-the-other-way)                                                                        | Turns [every light](architecture.md#lights), the computer's microphone, staying awake or a [plugin](plugins.md) off or back on                                                   |
-| `scene`    | The name of a scene and [which way](#on-off-or-the-other-way), `next` or `none`                                                                                 | Shows a [lighting scene](#lighting-scenes) until pressed again                                                                                                                   |
-| `profile`  | The name of a profile and [which way](#on-off-or-the-other-way), or `none`                                                                                      | Stays with that profile until pressed again                                                                                                                                      |
-| `overlay`  | None                                                                                                                                                            | Shows the [overlay](#overlay) while the key is held                                                                                                                              |
-| `talk`     | `push` or `mute`                                                                                                                                                | Turns the microphone on, or mutes it, [while the key is held](#push-to-talk)                                                                                                     |
-| `nothing`  | None                                                                                                                                                            | [Keeps the key](#do-nothing) from every app                                                                                                                                      |
+| Action       | Value                                                                                                                                                                                                | Effect                                                                                                                                                                                                                                                                        |
+| ------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `remap`      | A key name                                                                                                                                                                                           | The key acts as that key: down, repeat and up follow the physical key. It comes [without the shortcut's modifiers](#how-keys-are-handled)                                                                                                                                     |
+| `macro`      | Macro text                                                                                                                                                                                           | Plays the macro once per press; the key itself is swallowed                                                                                                                                                                                                                   |
+| `run`        | A command line                                                                                                                                                                                       | Starts it without waiting: `cmd /C` with no console window on Windows, `sh -c` on Linux                                                                                                                                                                                       |
+| `play`       | The name of a computer macro                                                                                                                                                                         | Plays that macro, as `macro` does                                                                                                                                                                                                                                             |
+| `open`       | The name of an app, such as `Word`, a program's name or path, or a link                                                                                                                              | [Brings the last used window](#opening-apps) of that app to the front, or else starts it. [Pressed again](#pressing-the-key-again), it goes on to the next window                                                                                                             |
+| `volume`     | `30`, `+5`, `-5`, `mute`, `mute on` or `mute off`                                                                                                                                                    | Sets, raises or lowers the computer's volume in percent, or mutes it and back. Louder and quieter [go on](#louder-and-quieter-while-the-key-is-held) while the key is held. With `app` before it, as in `app +5`, that of [the app in front](#the-volume-of-the-app-in-front) |
+| `brightness` | `40`, `+10` or `-10`                                                                                                                                                                                 | Sets, raises or lowers [how bright the display is](#the-brightness-of-a-display) that the window in front is on, in percent                                                                                                                                                   |
+| `output`     | A device's name, or `next`                                                                                                                                                                           | Plays sound through that device, or the next one. Calls keep the device chosen for them                                                                                                                                                                                       |
+| `language`   | A layout's name, or `next`                                                                                                                                                                           | Has the app in front use that [keyboard layout](#keyboard-layouts), or the next one                                                                                                                                                                                           |
+| `system`     | `lock`, `sleep` or `screen-off`                                                                                                                                                                      | Locks the computer, sends it to sleep, or turns the screen off until a key or the mouse is used                                                                                                                                                                               |
+| `text`       | `plain`, `upper`, `lower`, `words`, `sentence`, `join` or `retype`                                                                                                                                   | [Changes the selected text](#changing-the-selected-text); `plain` pastes without formatting                                                                                                                                                                                   |
+| `window`     | `left`, `right`, `top`, `bottom`, `top-left`, `top-right`, `bottom-left`, `bottom-right`, `maximize`, `maximize on`, `maximize off`, `minimize`, `next-display`, `on-top`, `on-top on`, `on-top off` | Moves the window in front. A half or quarter leaves room for the taskbar; `maximize` again puts it back. `on-top` [keeps it above the others](#keeping-a-window-on-top), and lets go of it again                                                                              |
+| `toggle`     | `rgb`, `microphone`, `awake` or `plugin:<id>`, and [which way](#on-off-or-the-other-way)                                                                                                             | Turns [every light](architecture.md#lights), the computer's microphone, staying awake or a [plugin](plugins.md) off or back on                                                                                                                                                |
+| `scene`      | The name of a scene and [which way](#on-off-or-the-other-way), `next` or `none`                                                                                                                      | Shows a [lighting scene](#lighting-scenes) until pressed again                                                                                                                                                                                                                |
+| `profile`    | The name of a profile and [which way](#on-off-or-the-other-way), or `none`                                                                                                                           | Stays with that profile until pressed again                                                                                                                                                                                                                                   |
+| `overlay`    | None                                                                                                                                                                                                 | Shows the [overlay](#overlay) while the key is held                                                                                                                                                                                                                           |
+| `talk`       | `push` or `mute`                                                                                                                                                                                     | Turns the microphone on, or mutes it, [while the key is held](#push-to-talk)                                                                                                                                                                                                  |
+| `nothing`    | None                                                                                                                                                                                                 | [Keeps the key](#do-nothing) from every app                                                                                                                                                                                                                                   |
 
 An action that fails, such as a program that does not exist, is reported in the Profiles tab until the
 next one works, and for a moment [on the screen](#labels).
@@ -569,10 +573,95 @@ and leaves the others alone. The app is the one in front, or the last one while 
   little after it pauses.
 - **Up to 100%,** and louder also unmutes, as for the whole computer.
 
+### Louder and quieter while the key is held
+
+`volume` with `+5` or `-5`, also with `app` before it, does so again for as long as its key is held. Nothing
+else does: a macro, another output or the next window once per press is what a key is for.
+
+- **The pace is the keyboard's own:** each repeat of the key is one step, after the delay and at the rate that
+  the user has set in the system.
+- **Never faster than the sound follows:** a repeat counts for nothing while the step before it is still
+  under way. So nothing is left to do when the key comes up, however slow the sound system is.
+- **It ends** when the key comes up, or another key goes down.
+- **It also ends with what it was meant for:** when another app comes to the front, the title brings another
+  profile, one is chosen, profiles are saved or rest or pause, or an administrator's window or the lock screen
+  hides the keys. A call that comes up meanwhile does not get louder. The key has to be pressed again.
+- **Never beyond 100%,** see [below](#up-to-100).
+- **With a tap, a hold or a double-tap** it is the hold and the second press of a double-tap that go on: a tap
+  comes when the key is let go.
+- **The modifiers of a shortcut** stay as they are, since nothing is typed. `Ctrl+F1` goes on, too.
+- **In macros, automations and scripts** it is one step.
+
+#### Up to 100%
+
+Linux lets a volume go far beyond 100%, which distorts and can hurt. So a step upwards, for the computer or an
+app, by a hotkey, a macro, an automation or a script, goes to 100% at most.
+
+- **What is louder already** was turned up on purpose, in the settings of the desktop. A step upwards leaves it
+  alone, and one down goes on from there: from 150% to 145%.
+- **The label tells the truth,** also _Volume 150%_. The lights of the [volume plugin](plugins.md#volume) are
+  just full then.
+- **Left and right** stay as different as they are, and the louder of them counts.
+- **Windows** has no more than 100%.
+
+### Keeping a window on top
+
+`window` with `on-top` keeps the window in front above all others, or lets it be covered again. A dialogue
+stands for the window it belongs to. The [label](#labels) says which it is now.
+
+| Desktop                  | Through                                                                    |
+| ------------------------ | -------------------------------------------------------------------------- |
+| Windows                  | `SetWindowPos` with `HWND_TOPMOST`                                         |
+| X11                      | `_NET_WM_STATE_ABOVE`, where the window manager supports it. i3 does not   |
+| KDE Plasma on Wayland    | `keepAbove`, in a KWin script                                              |
+| Sway, Hyprland, GNOME, … | Not at all: neither wlroots' protocol nor GNOME has it. The action says so |
+
+- **It looks afterwards** whether the window is on top, rather than believe that it worked.
+- **The window of an administrator's app** on Windows does not take it from a program that is none, and the
+  action says that this is why.
+- **rust-via's own window** is refused: it would cover what the user wants to try out.
+- **It stays so** until it is turned off or the window closes, also when rust-via quits. The window
+  remembers it, not the app, so what another program set counts as well.
+
+### The brightness of a display
+
+`brightness` changes the display that the window in front is on. The label names the display where there are
+several. It never goes below 1%, as some displays are black at 0 and nobody would see how to undo it.
+
+| System                  | A laptop's own display                               | A monitor on a cable                                 |
+| ----------------------- | ---------------------------------------------------- | ---------------------------------------------------- |
+| Windows                 | WMI: `WmiMonitorBrightness` and `WmiSetBrightness`   | The monitor configuration API, which speaks DDC/CI   |
+| KDE Plasma 6.2 or newer | `org.kde.ScreenBrightness` on the session bus        | The same                                             |
+| Other Linux desktops    | logind's `SetBrightness`, for `/sys/class/backlight` | Not at all. The action says that it takes KDE Plasma |
+
+- **Monitors are spared,** as they answer slowly and may keep each value in memory that wears. A thread of its
+  own sends the first value at once, then one every 0.3 s at most, and the last one always. A value
+  that changes nothing is not sent. The pause comes after a failure, too: a monitor may have taken a value and
+  say otherwise.
+- **Each display for itself:** the one that the window in front is on as the key is pressed gets what was asked
+  for, also right after another. Each has a pause of its own.
+- **It counts up from what was asked for:** presses that come fast add to each other, although the monitor is
+  still behind.
+- **Nothing at the start:** a display is first asked when the action is used, or when the user
+  [checks what works](configurator.md#does-everything-work-here), which only reads.
+- **It does not go on while the key is held,** unlike the volume.
+- **A monitor that does not answer** often has DDC/CI turned off in its own menu, so the action says where to
+  look. Some docks and adapters do not pass it on at all.
+- **No root on Linux:** reaching a monitor's cable directly takes access to `/dev/i2c-*`, which would let
+  every program write to any chip there. KDE has a service for it, so rust-via only uses that.
+- **Which display on Linux:** the desktop tells on X11 and on KDE Plasma 6. Where it does not, it is the
+  laptop's own. KDE lists its displays under other names, so one is only taken when
+
+  - it is the only one whose name has the model in it, or
+  - it is the only one that it could be, and no monitor that is connected is missing from KDE's list.
+
+  A model that two connected monitors share counts for nothing. Then nobody can tell which one in KDE's list
+  is meant, so the action says that and changes neither.
+
 ### On, off, or the other way
 
-`toggle`, `scene` and `profile` do the opposite when done again, and so do `mute` and `maximize`. That
-suits a key, whose user sees how things are. Where nobody looks, the value says which way:
+`toggle`, `scene` and `profile` do the opposite when done again, and so do `mute`, `maximize`
+and `on-top`. That suits a key, whose user sees how things are. Where nobody looks, the value says which way:
 
 | Value                | Effect                                                                              |
 | -------------------- | ----------------------------------------------------------------------------------- |
@@ -972,7 +1061,7 @@ is at most 2000 ms and `base` at most 31. Entries that make no sense are ignored
 
 Many actions give no sign: which sound output is the next one, or whether the microphone is muted now. After
 those, the overlay's window shows a few words for a second and a half, near the bottom of the display the
-mouse is on: _Sound: Headset_, _Keyboard: Russian_, _Volume 40%_, _Firefox 40%_, _Microphone muted_, _Keyboard lights off_, _Scene: Film night_,
+mouse is on: _Sound: Headset_, _Keyboard: Russian_, _Volume 40%_, _Firefox 40%_, _Brightness 40%_, _Stays on top_, _Microphone muted_, _Keyboard lights off_, _Scene: Film night_,
 _Profile: Work_, _Staying awake_, _Plugin Music light: on_.
 
 - **It tells what came of it,** not what was asked for: the core looks at the volume, the output in use and
@@ -983,7 +1072,9 @@ _Profile: Work_, _Staying awake_, _Plugin Music light: on_.
   When a macro does several things, a failure is not covered by what comes after it.
 - **One at a time:** a later label takes the place of the one before at once, so five steps of the volume
   are one label that counts.
-- **On top of everything,** also of an app that fills the screen, but clicks go through it.
+- **On top of everything,** also of an app that fills the screen, but clicks go through it. On Windows it goes
+  above the others each time it is shown, as a window that is [kept on top](#keeping-a-window-on-top) comes above
+  it otherwise.
 - **The hotkeys and layers go first.** A label waits behind them, and is gone when its time is over.
 - **Hotkeys, text shortcuts and `rust-via --do`** have labels. Automations have one only when they fail.
 - **On to begin with,** because it answers a key the user has just pressed, never takes the keys and
@@ -1053,11 +1144,11 @@ lighting of whatever profile is in use, until it is pressed again; `next` goes t
 Wayland leaves it to each desktop what programs may know and do. The core tries these in order
 (`platform/linux/desktop/`):
 
-| Desktop                          | Through                                                               | App in front, and its title | Focus an app and go through its windows | Move windows                                       |
-| -------------------------------- | --------------------------------------------------------------------- | --------------------------- | --------------------------------------- | -------------------------------------------------- |
-| Sway, Hyprland, labwc and others | `zwlr_foreign_toplevel_management_v1`, wlroots' protocol for taskbars | Yes                         | Yes                                     | Maximise and minimise, where the desktop allows it |
-| KDE Plasma                       | Small KWin scripts, which answer over the session bus                 | Yes                         | Yes                                     | Yes                                                |
-| GNOME                            | The extension "Focused Window D-Bus"                                  | With it                     | No                                      | No                                                 |
+| Desktop                          | Through                                                               | App in front, and its title | Focus an app and go through its windows | Move windows                                       | Keep one on top |
+| -------------------------------- | --------------------------------------------------------------------- | --------------------------- | --------------------------------------- | -------------------------------------------------- | --------------- |
+| Sway, Hyprland, labwc and others | `zwlr_foreign_toplevel_management_v1`, wlroots' protocol for taskbars | Yes                         | Yes                                     | Maximise and minimise, where the desktop allows it | No              |
+| KDE Plasma                       | Small KWin scripts, which answer over the session bus                 | Yes                         | Yes                                     | Yes                                                | Yes             |
+| GNOME                            | The extension "Focused Window D-Bus"                                  | With it                     | No                                      | No                                                 | No              |
 
 - Wayland names apps like `org.gnome.Nautilus`. The last part counts as the program's name, unless
   the desktop also tells the process.
@@ -1205,6 +1296,9 @@ that the user has not seen and agreed to:
   it opens and the text it types, in full, also those inside macros. Characters that are invisible or turn
   text around are shown by their number, as `‹202e›`. Nothing is added until _Add profile_. A macro of more
   than 20,000 characters is refused, as nobody would look through it.
+- **Every action has its risk** in one table (`RISKS` in `src/lib/profiles/doings.ts`): it runs, opens or types
+  something, listens, or does none of that. The compiler refuses one that is missing, a test compares the table with the
+  core's own list of actions, and one that is not in it counts as a command.
 - **Commands come in switched off,** unless the user ticks them. Some things count as commands that do not say so
   (`src/lib/profiles/doings.ts`), and rather too many than too few:
   - opening anything but a web page or an app that this computer lists, by its name or its program's. A path can lead
@@ -1253,6 +1347,7 @@ is only [unfinished](#unfinished-entries) is none:
 | `profile "Code": binding "F1": unknown key "nope"`                            | Remap target or macro key not recognised     |
 | `profile "Code": binding "F1": waits must be 1 to 60000 ms`                   | Macro wait out of range                      |
 | `profile "Code": binding "F1": the volume can be 0 to 100, +5, -5 or mute`    | A `volume` that means nothing                |
+| `profile "Code": binding "F1": the brightness can be 1 to 100, +10 or -10`    | A `brightness` that means nothing            |
 | `macro "Hi": there is no lighting scene called "Calm"`                        | `{do scene …}` with an unknown name          |
 | `profile "Code": "F1" has to be held for the microphone; …`                   | `talk` on a key that is tapped               |
 | `profile "Code": binding "F1": a macro cannot play another one`               | `{do play …}` in a macro                     |

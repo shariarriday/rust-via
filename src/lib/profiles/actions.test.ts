@@ -55,6 +55,7 @@ describe('hotkey actions', () => {
     expect(ACTIONS.map(({ value }) => firstValue(value, to)).filter(Boolean)).toEqual([
       'Greeting',
       '+5',
+      '+10',
       'next',
       'next',
       'left',
@@ -72,6 +73,7 @@ describe('hotkey actions', () => {
     expect(first).toEqual([
       'Greeting',
       '+5',
+      '+10',
       'next',
       'English (US)',
       'left',
@@ -84,6 +86,8 @@ describe('hotkey actions', () => {
     expect(values('language')).toEqual(['English (US)', 'Russian']);
     expect(values('window')).not.toContain('maximize');
     expect(values('window')).toContain('maximize on');
+    expect(values('window')).not.toContain('on-top');
+    expect(values('window')).toContain('on-top off');
     const profiles = [{ ...newProfile('Games') }];
     expect(firstValue('profile', { ...to, profiles }, true)).toBe('Games on');
     expect(turns('scene', 'Film night')).toBe(true);
@@ -128,6 +132,8 @@ describe('hotkey actions', () => {
     ['volume', 'app +5', 'App volume +5%'],
     ['volume', 'app mute', 'Mute the app in front'],
     ['volume', 'app mute off', 'Unmute the app in front'],
+    ['brightness', '-10', 'Screen brightness -10%'],
+    ['brightness', '40', 'Screen brightness 40%'],
     ['talk', 'push', 'Push to talk'],
     ['talk', 'mute', 'Mute while held'],
     ['output', 'next', 'Next sound output'],
@@ -136,6 +142,8 @@ describe('hotkey actions', () => {
     ['language', 'German', 'Keyboard layout German'],
     ['window', 'left', 'Left half'],
     ['window', 'maximize on', 'Maximise'],
+    ['window', 'on-top', 'Keep on top, or not'],
+    ['window', 'on-top off', 'No longer on top'],
     ['system', 'lock', 'Lock the computer'],
     ['text', 'plain', 'Paste without formatting'],
     ['text', 'words', 'Capitalise Words'],

@@ -18,7 +18,7 @@ use crate::device::{Connection, DeviceInfo, Refusal, driver_for, keymap, probe};
 use crate::engine::Engine;
 use crate::lighting::{self, Lights, StripState};
 use crate::platform::{
-    self, ANY_KEYBOARD, Layouts, Loudness, Microphone, NO_KEYBOARD, Sensors, Vitals,
+    self, ANY_KEYBOARD, Layouts, Loudness, Microphone, NO_KEYBOARD, Sensors, Shine, Vitals,
 };
 use crate::plugins::{Brief, Host};
 use crate::{lock, plugins};
@@ -70,6 +70,9 @@ pub fn all(app: &AppHandle) -> Vec<Part> {
                 false => platform::microphone().map(Some),
             });
             microphone(now, uses(app).microphone)
+        }),
+        part("Screen brightness", |app, _| {
+            brightness(platform::read_brightness(), uses(app).brightness)
         }),
         part("Clipboard", |app, _| {
             clipboard(platform::clipboard_in_reach(), uses(app).clipboard)
@@ -317,6 +320,17 @@ fn microphone(found: Result<Option<Microphone>>, needed: bool) -> Found {
             Found::works(format!("It is {muted}, and {used} program listens."))
         }
         Ok(None) => Found::missing(needed, "There is none."),
+        Err(error) => Found::missing(needed, sentence(&error)),
+    }
+}
+
+/// About the display that this app's own window is on.
+fn brightness(found: Result<Shine>, needed: bool) -> Found {
+    match found {
+        Ok(Shine { display, percent }) => Found::works(match display {
+            Some(name) => format!("\"{name}\" says that it is {percent}%."),
+            None => format!("The display says that it is {percent}%."),
+        }),
         Err(error) => Found::missing(needed, sentence(&error)),
     }
 }
@@ -639,6 +653,7 @@ mod tests {
                 sound(Ok(None), needed),
                 microphone(Err(no()), needed),
                 microphone(Ok(None), needed),
+                brightness(Err(no()), needed),
                 clipboard(Err(no()), needed),
             ] {
                 assert_eq!(state(&found), expected, "{}", found.text);
@@ -673,6 +688,13 @@ mod tests {
             "It is muted, and no program listens."
         );
         assert_eq!(text(heard(true, false)), "It is on, and a program listens.");
+        let bright = |display: Option<&str>| {
+            let (display, percent) = (display.map(str::to_owned), 40);
+            brightness(Ok(Shine { display, percent }), false)
+        };
+        assert_eq!(text(bright(None)), "The display says that it is 40%.");
+        // In quotes, so that a problem report leaves the name out.
+        assert_eq!(text(bright(Some("LG"))), "\"LG\" says that it is 40%.");
         text(clipboard(Ok(()), false));
         text(folder(Ok(())));
         text(login(Ok(true)));

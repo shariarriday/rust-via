@@ -16,6 +16,7 @@ export type Action =
   | 'run'
   | 'open'
   | 'volume'
+  | 'brightness'
   | 'output'
   | 'language'
   | 'window'

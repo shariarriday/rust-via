@@ -39,9 +39,10 @@ export const ACTIONS: readonly {
   { value: 'open', label: 'Open or focus app', placeholder: 'App, path or link, e.g. Firefox' },
   { value: 'run', label: 'Run command', placeholder: 'Command line, e.g. calc' },
   { value: 'volume', label: 'Set the volume' },
+  { value: 'brightness', label: 'Set the screen brightness' },
   { value: 'output', label: 'Switch sound output' },
   { value: 'language', label: 'Switch keyboard layout' },
-  { value: 'window', label: 'Move the window' },
+  { value: 'window', label: 'Move the window, or keep it on top' },
   { value: 'system', label: 'Lock, sleep, screen off' },
   { value: 'text', label: 'Change the selected text' },
   { value: 'toggle', label: 'Turn on or off' },
@@ -113,7 +114,13 @@ const PLACES: readonly Choice[] = [
   { value: 'maximize off', label: 'Back from maximised' },
   { value: 'minimize', label: 'Minimise' },
   { value: 'next-display', label: 'Next display' },
+  { value: 'on-top', label: 'Keep on top, or not' },
+  { value: 'on-top on', label: 'Keep on top' },
+  { value: 'on-top off', label: 'No longer on top' },
 ];
+
+/** Those that do the opposite when done again. */
+const FLIPS = ['maximize', 'on-top'];
 
 const SYSTEM: readonly Choice[] = [
   { value: 'lock', label: 'Lock the computer' },
@@ -167,7 +174,7 @@ export function choicesOf(
     case 'language':
       return [...(explicit ? [] : [NEXT]), ...to.layouts.map((name) => byName({ name }))];
     case 'window':
-      return explicit ? PLACES.filter(({ value }) => value !== 'maximize') : PLACES;
+      return explicit ? PLACES.filter(({ value }) => !FLIPS.includes(value)) : PLACES;
     case 'system':
       return SYSTEM;
     case 'text':
@@ -192,6 +199,7 @@ export function choicesOf(
  */
 export function firstValue(action: Action, to: References, explicit = false): string {
   if (action === 'volume') return '+5';
+  if (action === 'brightness') return '+10';
   const first = choicesOf(action, to, explicit)?.[0]?.value ?? '';
   return first && explicit && turns(action, first) ? `${first} on` : first;
 }
@@ -237,6 +245,8 @@ export function describeBinding({ action, value }: Binding, to: References): str
       if (!level.startsWith('mute')) return `${ofApp ? 'App volume' : 'Volume'} ${level}%`;
       return (level === 'mute off' ? 'Unmute' : 'Mute') + (ofApp ? ' the app in front' : '');
     }
+    case 'brightness':
+      return `Screen brightness ${value}%`;
     case 'output':
       return value === 'next' ? 'Next sound output' : `Sound to ${value}`;
     case 'language':

@@ -17,6 +17,7 @@ pub struct Uses {
     pub layouts: bool,
     pub sound: bool,
     pub microphone: bool,
+    pub brightness: bool,
     pub clipboard: bool,
 }
 
@@ -51,6 +52,7 @@ impl Uses {
             microphone: is_on("microphone")
                 || ready.rules.needs().microphone
                 || bindings().any(|binding| binding.action == Action::Talk),
+            brightness: false,
             clipboard: false,
         };
         steps.flatten().for_each(|step| uses.add(&step));
@@ -61,6 +63,7 @@ impl Uses {
         match step {
             Step::Act(Act::Volume(_) | Act::Output(_)) => self.sound = true,
             Step::Act(Act::AppVolume(_)) => (self.sound, self.apps) = (true, true),
+            Step::Act(Act::Brightness(_)) => self.brightness = true,
             Step::Act(Act::Language(_)) => self.layouts = true,
             Step::Act(Act::Text(change)) => {
                 self.clipboard = true;
@@ -116,6 +119,7 @@ mod tests {
             assert!(hotkey(action, value).microphone, "{action}");
         }
         assert!(hotkey("language", "next").layouts);
+        assert!(hotkey("macro", "{do brightness 40}").brightness);
         assert!(hotkey("macro", "{clipboard}").clipboard);
         let retype = hotkey("text", "retype");
         assert!(retype.clipboard && retype.layouts);

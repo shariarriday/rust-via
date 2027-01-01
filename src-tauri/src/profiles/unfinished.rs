@@ -141,19 +141,19 @@ impl<'a> Known<'a> {
             Action::Play if self.macros.get(value).is_some_and(Vec::is_empty) => {
                 lacks(true, &format!("the macro \"{value}\" is empty"))
             }
-            Action::Volume => {
-                let level = value.trim_start_matches("app").trim();
-                lacks(
-                    level.trim_matches(['+', '-', '%']).is_empty(),
-                    "say how loud",
-                )
-            }
+            Action::Volume => lacks(no_number(value.trim_start_matches("app")), "say how loud"),
+            Action::Brightness => lacks(no_number(value), "say how bright"),
             // What they name may be gone.
             Action::Play | Action::Profile | Action::Scene => refused(),
             _ if is_blank => refused(),
             _ => Ok(()),
         }
     }
+}
+
+/// Whether the user has only said which way, as in `+`.
+fn no_number(value: &str) -> bool {
+    value.trim().trim_matches(['+', '-', '%']).trim().is_empty()
 }
 
 impl Config {
@@ -408,12 +408,16 @@ mod tests {
         for level in ["", "+", "-", "app ", "app +"] {
             assert_eq!(lacks("volume", level), "say how loud");
         }
+        for level in ["", "+", "- %"] {
+            assert_eq!(lacks("brightness", level), "say how bright");
+        }
         for (action, value) in [
             ("nothing", ""),
             ("overlay", ""),
             ("macro", " "),
             ("play", "Wrong"),
             ("volume", "app +5"),
+            ("brightness", "-10"),
             ("profile", "none"),
         ] {
             assert_eq!(of_binding("F1", action, value), None, "{action}");

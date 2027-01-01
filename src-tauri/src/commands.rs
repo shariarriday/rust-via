@@ -528,6 +528,7 @@ pub fn came_of(app: &AppHandle, act: &Act) -> anyhow::Result<Option<Now>> {
             let now = platform::app_loudness(&front)?;
             Some(Now::App(front, now))
         }
+        Act::Brightness(_) => platform::brightness_now().map(Now::Brightness),
         Act::Output(_) => {
             thread::sleep(OUTPUT_SETTLES);
             let mut outputs = platform::sound_outputs()?.into_iter();
@@ -546,6 +547,7 @@ pub fn came_of(app: &AppHandle, act: &Act) -> anyhow::Result<Option<Now>> {
             let plugin = plugins.find(|plugin| plugin.manifest.id == *id);
             plugin.map(|plugin| Now::Plugin(plugin.manifest.name, plugin.enabled))
         }
+        Act::OnTop(_) => platform::kept_on_top().map(Now::OnTop),
         Act::Scene(_) => Some(Now::Scene(lock(&engine()).scene().map(str::to_owned))),
         Act::Profile(_) => Some(Now::Profile(lock(&engine()).pinned().map(str::to_owned))),
         Act::Language(_) => layout_in_use()?,

@@ -9,9 +9,10 @@
     value: string;
     /** Leaves out what depends on how things are. */
     explicit?: boolean;
+    title?: string;
   }
 
-  let { value = $bindable(), explicit = false }: Props = $props();
+  let { value = $bindable(), explicit = false, title }: Props = $props();
   const [ofApp, level] = $derived(splitVolume(value));
   const mutes = $derived(level.startsWith('mute'));
   const kind = $derived(mutes ? level : /^[+-]/.test(level) ? level[0]! : '=');
@@ -34,6 +35,7 @@
   </select>
   <select
     aria-label="Action value"
+    {title}
     value={kind}
     onchange={(event) => set(ofApp, event.currentTarget.value, amount)}
   >

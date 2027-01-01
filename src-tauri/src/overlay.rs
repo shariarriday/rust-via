@@ -11,7 +11,7 @@ use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, WebviewUrl, WebviewWi
 use tauri::{LogicalSize, WebviewWindowBuilder};
 
 use crate::label::Label;
-use crate::lock;
+use crate::{lock, platform};
 
 pub const LABEL: &str = "overlay";
 const PAGE: &str = "overlay.html";
@@ -106,6 +106,9 @@ fn show(app: &AppHandle, view: Option<&View>) -> Result<()> {
     let window = window.map_or_else(|| build(app), Ok)?;
     place(app, &window)?;
     window.show()?;
+    // A window that the user keeps on top may have come above it since, and showing it again
+    // does not change that.
+    platform::bring_up(&window)?;
     // Not sooner: on Linux there is no window to set this for before it shows.
     window.set_ignore_cursor_events(true)?;
     Ok(())
@@ -137,10 +140,15 @@ fn place(app: &AppHandle, window: &WebviewWindow) -> Result<()> {
     let size = SIZE.to_physical::<f64>(display.scale_factor());
     let (corner, whole) = (display.position(), display.size());
     let (width, height) = (f64::from(whole.width), f64::from(whole.height));
-    window.set_position(PhysicalPosition::new(
+    let place = PhysicalPosition::new(
         f64::from(corner.x) + (width - size.width) / 2.0,
         f64::from(corner.y) + height * (1.0 - BELOW) - size.height,
-    ))?;
+    )
+    .cast::<i32>();
+    // Moving it draws it anew, which could flicker while a label counts.
+    if window.outer_position().ok() != Some(place) {
+        window.set_position(place)?;
+    }
     Ok(())
 }
 

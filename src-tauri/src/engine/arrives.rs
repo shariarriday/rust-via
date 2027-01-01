@@ -8,6 +8,8 @@ use crate::actions::Action;
 use crate::last_word::Stroke;
 use crate::profiles::{Binding, Config, Profile, When};
 use crate::snippets::Snippet;
+use crate::talk::Talk;
+use crate::text::Change;
 
 const MODIFIERS: [(Mods, &str); 4] = [
     (Mods::CTRL, "Ctrl+"),
@@ -1018,6 +1020,144 @@ fn a_microphone_key_works_again_after_a_release_nobody_saw() {
     desk.play("F1 F13-");
     assert_eq!(desk.engine.microphone.held(), None);
     assert!(!desk.todo.is_empty() && desk.is_clean());
+}
+
+impl Desk {
+    /// How often the worker, which keeps up, is asked for something while these are played.
+    fn asks(&mut self, keys: &str) -> usize {
+        let mut asked = 0;
+        for word in keys.split_whitespace() {
+            self.play(word);
+            asked += self.asked();
+        }
+        asked
+    }
+
+    /// The same for what it has not done yet. Then that is done.
+    fn asked(&mut self) -> usize {
+        let todo = mem::take(&mut self.todo);
+        let is_act = |step: &&Step| matches!(step, Step::Act(_));
+        todo.iter().filter(is_act).count()
+    }
+}
+
+#[test]
+fn louder_goes_on_while_its_key_is_held() {
+    let louder = |trigger, when| (trigger, when, Action::Volume, "+5");
+    let mut desk = Desk::new(&[
+        louder("F5", PRESS),
+        ("F6", PRESS, Action::Volume, "app -5"),
+        ("F7", PRESS, Action::Volume, "mute"),
+        ("F8", PRESS, Action::Volume, "app 40"),
+        ("F9", PRESS, Action::Window, "next-display"),
+        louder("Ctrl+F5", PRESS),
+        louder("CAPS", When::Hold),
+        louder("F10", When::Tap),
+        louder("F11", When::Double),
+        louder("SPC+J", PRESS),
+    ]);
+    for (keys, times) in [
+        ("F5 100 F5", 2),
+        ("F5+ 500 F5+ 30 F5+ 30 F5+ F5-", 4),
+        ("F6+ 500 F6+ F6-", 2),
+        // Nothing else does.
+        ("F7+ 500 F7+ F7-", 1),
+        ("F8+ 500 F8+ F8-", 1),
+        ("F9+ 500 F9+ F9-", 1),
+        // Another key ends it, also when it is let go again.
+        ("F5+ 500 F5+ X+ 30 F5+ X- F5+ F5-", 2),
+        ("F5+ 500 F5+ LSFT+ F5+ LSFT- F5-", 2),
+        ("F5+ 500 F5+ F6+ 500 F6+ F6- F5-", 4),
+        // Without Ctrl it is still the key that is held.
+        ("LCTL+ F5+ 500 F5+ LCTL- F5+ F5-", 3),
+        ("CAPS+ 100 CAPS-", 0),
+        ("CAPS+ 100 CAPS+ 100 CAPS+ 30 CAPS+ CAPS-", 3),
+        ("F10+ 100 F10- 300", 1),
+        ("F11 100 F11+ 500 F11+ 30 F11+ F11-", 3),
+        ("F11+ 500 F11+ F11-", 0),
+        ("SPC+ 250 J+ 500 J+ SPC- J+ J-", 3),
+    ] {
+        assert_eq!(desk.asks(keys), times, "{keys}");
+        assert!(desk.is_clean(), "{keys}");
+    }
+}
+
+#[test]
+fn louder_ends_with_what_it_was_meant_for() {
+    type Happens<'a> = &'a dyn Fn(&mut Desk);
+    let louder_through = |happens: Happens| {
+        let mut config = config(&[("F5", PRESS, Action::Volume, "app +5")]);
+        config.profiles.push(Profile {
+            name: "Game".into(),
+            apps: vec!["game".into()],
+            ..Profile::default()
+        });
+        let mut desk = Desk::with(&config);
+        desk.engine.set_app(Some("firefox".into()));
+        assert_eq!(desk.asks("F5+ 500 F5+"), 2);
+        happens(&mut desk);
+        let more = desk.asks("F5+ 30 F5+ F5-");
+        assert!(desk.is_clean());
+        more
+    };
+    let nothing_new = |desk: &mut Desk| {
+        desk.engine.set_app(Some("firefox".into()));
+        desk.engine.set_words(None);
+        desk.engine.set_resting(false);
+        desk.engine.pin(None);
+    };
+    assert_eq!(louder_through(&nothing_new), 2);
+
+    let ends: [(&str, Happens); 7] = [
+        ("a call", &|desk| desk.engine.set_app(Some("zoom".into()))),
+        ("no app", &|desk| desk.engine.set_app(None)),
+        ("this window", &|desk| desk.engine.set_resting(true)),
+        ("a title", &|desk| {
+            desk.engine.set_words(Some("mail".into()))
+        }),
+        ("a profile", &|desk| desk.engine.pin(Some("Game".into()))),
+        ("saving", &|desk| {
+            let edited = Config::default().compile().unwrap();
+            desk.engine.set_profiles(edited);
+        }),
+        // Unplugged, locked, or an administrator's window in front.
+        ("out of sight", &|desk| desk.engine.stop_talking()),
+    ];
+    for (what, happens) in ends {
+        assert_eq!(louder_through(happens), 0, "{what}");
+    }
+}
+
+#[test]
+fn louder_never_piles_up() {
+    let bindings = [
+        ("F5", PRESS, Action::Volume, "+5"),
+        ("Ctrl+F5", PRESS, Action::Volume, "+5"),
+        ("Ctrl+M", PRESS, Action::Macro, "a{100}b"),
+    ];
+    let mut desk = Desk::new(&bindings);
+    desk.play("F5+ 500 F5+ 30 F5+ 30 F5+");
+    assert_eq!(desk.asked(), 1, "the sound system is slow");
+    desk.play("F5+ 30 F5+");
+    assert_eq!(desk.asked(), 1, "it has answered");
+    desk.play("30 F5+ F5-");
+    assert_eq!(desk.asked(), 1);
+
+    // Behind a macro that still plays, for which Ctrl was let go.
+    let lctrl = Key::parse("LCTL").unwrap();
+    desk.play("LCTL+ M F5+ 500 F5+ 30 F5+");
+    assert!(!desk.down.contains(&lctrl));
+    assert_eq!(desk.asked(), 1);
+    assert_eq!(desk.asks("F5+"), 1);
+    assert!(desk.down.contains(&lctrl), "it is back");
+    assert_eq!(desk.asks("F5- LCTL-"), 0);
+    assert!(desk.is_clean());
+
+    let mut paused = config(&bindings);
+    paused.paused = true;
+    assert_eq!(desk.asks("F5+ 500 F5+"), 2);
+    desk.engine.set_profiles(paused.compile().unwrap());
+    assert_eq!(desk.asks("F5+ F5-"), 0);
 }
 
 /// Numbers that look random, the same each time.

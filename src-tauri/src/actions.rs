@@ -27,7 +27,10 @@ pub enum Action {
     Output,
     /// Has the app in front use another keyboard layout: its name, or `next`.
     Language,
-    /// Moves the window in front (`value` is a place in `PLACES`).
+    /// Makes the display with the window in front brighter or darker: `40`, `+10` or `-10`.
+    Brightness,
+    /// Moves the window in front (`value` is a place in `PLACES`), or with `on-top` keeps it
+    /// above all others.
     Window,
     /// `lock`, `sleep` or `screen-off`.
     System,
@@ -72,9 +75,12 @@ pub enum Act {
     Volume(Volume),
     /// The same for the app in front.
     AppVolume(Volume),
+    Brightness(Brightness),
     Output(String),
     Language(String),
     Window(Move),
+    /// Keeps the window in front above all others.
+    OnTop(Turn),
     System(Power),
     Text(Change),
     Toggle(Switch, Turn),
@@ -112,6 +118,10 @@ impl Act {
                     None => Self::Volume(volume),
                 }
             }
+            Action::Brightness => Self::Brightness(
+                Brightness::parse(value)
+                    .ok_or_else(|| anyhow!("the brightness can be 1 to 100, +10 or -10"))?,
+            ),
             Action::Output => {
                 ensure!(!value.is_empty(), "choose where sound should play");
                 Self::Output(value.into())
@@ -124,9 +134,13 @@ impl Act {
                 Power::parse(value)
                     .ok_or_else(|| anyhow!("the computer can lock, sleep or screen-off"))?,
             ),
-            Action::Window => Self::Window(
-                Move::parse(value).ok_or_else(|| anyhow!("cannot move a window to \"{value}\""))?,
-            ),
+            Action::Window => match Turn::split(value) {
+                ("on-top", turn) => Self::OnTop(turn),
+                _ => Self::Window(
+                    Move::parse(value)
+                        .ok_or_else(|| anyhow!("cannot move a window to \"{value}\""))?,
+                ),
+            },
             Action::Text => Self::Text(
                 Change::parse(value).ok_or_else(|| anyhow!("cannot change text to \"{value}\""))?,
             ),
@@ -157,6 +171,14 @@ impl Act {
         }
     }
 
+    /// Whether it goes on while its key is held.
+    pub fn goes_on(&self) -> bool {
+        matches!(
+            self,
+            Self::Volume(Volume::By(_)) | Self::AppVolume(Volume::By(_))
+        )
+    }
+
     /// Whether doing it again undoes it, so it needs somebody who sees how it is now.
     pub fn flips(&self) -> bool {
         matches!(
@@ -165,6 +187,7 @@ impl Act {
                 | Self::Volume(Volume::Mute(Turn::Flip))
                 | Self::AppVolume(Volume::Mute(Turn::Flip))
                 | Self::Window(Move::Maximize(Turn::Flip))
+                | Self::OnTop(Turn::Flip)
                 | Self::Profile(Wish::One(_, Turn::Flip))
                 | Self::Scene(Wish::One(_, Turn::Flip))
         )
@@ -294,15 +317,47 @@ pub enum Volume {
 
 impl Volume {
     fn parse(text: &str) -> Option<Self> {
-        let text = text.trim_end_matches('%').trim_end();
         if let ("mute", turn) = Turn::split(text) {
             return Some(Self::Mute(turn));
         }
-        let number: i8 = text.parse().ok().filter(|n| (-100..=100).contains(n))?;
-        Some(match text.starts_with(['+', '-']) {
-            true => Self::By(number),
-            false => Self::To(number as u8),
+        Some(match level(text)? {
+            (number, true) => Self::By(number),
+            (number, false) => Self::To(number as u8),
         })
+    }
+}
+
+/// A number up to 100, such as `30` or `-5%`, and whether it is to be added.
+fn level(text: &str) -> Option<(i8, bool)> {
+    let text = text.trim_end_matches('%').trim_end();
+    let number = text.parse().ok().filter(|n| (-100..=100).contains(n))?;
+    Some((number, text.starts_with(['+', '-'])))
+}
+
+/// How bright to make a display, in percent. Never 0: some are black then, and nobody sees how
+/// to undo it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Brightness {
+    To(u8),
+    By(i8),
+}
+
+impl Brightness {
+    fn parse(text: &str) -> Option<Self> {
+        match level(text)? {
+            (number, true) => Some(Self::By(number)),
+            (0, false) => None,
+            (number, false) => Some(Self::To(number as u8)),
+        }
+    }
+
+    /// What becomes of it.
+    pub fn after(self, now: u8) -> u8 {
+        let next = match self {
+            Self::To(percent) => i16::from(percent),
+            Self::By(percent) => i16::from(now) + i16::from(percent),
+        };
+        next.clamp(1, 100) as u8
     }
 }
 
@@ -426,6 +481,22 @@ mod tests {
     }
 
     #[test]
+    fn makes_a_display_brighter_but_never_black() {
+        let parse = |value| Act::parse(Action::Brightness, value, &Names::default());
+        let is = |value, act| assert_eq!(parse(value).unwrap(), Some(Act::Brightness(act)));
+        is("40", Brightness::To(40));
+        is("+10", Brightness::By(10));
+        is("-10 %", Brightness::By(-10));
+        for wrong in ["", "0", "0%", "101", "mute", "app 40", "bright"] {
+            assert!(parse(wrong).is_err(), "{wrong}");
+        }
+        assert_eq!(Brightness::By(10).after(95), 100);
+        assert_eq!(Brightness::By(-10).after(10), 1);
+        assert_eq!(Brightness::To(40).after(0), 40);
+        assert!(!Act::Brightness(Brightness::By(10)).goes_on());
+    }
+
+    #[test]
     fn explains_values_it_cannot_use() {
         let names = Names::default();
         let parse = |action, value| Act::parse(action, value, &names);
@@ -453,6 +524,21 @@ mod tests {
             "there is no lighting scene called \"Calm on\""
         );
         assert_eq!(parse(Action::Remap, "ESC").unwrap(), None);
+    }
+
+    #[test]
+    fn keeps_a_window_on_top_or_moves_it() {
+        let parse = |value| Act::parse(Action::Window, value, &Names::default());
+        let is = |value, act| assert_eq!(parse(value).unwrap(), Some(act), "{value}");
+        is("on-top", Act::OnTop(Turn::Flip));
+        is("on-top on", Act::OnTop(Turn::On));
+        is("on-top off", Act::OnTop(Turn::Off));
+        is("top", Act::Window(Move::To([0, 0, 2, 1])));
+        is("maximize off", Act::Window(Move::Maximize(Turn::Off)));
+        assert!(parse("on").is_err() && parse("left on").is_err());
+        // Another app comes to the front with some, but not with this.
+        let switches = |value| parse(value).unwrap().unwrap().switches_apps();
+        assert!(switches("minimize") && !switches("on-top"));
     }
 
     #[test]
@@ -495,6 +581,8 @@ mod tests {
             (Action::Volume, "mute", true),
             (Action::Volume, "mute off", false),
             (Action::Window, "maximize", true),
+            (Action::Window, "on-top", true),
+            (Action::Window, "on-top off", false),
             (Action::Window, "maximize on", false),
             (Action::Window, "left", false),
         ] {

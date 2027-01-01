@@ -67,39 +67,84 @@ function keysIn(typed: string): { presses: number; writes: boolean } {
   return { presses, writes: written !== '' };
 }
 
-/** Whether it turns on a plugin that is a program of its own, which starts then. */
-const startsPlugin = ({ action, value }: Asked, { plugins }: Pick<References, 'plugins'>) =>
-  action === 'toggle' &&
-  plugins.some(({ id, program }) => program && splitTurn(value, [])[0] === `plugin:${id}`);
+/** The worst that can come of an action somebody else has chosen. */
+type Risk =
+  /** It runs a command, or may do so. */
+  | 'runs'
+  /** Others may hear the user. */
+  | 'listens'
+  /** Something comes to the front that could take what is typed next for a command. */
+  | 'opens'
+  /** It types, which is a command in some places. */
+  | 'writes'
+  | 'none';
+
+type Known = Pick<References, 'macros' | 'plugins' | 'apps'>;
+
+function riskOfOpening(place: string, { apps }: Known): Risk {
+  return WEB_PAGE.test(place) || isListed(apps?.all ?? [], place) ? 'opens' : 'runs';
+}
+
+function riskOfTurning(value: string, { plugins }: Known): Risk {
+  const [what, turn] = splitTurn(value, []);
+  // One that is a program of its own starts then.
+  if (plugins.some(({ id, program }) => program && what === `plugin:${id}`)) return 'runs';
+  return what === 'microphone' && turn !== ' off' ? 'listens' : 'none';
+}
+
+/**
+ * What can come of each action. Every one has to be here, or it would come in switched on
+ * with somebody else's profile before anybody has thought about it.
+ */
+export const RISKS: Readonly<Record<Action, Risk | ((value: string, to: Known) => Risk)>> = {
+  remap: 'none',
+  // What a macro does and types is looked at by itself.
+  macro: 'none',
+  play: 'none',
+  open: riskOfOpening,
+  run: 'runs',
+  volume: 'none',
+  // The core never makes a display black.
+  brightness: 'none',
+  output: 'none',
+  language: 'none',
+  window: 'none',
+  system: 'none',
+  // It pastes, also what was on the clipboard.
+  text: 'writes',
+  toggle: riskOfTurning,
+  talk: (value) => (value === 'push' ? 'listens' : 'none'),
+  profile: 'none',
+  scene: 'none',
+  overlay: 'none',
+  nothing: 'none',
+};
+
+function risksOf(binding: Binding, to: Known): Risk[] {
+  return actsOf(binding, to.macros).map(({ action, value }) => {
+    // A macro may name one that is not known here.
+    const risk = Object.hasOwn(RISKS, action) ? RISKS[action] : 'runs';
+    return typeof risk === 'string' ? risk : risk(value, to);
+  });
+}
 
 /** Whether a hotkey turns the microphone on, so that others may hear the user. */
-export function listens(binding: Binding, { macros }: Pick<References, 'macros'>): boolean {
-  return actsOf(binding, macros).some(
-    ({ action, value }) =>
-      (action === 'talk' && value === 'push') ||
-      (action === 'toggle' && ['microphone', 'microphone on'].includes(value)),
-  );
-}
+export const listens = (binding: Binding, to: Known): boolean =>
+  risksOf(binding, to).includes('listens');
 
 /**
  * Whether a hotkey could run a command: it says so, opens what is neither an app in the list
  * nor a web page, or presses keys in what it has opened. A name that is not in the list can be
  * any program, such as `logoff`. Shortcuts open things too: Win+R, a name and Enter are a command.
  */
-export function canRun(
-  binding: Binding,
-  to: Pick<References, 'macros' | 'plugins' | 'apps'>,
-): boolean {
-  const { macros } = to;
-  const isKnown = (place: string) => WEB_PAGE.test(place) || isListed(to.apps?.all ?? [], place);
-  const acts = actsOf(binding, macros);
-  const opened = acts.filter(({ action }) => action === 'open');
-  if (acts.some((act) => act.action === 'run' || startsPlugin(act, to))) return true;
-  if (opened.some(({ value }) => !isKnown(value))) return true;
-  const typed = keysIn(typedIn(macroText(binding, macros) ?? ''));
+export function canRun(binding: Binding, to: Known): boolean {
+  const risks = risksOf(binding, to);
+  if (risks.includes('runs')) return true;
+  const typed = keysIn(typedIn(macroText(binding, to.macros) ?? ''));
   const { presses } = typed;
-  // Changing text pastes it, or what was on the clipboard.
-  const writes = typed.writes || acts.some(({ action }) => action === 'text');
+  const writes = typed.writes || risks.includes('writes');
   // One press can be many keys, `{C,A,L,C,ENT}`.
-  return presses > 1 || (presses > 0 && writes) || (opened.length > 0 && (presses > 0 || writes));
+  return (
+    presses > 1 || (presses > 0 && writes) || (risks.includes('opens') && (presses > 0 || writes))
+  );
 }

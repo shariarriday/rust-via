@@ -1,18 +1,18 @@
 //! X11, through the hints every window manager follows (EWMH).
 
-use std::iter;
+use std::{iter, process};
 
 use anyhow::{Context, Result, ensure};
 use x11rb::connection::Connection as _;
 use x11rb::protocol::xproto::{AtomEnum, ClientMessageEvent, ConnectionExt, EventMask, Window};
 use x11rb::rust_connection::RustConnection;
 
-use super::{Desktop, file_of};
+use super::{Desktop, Output, file_of};
 use crate::actions::{Move, Turn};
 use crate::platform::apps::{Program, file_name};
 use crate::platform::linux::screen::x11::monitors;
 use crate::platform::round::{Go, Windows};
-use crate::platform::{Area, Title, destination};
+use crate::platform::{Area, NO_WINDOW, NOT_OWN_WINDOW, Title, destination, soon};
 
 x11rb::atom_manager! {
     Atoms: AtomsCookie {
@@ -20,7 +20,9 @@ x11rb::atom_manager! {
         _NET_CLIENT_LIST_STACKING,
         _NET_WM_NAME,
         _NET_WM_PID,
+        _NET_SUPPORTED,
         _NET_WM_STATE,
+        _NET_WM_STATE_ABOVE,
         _NET_WM_STATE_MAXIMIZED_HORZ,
         _NET_WM_STATE_MAXIMIZED_VERT,
         _NET_MOVERESIZE_WINDOW,
@@ -28,6 +30,9 @@ x11rb::atom_manager! {
         _NET_FRAME_EXTENTS,
         _GTK_FRAME_EXTENTS,
         _NET_WM_STATE_SKIP_TASKBAR,
+        _NET_WM_WINDOW_TYPE,
+        _NET_WM_WINDOW_TYPE_DESKTOP,
+        _NET_WM_WINDOW_TYPE_DOCK,
         WM_CHANGE_STATE,
     }
 }
@@ -90,6 +95,24 @@ impl X11 {
     fn owner(&self, window: Window) -> Option<Window> {
         let owner = self.numbers(window, AtomEnum::WM_TRANSIENT_FOR.into());
         owner.first().copied().filter(|&owner| owner != window)
+    }
+
+    /// All windows, the last one on top.
+    fn every(&self) -> Vec<Window> {
+        self.numbers(self.root, self.atoms._NET_CLIENT_LIST_STACKING)
+    }
+
+    /// The window in front, or the one that belongs to it when that is a dialogue.
+    fn main_in_front(&self, every: &[Window]) -> Option<Window> {
+        /// Dialogues can have dialogues, but should not go round in circles.
+        const DEEPEST: usize = 8;
+        let owner = |&window: &Window| self.owner(window).filter(|owner| every.contains(owner));
+        iter::successors(self.active(), owner).take(DEEPEST).last()
+    }
+
+    fn is_on_top(&self, window: Window) -> bool {
+        let state = self.numbers(window, self.atoms._NET_WM_STATE);
+        state.contains(&self.atoms._NET_WM_STATE_ABOVE)
     }
 
     fn minimize(&self, window: Window) -> Result<()> {
@@ -189,9 +212,7 @@ impl Desktop for X11 {
     }
 
     fn windows(&mut self, app: &Program) -> Result<Windows> {
-        /// Dialogues can have dialogues, but should not go round in circles.
-        const DEEPEST: usize = 8;
-        let every = self.numbers(self.root, self.atoms._NET_CLIENT_LIST_STACKING);
+        let every = self.every();
         // Some windows belong to one that nobody sees.
         let owner = |&window: &Window| self.owner(window).filter(|owner| every.contains(owner));
         let is_listed = |&window: &Window| {
@@ -204,7 +225,7 @@ impl Desktop for X11 {
         let all: Vec<Window> = all
             .filter(|window| owner(window).is_none() && is_listed(window))
             .collect();
-        let front = iter::successors(self.active(), owner).take(DEEPEST).last();
+        let front = self.main_in_front(&every);
         Ok(Windows {
             front: front.filter(|front| all.contains(front)).map(u64::from),
             all: all.into_iter().map(u64::from).collect(),
@@ -222,8 +243,48 @@ impl Desktop for X11 {
         }
     }
 
+    fn keep_on_top(&mut self, turn: Turn) -> Result<bool> {
+        let atoms = &self.atoms;
+        let window = self.main_in_front(&self.every()).context(NO_WINDOW)?;
+        let kind = self.numbers(window, atoms._NET_WM_WINDOW_TYPE);
+        let no_window = [
+            atoms._NET_WM_WINDOW_TYPE_DESKTOP,
+            atoms._NET_WM_WINDOW_TYPE_DOCK,
+        ];
+        ensure!(!no_window.iter().any(|no| kind.contains(no)), NO_WINDOW);
+        let process = self.numbers(window, atoms._NET_WM_PID);
+        ensure!(process.first() != Some(&process::id()), NOT_OWN_WINDOW);
+        let supported = self.numbers(self.root, atoms._NET_SUPPORTED);
+        ensure!(
+            supported.contains(&atoms._NET_WM_STATE_ABOVE),
+            "this window manager does not keep windows on top"
+        );
+        let on = turn.after(self.is_on_top(window));
+        let state = atoms._NET_WM_STATE_ABOVE;
+        self.ask(
+            window,
+            atoms._NET_WM_STATE,
+            [on.into(), state, 0, FROM_USER, 0],
+        )?;
+        ensure!(
+            soon(|| self.is_on_top(window) == on),
+            "the window manager did not do that to this window"
+        );
+        Ok(on)
+    }
+
+    fn output(&mut self) -> Option<Output> {
+        let window = self.area(self.active()?).ok()?;
+        let all = monitors(&self.connection, self.root).ok()?.into_iter();
+        let (display, _) = all.max_by_key(|(_, area)| area.overlap(window))?;
+        Some(Output {
+            connector: display.name,
+            model: String::new(),
+        })
+    }
+
     fn place(&mut self, to: Move) -> Result<()> {
-        let window = self.active().context("no window is in front")?;
+        let window = self.active().context(NO_WINDOW)?;
         match to {
             Move::Minimize => return self.minimize(window),
             Move::Maximize(turn) => {

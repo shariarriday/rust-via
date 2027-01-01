@@ -69,7 +69,7 @@ pub fn loudness() -> Result<Loudness> {
     // SAFETY: plain COM calls.
     unsafe {
         Ok(Loudness {
-            percent: (output.GetMasterVolumeLevelScalar()? * 100.0).round() as u8,
+            percent: (output.GetMasterVolumeLevelScalar()? * 100.0).round() as u16,
             muted: output.GetMute()?.as_bool(),
         })
     }
@@ -136,7 +136,7 @@ fn stream(
         Ok(Stream {
             programs: program.into_iter().collect(),
             now: Loudness {
-                percent: (volume.GetMasterVolume()? * 100.0).round() as u8,
+                percent: (volume.GetMasterVolume()? * 100.0).round() as u16,
                 muted: volume.GetMute()?.as_bool(),
             },
             volume,

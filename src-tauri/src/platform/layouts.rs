@@ -1,19 +1,12 @@
 //! Keyboard layouts: those the user has set up, the one in use, and what their keys write.
 
 use std::collections::BTreeMap;
-use std::thread;
-use std::time::Duration;
 
 use anyhow::{Context as _, Result};
 
-use super::{layouts, use_layout};
+use super::{layouts, soon, use_layout};
 use crate::actions;
 use crate::keys::{self, Key};
-
-/// How long an app or a desktop may take to change to another layout, and how often to
-/// look whether it has.
-const SWITCHES: Duration = Duration::from_millis(400);
-const LOOK: Duration = Duration::from_millis(10);
 
 /// A layout the user has set up.
 #[derive(Debug, Clone, PartialEq)]
@@ -61,13 +54,7 @@ pub(super) fn switch_layout(wanted: &str) -> Result<()> {
 
 /// Waits for a layout to come into use. `false` when it does not.
 pub(super) fn comes(wanted: &Layout, now: impl Fn() -> Option<u64>) -> bool {
-    (0..SWITCHES.as_millis() / LOOK.as_millis()).any(|_| {
-        let is_there = now() == Some(wanted.id);
-        if !is_there {
-            thread::sleep(LOOK);
-        }
-        is_there
-    })
+    soon(|| now() == Some(wanted.id))
 }
 
 /// Whether the keys of a Windows language usually go to an input method, which puts

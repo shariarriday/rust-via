@@ -94,15 +94,18 @@ The status table below is the source of truth for what is done.
 | 64  | Trying hotkeys in the app's own window                                        | Done. See [profiles.md](profiles.md#trying-hotkeys). Not tried live.                                                                                                                                                         |
 | 65  | Hotkeys as lines that unfold, and ready-made ones to start with               | Done. See [profiles.md](profiles.md#hotkeys-tab). Not tried with a screen reader.                                                                                                                                            |
 | 66  | Keeping unfinished entries without blocking the rest                          | Done. See [profiles.md](profiles.md#unfinished-entries).                                                                                                                                                                     |
+| 67  | Louder and quieter for as long as the key is held                             | Done. See [profiles.md](profiles.md#louder-and-quieter-while-the-key-is-held). Tried with a real sound server on Linux, not on Windows.                                                                                      |
+| 68  | Keeping a window on top                                                       | Done. See [profiles.md](profiles.md#keeping-a-window-on-top). Tried on X11 and KDE; on Windows not yet.                                                                                                                      |
+| 69  | The brightness of a display                                                   | Done. See [profiles.md](profiles.md#the-brightness-of-a-display). Not tried with a real display.                                                                                                                             |
 
 ### Verified so far
 
 All of this runs in Docker and on CI:
 
-- 836 UI unit and component tests, at about 95% statement coverage;
-- 37 Playwright end-to-end tests;
+- 845 UI unit and component tests, at about 95% statement coverage;
+- 38 Playwright end-to-end tests;
 - a standalone C test for the optional firmware extension;
-- 462 Rust unit tests;
+- 479 Rust unit tests;
 - clippy with warnings as errors for Linux and Windows;
 - Linux deb and rpm packages build.
 

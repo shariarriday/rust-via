@@ -3,6 +3,7 @@
 use std::{mem, ptr};
 
 use anyhow::{Result, bail, ensure};
+use tauri::WebviewWindow;
 use windows_sys::Win32::Foundation::{CloseHandle, HWND, LPARAM, RECT};
 use windows_sys::Win32::Graphics::Dwm::{
     DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS, DwmGetWindowAttribute,
@@ -19,19 +20,20 @@ use windows_sys::Win32::UI::Shell::ShellExecuteW;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     EnumWindows, FindWindowExW, GA_ROOTOWNER, GW_OWNER, GWL_EXSTYLE, GetAncestor, GetClassNameW,
     GetForegroundWindow, GetShellWindow, GetWindow, GetWindowLongW, GetWindowRect,
-    GetWindowTextLengthW, GetWindowTextW, GetWindowThreadProcessId, IsIconic, IsWindowVisible,
-    IsZoomed, SW_MAXIMIZE, SW_MINIMIZE, SW_RESTORE, SW_SHOWNORMAL, SWP_NOACTIVATE, SWP_NOZORDER,
-    SetForegroundWindow, SetWindowPos, ShowWindow, WS_EX_TOOLWINDOW,
+    GetWindowTextLengthW, GetWindowTextW, GetWindowThreadProcessId, HWND_NOTOPMOST, HWND_TOPMOST,
+    IsIconic, IsWindowVisible, IsZoomed, SW_MAXIMIZE, SW_MINIMIZE, SW_RESTORE, SW_SHOWNORMAL,
+    SWP_ASYNCWINDOWPOS, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SetForegroundWindow,
+    SetWindowPos, ShowWindow, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
 };
 use windows_sys::w;
 
 use super::{Output, screens};
-use crate::actions::Move;
+use crate::actions::{Move, Turn};
 use crate::platform::apps::{Program, file_name};
 use crate::platform::round::{Go, Windows};
 use crate::platform::start_menu::started;
 use crate::platform::store_apps::{self, Owned};
-use crate::platform::{Area, Title, destination};
+use crate::platform::{Area, NO_WINDOW, NOT_OWN_WINDOW, Title, destination};
 
 pub struct Foreground;
 
@@ -285,7 +287,7 @@ pub fn place_window(to: Move) -> Result<()> {
     // SAFETY: plain calls; they do nothing to a window that is gone.
     unsafe {
         let window = GetForegroundWindow();
-        ensure!(!window.is_null(), "no window is in front");
+        ensure!(!window.is_null(), NO_WINDOW);
         let maximized = IsZoomed(window) != 0;
         match to {
             Move::Minimize => _ = ShowWindow(window, SW_MINIMIZE),
@@ -303,6 +305,59 @@ pub fn place_window(to: Move) -> Result<()> {
         }
     }
     Ok(())
+}
+
+/// Keeps the window in front above all others, or lets go of it. Tells which it is then.
+pub fn keep_on_top(turn: Turn) -> Result<bool> {
+    let window = window_in_front()?;
+    // SAFETY: a plain query.
+    let is_on_top = || unsafe { GetWindowLongW(window, GWL_EXSTYLE) as u32 & WS_EX_TOPMOST != 0 };
+    let on = turn.after(is_on_top());
+    let place = if on { HWND_TOPMOST } else { HWND_NOTOPMOST };
+    let flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE;
+    // SAFETY: a plain call; it fails for a window that is gone.
+    unsafe { SetWindowPos(window, place, 0, 0, 0, 0, flags) };
+    if is_on_top() != on {
+        ensure!(
+            !front_is_out_of_reach(),
+            "Windows does not let others do that to the window of an app that runs as administrator"
+        );
+        bail!("Windows did not do that to this window");
+    }
+    Ok(on)
+}
+
+/// Puts a window of this app above all others, also above those that stay on top. It is not
+/// drawn anew for that, so nothing flickers.
+pub fn bring_up(window: &WebviewWindow) -> Result<()> {
+    let window = window.hwnd()?.0;
+    let flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS;
+    // SAFETY: a plain call; it fails for a window that is gone.
+    unsafe { SetWindowPos(window, HWND_TOPMOST, 0, 0, 0, 0, flags) };
+    Ok(())
+}
+
+/// The window the user works in. A dialogue stands for the one it belongs to.
+fn window_in_front() -> Result<HWND> {
+    let mut process = 0;
+    // SAFETY: plain queries.
+    let (window, own) = unsafe {
+        let front = GetForegroundWindow();
+        let owner = GetAncestor(front, GA_ROOTOWNER);
+        // Some programs have an owner that nobody sees.
+        let window = if IsWindowVisible(owner) != 0 {
+            owner
+        } else {
+            front
+        };
+        // The desktop and the taskbar can be in front, too.
+        let is_one = GetWindowTextLengthW(window) > 0 && window != GetShellWindow();
+        ensure!(is_one, NO_WINDOW);
+        GetWindowThreadProcessId(window, &mut process);
+        (window, process == GetCurrentProcessId())
+    };
+    ensure!(!own, NOT_OWN_WINDOW);
+    Ok(window)
 }
 
 fn move_window(window: HWND, to: Move) -> Result<()> {

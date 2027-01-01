@@ -103,23 +103,24 @@ Each key binding has a trigger, a way to press it, and an action. A trigger is a
 modifiers `Ctrl`, `Shift`, `Alt` and `Win`. One ordinary key can join them: `CAPS+T`, `SPACE+J`. It acts when _pressed_, or only when _tapped_, _held_ or
 _double-tapped_: Caps Lock can be Esc when tapped and Ctrl when held. The actions are:
 
-| Action                  | Value                                                                                                                            | Example             |
-| ----------------------- | -------------------------------------------------------------------------------------------------------------------------------- | ------------------- |
-| Act as key              | A key name                                                                                                                       | `ESC`               |
-| Type macro              | Text and keys, in the same syntax as keyboard macros                                                                             | `Hi{KC_ENT}`        |
-| Run command             | A command line (run by `cmd` on Windows, `sh` on Linux)                                                                          | `calc`              |
-| Play computer macro     | One of the macros in the **Hotkeys** tab                                                                                         | `Greeting`          |
-| Open or focus app       | An app by its name, a program or a link: brings its window to the front, or starts it; pressed again, goes on to its next window | `Word`              |
-| Set the volume          | Louder, quieter, an exact value, or mute                                                                                         | `Louder by 5%`      |
-| Switch sound output     | A device, or the next one. Calls keep theirs                                                                                     | `Headset`           |
-| Switch the layout       | One of your keyboard layouts, or the next one                                                                                    | `Greek`             |
-| Lock, sleep, screen off | One of them                                                                                                                      | `Lock the computer` |
-| Move the window         | A half or quarter of the display, maximise, minimise, next display                                                               | `Left half`         |
-| Turn on or off          | Every light, the microphone, staying awake, or a plugin                                                                          | `All lights`        |
-| Stay with a profile     | A profile to keep, whatever app is in front; press again to let go                                                               | `Games`             |
-| Show a lighting scene   | A saved look, or the next one; press again to end it                                                                             | `Film night`        |
-| Show my hotkeys         | Shows them on the screen for as long as the key is held                                                                          |                     |
-| Do nothing              | Keeps the key from every app                                                                                                     |                     |
+| Action                             | Value                                                                                                                            | Example             |
+| ---------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- | ------------------- |
+| Act as key                         | A key name                                                                                                                       | `ESC`               |
+| Type macro                         | Text and keys, in the same syntax as keyboard macros                                                                             | `Hi{KC_ENT}`        |
+| Run command                        | A command line (run by `cmd` on Windows, `sh` on Linux)                                                                          | `calc`              |
+| Play computer macro                | One of the macros in the **Hotkeys** tab                                                                                         | `Greeting`          |
+| Open or focus app                  | An app by its name, a program or a link: brings its window to the front, or starts it; pressed again, goes on to its next window | `Word`              |
+| Set the volume                     | Louder, quieter, an exact value, or mute. Louder and quieter go on while the key is held                                         | `Louder by 5%`      |
+| Set the screen brightness          | Brighter, darker or an exact value, for the display you work on                                                                  | `Darker by 10%`     |
+| Switch sound output                | A device, or the next one. Calls keep theirs                                                                                     | `Headset`           |
+| Switch the layout                  | One of your keyboard layouts, or the next one                                                                                    | `Greek`             |
+| Lock, sleep, screen off            | One of them                                                                                                                      | `Lock the computer` |
+| Move the window, or keep it on top | A half or quarter of the display, maximise, minimise, next display, above all others                                             | `Left half`         |
+| Turn on or off                     | Every light, the microphone, staying awake, or a plugin                                                                          | `All lights`        |
+| Stay with a profile                | A profile to keep, whatever app is in front; press again to let go                                                               | `Games`             |
+| Show a lighting scene              | A saved look, or the next one; press again to end it                                                                             | `Film night`        |
+| Show my hotkeys                    | Shows them on the screen for as long as the key is held                                                                          |                     |
+| Do nothing                         | Keeps the key from every app                                                                                                     |                     |
 
 Macro syntax: plain text is typed, `{KC_ENT}` taps a key, `{KC_LCTL,KC_C}` presses a chord,
 `{+KC_LSFT}` and `{-KC_LSFT}` hold and release a key, and `{250}` waits 250 ms. `{date}`, `{time}`
@@ -174,7 +175,9 @@ settings. Before restoring, it lists the programs that the hotkeys in the file c
   text as a US layout would.
 - **Wayland:** which app is in front is known on KDE Plasma, Sway, Hyprland and others like them. GNOME
   needs the extension "Focused Window D-Bus"; without it only the Default profile applies. Moving
-  windows works on X11 and KDE; elsewhere hotkeys can only maximise and minimise.
+  windows and keeping one on top work on X11 and KDE; elsewhere hotkeys can only maximise and minimise.
+- **Screen brightness:** laptops, and monitors that take it over their cable, if that is turned on in their menu. On
+  Linux, monitors need KDE Plasma 6.2 or later.
 - **Keys:** Pause, LNG1 and LNG2 cannot be bound yet.
 - **Screen colour:** the whole keyboard shows one colour. On Wayland
   your desktop asks once which screen to share, and it needs GStreamer (`gstreamer1.0-tools` and

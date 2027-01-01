@@ -4,9 +4,11 @@
 //!   `can_watch_keys`, for whether it does and could; `untypable`, for what it cannot type;
 //!   and the `Clipboard`, with all its `Contents`, and whether it is `clipboard_in_reach`;
 //! - windows: `Foreground`, `app_in_front`, `raise`, and `can_raise` where that does
-//!   anything; `start` and `place_window`;
+//!   anything; `start`, `place_window` and `keep_on_top`, and `bring_up`
+//!   for one of this app;
 //! - apps: `listed_apps`, and `launch`, which takes their `Start`;
-//! - the screen: `monitors` and `Capture`;
+//! - the screen: `monitors`, `Capture`, and for its brightness `display_in_front` and
+//!   `panel_of`;
 //! - sound: `Recording`, `set_volume`, `loudness`, `VolumeWatcher`, `sound_outputs`,
 //!   `use_sound_output`, and `streams` for what each program plays;
 //! - the microphone: `microphone`, `turn_microphone`, and for a certain one
@@ -27,7 +29,7 @@ use std::time::{Duration, Instant};
 use anyhow::{Context as _, Error, Result, anyhow, ensure};
 use serde::Serialize;
 
-use crate::actions::{self, Act, Move, Part};
+use crate::actions::{self, Act, Move, Part, Turn};
 use crate::engine::Step;
 use crate::lock;
 use crate::macros::Fill;
@@ -57,6 +59,8 @@ use app_sound::program_behind;
 pub use app_sound::{app_loudness, set_app_volume};
 mod audio;
 pub use audio::Audio;
+mod brightness;
+pub use brightness::{Shine, brightness_now, change_brightness, read_brightness};
 
 #[cfg(any(windows, test))]
 mod hardware_monitor;
@@ -96,6 +100,30 @@ pub fn typed() -> Option<bool> {
 
 fn note_typed(taken: Option<bool>) {
     *lock(&TYPED) = taken;
+}
+
+static ON_TOP: Mutex<Option<bool>> = Mutex::new(None);
+
+/// Whether the window that was last to be kept above the others is; `None` while none was.
+pub fn kept_on_top() -> Option<bool> {
+    *lock(&ON_TOP)
+}
+
+/// This app's own window is in the way of what the user does elsewhere.
+const NOT_OWN_WINDOW: &str = "rust-via does not keep its own window on top";
+const NO_WINDOW: &str = "no window is in front";
+
+/// Waits for an app or the desktop to do what it was asked. `false` when it does not.
+fn soon(is_done: impl Fn() -> bool) -> bool {
+    const PATIENCE: Duration = Duration::from_millis(400);
+    const LOOK: Duration = Duration::from_millis(10);
+    (0..PATIENCE.as_millis() / LOOK.as_millis()).any(|_| {
+        let done = is_done();
+        if !done {
+            thread::sleep(LOOK);
+        }
+        done
+    })
 }
 
 /// A display the keyboard's colour can follow.
@@ -161,7 +189,8 @@ pub struct SoundOutput {
 /// How loud the computer is.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Loudness {
-    pub percent: u8,
+    /// Linux goes beyond 100.
+    pub percent: u16,
     pub muted: bool,
 }
 
@@ -346,20 +375,29 @@ fn dispatch(steps: Vec<Step>, output: &mut Output, later: &Sender<Task>) {
 }
 
 /// Does something to the computer. Returns acts that are about this app. `report`
-/// hears about a command that turns out not to work.
+/// hears about what turns out later not to work: a command, or a display.
 pub fn act(act: Act, report: impl FnOnce(&Error) + Send + 'static) -> Result<Option<Act>> {
     match act {
         Act::Run(command) => run(command, report)?,
         Act::Open(app) => opening::open(&app, &Opener { by_key: false })?,
         Act::OpenNext(app) => opening::open(&app, &Opener { by_key: true })?,
         Act::Volume(volume) => set_volume(volume)?,
+        Act::Brightness(change) => change_brightness(change, report),
         Act::Output(name) => switch_sound_output(&name)?,
         Act::Language(name) => switch_layout(&name)?,
         Act::Window(to) => place_window(to)?,
+        Act::OnTop(turn) => keep_on_top_now(turn)?,
         Act::System(what) => power(what)?,
         act => return Ok(Some(act)),
     }
     Ok(None)
+}
+
+/// Keeps the window in front above the others, or no longer, and notes which it is now.
+fn keep_on_top_now(turn: Turn) -> Result<()> {
+    let is_on_top = keep_on_top(turn)?;
+    *lock(&ON_TOP) = Some(is_on_top);
+    Ok(())
 }
 
 /// Plays sound through the device with this name, or through the `next` one.
@@ -496,7 +534,6 @@ mod tests {
     use std::sync::mpsc;
 
     use super::*;
-    use crate::actions::Turn;
 
     #[test]
     fn hears_about_commands_that_do_not_work() {

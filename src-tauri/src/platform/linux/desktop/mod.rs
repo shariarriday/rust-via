@@ -13,9 +13,10 @@ use std::env;
 use std::path::Path;
 
 use anyhow::{Context, Result, bail};
+use tauri::WebviewWindow;
 
 use super::on_wayland;
-use crate::actions::Move;
+use crate::actions::{Move, Turn};
 use crate::platform::apps::{Program, file_name};
 use crate::platform::opening::missing;
 use crate::platform::round::{Go, Windows};
@@ -37,10 +38,39 @@ trait Desktop {
     fn go(&mut self, _to: Go) -> Result<()> {
         bail!("this desktop does not let programs choose the window in front")
     }
+    /// The display that the window in front is on; `None` where the desktop does not tell.
+    fn output(&mut self) -> Option<Output> {
+        None
+    }
     /// Moves the window in front.
     fn place(&mut self, _to: Move) -> Result<()> {
         bail!("this desktop does not let programs move windows")
     }
+    /// Keeps the window in front above all others, or lets go of it. Tells which it is then.
+    fn keep_on_top(&mut self, _turn: Turn) -> Result<bool> {
+        bail!("this desktop does not let programs keep a window on top")
+    }
+}
+
+/// A display, as the desktop knows it.
+#[derive(Debug, PartialEq)]
+pub struct Output {
+    /// Where it is plugged in, such as `DP-1`.
+    pub connector: String,
+    /// Empty where nobody tells, or where another display is of the same.
+    pub model: String,
+}
+
+impl Output {
+    pub fn is_built_in(&self) -> bool {
+        is_built_in(&self.connector)
+    }
+}
+
+/// Whether a display that is connected there is that of a laptop.
+pub(super) fn is_built_in(connector: &str) -> bool {
+    let kinds = ["eDP", "LVDS", "DSI"];
+    kinds.iter().any(|kind| connector.starts_with(kind))
 }
 
 fn connect() -> Result<Box<dyn Desktop>> {
@@ -141,8 +171,22 @@ pub fn raise(app: &Program, choose: impl FnOnce(&Windows) -> Option<Go>) -> Resu
     Ok(true)
 }
 
+/// Only Windows needs this: a window manager puts a window on top as it appears.
+pub fn bring_up(_: &WebviewWindow) -> Result<()> {
+    Ok(())
+}
+
+/// The display that the window in front is on, if the desktop tells.
+pub(super) fn output_in_front() -> Option<Output> {
+    connect().ok()?.output()
+}
+
 pub fn place_window(to: Move) -> Result<()> {
     connect()?.place(to)
+}
+
+pub fn keep_on_top(turn: Turn) -> Result<bool> {
+    connect()?.keep_on_top(turn)
 }
 
 /// Starts a program by its name or path, or opens a link.
@@ -169,6 +213,20 @@ mod tests {
         for name in ["No such app", "/no/such/app"] {
             let error = start(name).unwrap_err().to_string();
             assert_eq!(error, "there is no such program");
+        }
+    }
+
+    #[test]
+    #[ignore = "needs a desktop with a window in front that it can keep on top; run it by hand with --ignored"]
+    fn keeps_a_window_on_top() {
+        for (turn, on) in [
+            (Turn::On, true),
+            (Turn::On, true),
+            (Turn::Flip, false),
+            (Turn::Flip, true),
+            (Turn::Off, false),
+        ] {
+            assert_eq!(keep_on_top(turn).unwrap(), on, "{turn:?}");
         }
     }
 

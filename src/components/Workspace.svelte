@@ -97,10 +97,8 @@
     ].filter((tab) => tab.visible) as { id: TabId; label: string }[],
   );
 
-  const unsaved = (tab: TabId) => {
-    if (tab === 'macros') return controller.macroDraft !== null;
-    return (tab === 'hotkeys' || tab === 'profiles') && (profiles?.unsaved[tab] ?? false);
-  };
+  /** Everything else saves itself. */
+  const unsaved = (tab: TabId) => tab === 'macros' && controller.macroDraft !== null;
 
   // Kept while the keyboard is away, so its tab is back when the keyboard is.
   let active = $state<TabId>('keymap');
@@ -118,6 +116,11 @@
   function showEntry(one: Entry) {
     open('hotkeys');
     entry = one;
+  }
+
+  function showProfile(profile: Profile) {
+    if (profiles) profiles.selected = profiles.profiles.indexOf(profile);
+    void goTo('profiles');
   }
 
   /** Goes to another tab from a button in this one. */
@@ -202,11 +205,11 @@
       store={profiles}
       {plugins}
       {toasts}
-      {confirm}
       {app}
       {controller}
       bind:only={hotkeysOf}
       {entry}
+      onprofile={showProfile}
     />
   {:else if current === 'profiles' && profiles}
     <ProfilesTab
@@ -214,7 +217,6 @@
       store={profiles}
       {plugins}
       {toasts}
-      {confirm}
       onhotkeys={(profile) => goTo('hotkeys', profile)}
       onentry={showEntry}
       onlivelights={() => goTo('plugins')}

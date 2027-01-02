@@ -77,10 +77,14 @@ pub struct Engine {
 
 impl Engine {
     pub fn set_profiles(&mut self, profiles: Compiled) {
+        // The hotkey may be gone, or do something else now. It goes on while others are edited.
+        let same =
+            |key| self.profiles.on_key(&self.front, key) == profiles.on_key(&self.front, key);
+        if !self.goes_on.key().is_some_and(same) {
+            self.goes_on.end();
+        }
         self.profiles = profiles;
         self.last_word.need(self.profiles.retype());
-        // The hotkey may be gone, or do something else now.
-        self.goes_on.end();
         if self.profiles.paused {
             self.stop_talking();
         }

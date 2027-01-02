@@ -208,8 +208,9 @@ describe('SettingsTab', () => {
     expect(device.keymap[0]?.[0]?.[0]).toBe(0x29);
   });
 
-  it('leaves unsaved edits of profiles alone when a backup holds only a keyboard', async () => {
-    const { controller, profiles, messages } = await desktop();
+  it('keeps edits of profiles when a backup holds only a keyboard', async () => {
+    const { controller, native, profiles, messages } = await desktop();
+    profiles.hold();
     profiles.profiles[0]!.name = 'Edited';
     await fireEvent.change(screen.getByLabelText('Restore backup file'), {
       target: { files: [new File([JSON.stringify(controller.exportBackup())], 'backup.json')] },
@@ -218,6 +219,9 @@ describe('SettingsTab', () => {
     await fireEvent.click(within(dialog).getByRole('button', { name: 'Restore' }));
     await waitFor(() => expect(messages()).toContain('Backup restored.'));
     expect(profiles.profiles[0]?.name).toBe('Edited');
+    // The copy of how it was has the last one, too.
+    const was = { profiles: { profiles: [{ name: 'Edited' }] } };
+    expect(native.history[0]).toMatchObject({ cause: 'restore', setup: { desktop: was } });
   });
 
   it('says when a copy cannot have the lighting', async () => {

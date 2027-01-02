@@ -78,13 +78,12 @@ test('tells how it starts and quits', async ({ page }) => {
   const app = page.getByRole('region', { name: 'App', exact: true });
   await expect(app).toContainText('Version 1.2.3');
 
-  // Quitting would lose an edit, so it asks.
+  // Quitting loses nothing, so it does not ask.
   await page.getByRole('tab', { name: 'Hotkeys' }).click();
   await page.getByRole('button', { name: 'Add hotkey' }).click();
-  await expect(page.getByRole('tab', { name: 'Hotkeys (unsaved changes)' })).toBeVisible();
   await page.getByRole('tab', { name: 'Settings' }).click();
   await app.getByRole('button', { name: 'Quit' }).click();
-  await expect(page.getByRole('dialog')).toContainText('Quit without saving?');
+  await expect(page.getByRole('dialog')).toHaveCount(0);
   await page.reload();
   await expect(page.getByRole('tablist')).toBeVisible();
   await expect(welcome).toHaveCount(0);
@@ -189,7 +188,7 @@ test('tries hotkeys out in a box, and nowhere else in the window', async ({ page
 
   await page.keyboard.press('F8');
   await page.getByRole('button', { name: 'Add hotkey' }).click();
-  await expect(card).toContainText('Not saved yet: F8, one without keys, A.');
+  await expect(page.getByText('F8 works now.')).toBeVisible();
 });
 
 test('gives a key a hold action and saves it', async ({ page }) => {
@@ -202,22 +201,18 @@ test('gives a key a hold action and saves it', async ({ page }) => {
   // Before there is an app to open, the keys are known to be taken. Only the new one says so.
   await expect(page.getByText('Q is already used: Open firefox')).toBeVisible();
   await expect(page.getByText(/^Not finished: say what it does\. Q is already used/)).toBeVisible();
-  await expect(page.getByText(/is wrong|are wrong/)).toHaveCount(0);
   await page.getByLabel('How it is pressed').first().selectOption('tap');
   await page.getByLabel('How it is pressed').last().selectOption('hold');
   await expect(page.getByText('Q is already used')).toHaveCount(0);
   await page.getByLabel('Action', { exact: true }).last().selectOption('overlay');
-  await expect(page.getByText(/unfinished:/)).toHaveCount(0);
+  await expect(page.getByText(/^Not active/)).toHaveCount(0);
   await page.getByLabel('How it is pressed').last().selectOption('tap');
-  await expect(page.getByText('Used twice in this profile')).toHaveCount(2);
+  const taken = page.getByText('Not active: Q is already used, tapped: Open firefox.');
+  await expect(taken).toHaveCount(1);
   await page.getByLabel('How it is pressed').last().selectOption('hold');
-  await expect(page.getByText('Used twice in this profile')).toHaveCount(0);
-  await page.getByRole('button', { name: 'Save changes' }).click();
-  await expect(page.getByText('Changes saved.')).toBeVisible();
-  const saved = await page.evaluate(
-    () => (window as unknown as { saved: (typeof ANSWERS.get_profiles)[] }).saved,
-  );
-  expect(saved[0]?.profiles[0]?.bindings.at(-1)).toEqual({
+  await expect(taken).toHaveCount(0);
+  const saved = await savedLast(page);
+  expect(saved.profiles[0]?.bindings.at(-1)).toEqual({
     trigger: 'Q',
     action: 'overlay',
     value: '',
@@ -252,12 +247,8 @@ test('changes the selected text with a key and in a macro', async ({ page }) => 
   await expect(offered.filter({ hasText: 'Change the selected text' })).toHaveCount(0);
   await automations.getByRole('button', { name: /^Remove/ }).click();
 
-  await page.getByRole('button', { name: 'Save changes' }).click();
-  await expect(page.getByText('Changes saved.')).toBeVisible();
-  const saved = await page.evaluate(
-    () => (window as unknown as { saved: (typeof ANSWERS.get_profiles)[] }).saved,
-  );
-  expect(saved[0]?.profiles[0]?.bindings.at(-1)).toEqual({
+  const saved = await savedLast(page);
+  expect(saved.profiles[0]?.bindings.at(-1)).toEqual({
     trigger: 'Ctrl+Alt+U',
     action: 'text',
     value: 'upper',
@@ -347,8 +338,6 @@ test('sends a window to a third, or on with each press', async ({ page }) => {
   await expect(places.filter({ hasText: 'half, third' })).toHaveCount(0);
   await automations.getByRole('button', { name: /^Remove/ }).click();
 
-  await page.getByRole('button', { name: 'Save changes' }).click();
-  await expect(page.getByText('Changes saved.')).toBeVisible();
   const saved = await savedLast(page);
   const values = saved.profiles[0]?.bindings.slice(-3).map(({ value }) => value);
   expect(values).toEqual(['middle-third', 'left-cycle', 'middle']);
@@ -380,12 +369,8 @@ test('makes an automation that plays a macro with actions', async ({ page }) => 
   await automations.getByLabel('Action', { exact: true }).selectOption('play');
   await expect(automations.getByLabel('Action value')).toHaveValue('Macro 1');
   await expect(library).toContainText('Played by 1 automation');
-  await page.getByRole('button', { name: 'Save changes' }).click();
-  await expect(page.getByText('Changes saved.')).toBeVisible();
-  const saved = await page.evaluate(
-    () => (window as unknown as { saved: { rules: unknown[] }[] }).saved,
-  );
-  expect(saved[0]?.rules).toEqual([
+  const saved = await savedLast(page);
+  expect(saved.rules).toEqual([
     {
       trigger: { on: 'time', at: '17:45', days: ['mon', 'tue', 'wed', 'thu', 'fri', 'sat'] },
       action: 'play',
@@ -482,10 +467,163 @@ function fresh() {
   return config;
 }
 
-const savedLast = (page: Page) =>
-  page.evaluate(() =>
+/** What the core was sent last, once whatever is being typed is left. */
+async function savedLast(page: Page) {
+  await page.getByRole('tab', { selected: true }).focus();
+  await expect(page.getByText('Saved.', { exact: true })).toBeVisible();
+  return page.evaluate(() =>
     (window as unknown as { saved: (typeof ANSWERS.get_profiles)[] }).saved.at(-1)!,
   );
+}
+
+test('makes a hotkey without a button to save it', async ({ page }) => {
+  await withCore(page);
+  await page.goto('/');
+  await page.getByRole('tab', { name: 'Hotkeys' }).click();
+  await expect(page.getByRole('button', { name: /save|revert/i })).toHaveCount(0);
+  await page.getByRole('button', { name: 'Add hotkey' }).click();
+  await page.getByRole('button', { name: 'Record key without keys' }).click();
+  await page.keyboard.press('Control+F9');
+  await page.getByLabel('Action', { exact: true }).selectOption('run');
+  await page.getByLabel('Action value').pressSequentially('format c:');
+  await expect(page.getByText('Saves when you leave this entry.')).toBeVisible();
+  const saved = () =>
+    page.evaluate(() =>
+      (window as unknown as { saved: (typeof ANSWERS.get_profiles)[] }).saved.map(({ profiles }) =>
+        profiles[0]!.bindings.at(-1)!,
+      ),
+    );
+  // So far there is only an empty one: half a command must not run.
+  expect((await saved()).every(({ trigger, value }) => !trigger && !value)).toBe(true);
+  await page.getByLabel('Action value').press('Tab');
+  await page.getByRole('button', { name: /^Ctrl\+F9 Run/ }).click();
+  await expect(page.getByText('Saved.', { exact: true })).toBeVisible();
+  expect((await saved()).at(-1)).toMatchObject({ trigger: 'Ctrl+F9', value: 'format c:' });
+
+  // It can be tried at once, and a window that loses the focus is as good as leaving the field.
+  await expect(page.getByText('Ctrl+F9 works now.')).toBeVisible();
+  await page.getByRole('button', { name: 'Try it' }).click();
+  await expect(page.getByLabel('Box to try hotkeys in')).toBeFocused();
+  await page.getByRole('button', { name: /^Ctrl\+F9 Run/ }).click();
+  await page.getByLabel('Action value').fill('calc');
+  await page.evaluate(() => window.dispatchEvent(new Event('blur')));
+  await expect.poll(async () => (await saved()).at(-1)?.value).toBe('calc');
+});
+
+test('does not run half an automation while another window is in front', async ({ page }) => {
+  await withCore(page);
+  await page.goto('/');
+  await page.getByRole('tab', { name: 'Hotkeys' }).click();
+  const automations = page.getByRole('region', { name: 'Automations' });
+  await automations.getByRole('button', { name: 'New automation' }).click();
+  await automations.getByLabel('When').selectOption('appFront');
+  await automations.getByLabel('App', { exact: true }).fill('chrome.exe');
+  await automations.getByLabel('Action', { exact: true }).selectOption('run');
+  const command = automations.getByLabel('Action value');
+  await command.fill('del C:\\tem');
+  const values = () =>
+    page.evaluate(() =>
+      (window as unknown as { saved: (typeof ANSWERS.get_profiles)[] }).saved.map(
+        ({ rules }) => (rules as { value: string }[])[0]?.value,
+      ),
+    );
+  // A click beside the fields does not leave the entry, and nor does a look at another window.
+  await automations.getByText('then', { exact: true }).click();
+  await page.evaluate(() => window.dispatchEvent(new Event('blur')));
+  await expect(page.getByText('Saves when you leave this entry.')).toBeVisible();
+  expect(await values()).not.toContain('del C:\\tem');
+  await command.fill('del C:\\temp\\old.txt');
+  await page.getByRole('tab', { name: 'Hotkeys' }).focus();
+  await expect(page.getByText('Saved.', { exact: true })).toBeVisible();
+  expect((await values()).at(-1)).toBe('del C:\\temp\\old.txt');
+  expect(await values()).not.toContain('del C:\\tem');
+});
+
+test('has a deleted profile back', async ({ page }) => {
+  await withCore(page);
+  await page.goto('/');
+  await page.getByRole('tab', { name: 'Profiles' }).click();
+  const list = page.getByRole('navigation', { name: 'Profiles' });
+  const names = async () => (await savedLast(page)).profiles.map(({ name }) => name);
+  await page.getByRole('button', { name: '+ Code.exe' }).click();
+  await page.getByLabel("Only this profile's hotkeys").check();
+  expect(await names()).toEqual(['Default', 'Code']);
+  await page.getByRole('button', { name: 'Delete profile' }).click();
+  await expect(page.getByLabel('Name')).toHaveValue('Default');
+  expect(await names()).toEqual(['Default']);
+
+  const message = page.getByRole('status').filter({ hasText: 'Deleted the profile “Code”.' });
+  await message.getByRole('button', { name: 'Undo' }).click();
+  await expect(message).toHaveCount(0);
+  await expect(page.getByLabel('Name')).toHaveValue('Code');
+  await expect(list.getByRole('button', { name: /^Code/ })).toBeFocused();
+  await expect(page.getByLabel("Only this profile's hotkeys")).toBeChecked();
+  expect(await names()).toEqual(['Default', 'Code']);
+
+  // Also from another tab, and with the keys, step by step.
+  await page.keyboard.press('Control+y');
+  await expect(list.getByRole('button', { name: /^Code/ })).toHaveCount(0);
+  await page.getByRole('tab', { name: 'Hotkeys' }).click();
+  await page.keyboard.press('Control+z');
+  await expect(page.getByText('Undone in the Profiles tab.')).toBeVisible();
+  await page.getByRole('tab', { name: 'Profiles' }).click();
+  await expect(list.getByRole('button', { name: /^Code/ })).toBeVisible();
+});
+
+test('has the first of two hotkeys on one key go on working', async ({ page }) => {
+  await withCore(page);
+  await page.goto('/');
+  await page.getByRole('tab', { name: 'Hotkeys' }).click();
+  await page.getByRole('button', { name: 'Add hotkey' }).click();
+  await page.getByLabel('Key or shortcut').fill('Q');
+  await page.getByLabel('Action value').fill('Word');
+  const { bindings } = (await savedLast(page)).profiles[0]!;
+  expect(bindings.filter(({ trigger }) => trigger === 'Q')).toHaveLength(2);
+  const line = (name: RegExp) => page.getByRole('button', { name });
+  await expect(line(/^Q Open Word/)).toHaveAccessibleDescription(
+    'Not active: Q is already used: Open firefox.',
+  );
+  await expect(line(/^Q Open firefox/)).toHaveAccessibleDescription('');
+  await expect(page.getByText('Not active: 1 hotkey.')).toBeVisible();
+  await expect(page.getByText('Q works now.')).toHaveCount(0);
+
+  // Without the first one the other has its turn, and with it again it waits again.
+  await line(/^Q Open firefox/).click();
+  await page.getByRole('button', { name: 'Remove key Q', exact: true }).first().click();
+  await expect(line(/^Q Open Word/)).toHaveAccessibleDescription('');
+  await page.getByRole('button', { name: 'Undo' }).first().click();
+  await expect(line(/^Q Open Word/)).toHaveAccessibleDescription(/^Not active/);
+  await expect(line(/^Q Open firefox/)).toHaveAccessibleDescription('');
+
+  await page.getByRole('button', { name: 'Show what is not active' }).click();
+  await page.getByLabel('Key or shortcut').fill('F8');
+  await page.getByRole('tab', { name: 'Hotkeys' }).focus();
+  await expect(page.getByText('F8 works now.')).toBeVisible();
+  await expect(page.getByText(/^Not active/)).toHaveCount(0);
+});
+
+test('asks before quitting only when something could not be saved', async ({ page }) => {
+  await withCore(page);
+  await page.goto('/');
+  await page.getByRole('tab', { name: 'Profiles' }).click();
+  await page.evaluate(() =>
+    Object.assign((window as never)['answers'], { cannot_save: 'the disk is full' }),
+  );
+  await page.getByLabel('Name').fill('Mine');
+  await page.getByRole('tab', { name: 'Settings' }).click();
+  await expect(page.getByRole('alert')).toContainText('the disk is full');
+  await page.getByRole('button', { name: 'Quit', exact: true }).click();
+  const question = page.getByRole('dialog');
+  await expect(question).toContainText('could not be saved: the disk is full');
+  await question.getByRole('button', { name: 'Cancel' }).click();
+
+  await page.getByRole('tab', { name: 'Profiles' }).click();
+  await expect(page.getByText('Could not save: the disk is full')).toBeVisible();
+  await page.evaluate(() => Object.assign((window as never)['answers'], { cannot_save: null }));
+  await page.getByLabel('Match the screen').check();
+  const [profile] = (await savedLast(page)).profiles;
+  expect(profile).toMatchObject({ name: 'Mine', matchScreen: true });
+});
 
 test('makes the first hotkeys in a minute, and tries them out', async ({ page }) => {
   await withCore(page, { get_profiles: fresh() });
@@ -499,14 +637,13 @@ test('makes the first hotkeys in a minute, and tries them out', async ({ page })
 
   await hotkeys.getByRole('button', { name: 'A key for the microphone' }).click();
   await expect(hotkeys.getByLabel('Key or shortcut')).toBeFocused();
-  await expect(page.getByText('1 unfinished: kept, but does nothing yet.')).toBeVisible();
+  await expect(page.getByText('Not active: 1 hotkey.')).toBeVisible();
   await page.keyboard.type('F9');
-  await expect(page.getByText(/unfinished/)).toHaveCount(0);
+  await expect(page.getByText(/^Not active/)).toHaveCount(0);
 
-  // By the keyboard alone, the message is the next stop after the button.
-  await page.getByRole('button', { name: 'Save changes' }).focus();
-  await page.keyboard.press('Enter');
-  await expect(page.getByText('Changes saved.')).toBeVisible();
+  // By the keyboard alone, the message is the next stop after the line below. There is one only.
+  await page.getByRole('button', { name: 'Undo' }).focus();
+  await expect(page.getByText('F9 works now.')).toBeVisible();
   await page.keyboard.press('Tab');
   await expect(page.getByRole('button', { name: 'Try it' })).toBeFocused();
   await page.keyboard.press('Enter');
@@ -518,6 +655,10 @@ test('makes the first hotkeys in a minute, and tries them out', async ({ page })
     ['CAPS', 'LCTL', 'hold'],
     ['F9', 'microphone', 'press'],
   ]);
+  // Whoever wants one of these may want more, until the tab is opened the next time.
+  await expect(hotkeys.getByRole('button', { name: 'A key for an app' })).toBeVisible();
+  await page.getByRole('tab', { name: 'Profiles' }).click();
+  await page.getByRole('tab', { name: 'Hotkeys' }).click();
   await expect(hotkeys.getByRole('button', { name: 'A key for an app' })).toHaveCount(0);
 
   // From now on, there are links to the rest of the tab.
@@ -527,7 +668,7 @@ test('makes the first hotkeys in a minute, and tries them out', async ({ page })
   await expect(heading).toBeFocused();
 });
 
-test('saves what is finished, and keeps the rest with the reason beside it', async ({ page }) => {
+test('saves what works, and keeps the rest with the reason beside it', async ({ page }) => {
   await withCore(page);
   // As with text of twice the size in a small window.
   await page.setViewportSize({ width: 340, height: 700 });
@@ -538,16 +679,12 @@ test('saves what is finished, and keeps the rest with the reason beside it', asy
   await hotkeys.getByRole('button', { name: /^F13 Volume/ }).click();
   const keys = hotkeys.getByLabel('Key or shortcut');
   await keys.first().fill('Ctrl+nope');
-  await expect(
-    hotkeys.getByText('Cannot be saved: unknown key "nope" in "Ctrl+nope".'),
-  ).toBeVisible();
-  await page.getByRole('button', { name: 'Save changes' }).click();
-  await expect(page.getByText('Could not save: unknown key "nope" in "Ctrl+nope"')).toBeVisible();
+  await expect(hotkeys.getByText('Not active: unknown key "nope" in "Ctrl+nope".')).toBeVisible();
+  expect((await savedLast(page)).profiles[0]?.bindings.at(-2)?.trigger).toBe('Ctrl+nope');
+  await expect(page.getByText('Not active: 2 hotkeys.')).toBeVisible();
 
   await keys.first().fill('F14');
-  await page.getByRole('button', { name: 'Save changes' }).click();
-  await expect(page.getByText('Changes saved.')).toBeVisible();
-  await expect(page.getByText('1 unfinished: kept, but does nothing yet.')).toBeVisible();
+  await expect(page.getByText('Not active: 1 hotkey.')).toBeVisible();
   const width = () => page.evaluate(() => document.documentElement.scrollWidth);
   expect(await width()).toBeLessThanOrEqual(340);
 
@@ -561,15 +698,14 @@ test('saves what is finished, and keeps the rest with the reason beside it', asy
   await expect(later.getByText('Not finished: it has no keys yet.', { exact: true })).toBeVisible();
   const field = later.getByLabel('Key or shortcut');
   await expect(field).toHaveCount(0);
-  await later.getByRole('button', { name: 'Show what is unfinished' }).click();
+  await later.getByRole('button', { name: 'Show what is not active' }).click();
   await expect(field).toBeFocused();
   await expect(field).toBeInViewport();
   await field.fill('F15');
   await later.getByLabel('Action value').fill('Word');
   await expect(later.getByRole('button', { name: 'F15 Open Word' })).toBeVisible();
-  await later.getByRole('button', { name: 'Save changes' }).click();
-  await expect(later.getByText('Changes saved.')).toBeVisible();
-  await expect(later.getByText(/unfinished/)).toHaveCount(0);
+  expect((await savedLast(later)).profiles[0]?.bindings.at(-1)).toMatchObject({ value: 'Word' });
+  await expect(later.getByText(/^Not active/)).toHaveCount(0);
 });
 
 test('sets up a call: push to talk, the volume of the app and an automation', async ({ page }) => {
@@ -596,17 +732,13 @@ test('sets up a call: push to talk, the volume of the app and an automation', as
   await expect(action.getByRole('option', { name: 'Microphone while held' })).toHaveCount(0);
   await action.selectOption('toggle');
   await automations.getByLabel('Action value').selectOption('Stay awake');
-  await page.getByRole('button', { name: 'Save changes' }).click();
-  await expect(page.getByText('Changes saved.')).toBeVisible();
-  const saved = await page.evaluate(
-    () => (window as unknown as { saved: (typeof ANSWERS.get_profiles)[] }).saved,
-  );
+  const saved = await savedLast(page);
   const common = { when: 'press', enabled: true };
-  expect(saved[0]?.profiles[0]?.bindings.slice(-2)).toEqual([
+  expect(saved.profiles[0]?.bindings.slice(-2)).toEqual([
     { trigger: 'F14', action: 'talk', value: 'push', ...common },
     { trigger: 'F15', action: 'volume', value: 'app 40', ...common },
   ]);
-  expect(saved[0]?.rules).toEqual([
+  expect(saved.rules).toEqual([
     { trigger: { on: 'callBegan' }, action: 'toggle', value: 'awake on', enabled: true },
   ]);
 });
@@ -650,17 +782,13 @@ test('keeps a window on top and dims the screen with keys, in a macro and by its
     () => document.documentElement.scrollWidth > document.documentElement.clientWidth,
   );
   expect(wide).toBe(false);
-  await page.getByRole('button', { name: 'Save changes' }).click();
-  await expect(page.getByText('Changes saved.')).toBeVisible();
-  const saved = await page.evaluate(
-    () => (window as unknown as { saved: (typeof ANSWERS.get_profiles)[] }).saved,
-  );
+  const saved = await savedLast(page);
   const common = { when: 'press', enabled: true };
-  expect(saved[0]?.profiles[0]?.bindings.slice(-2)).toEqual([
+  expect(saved.profiles[0]?.bindings.slice(-2)).toEqual([
     { trigger: 'F14', action: 'window', value: 'on-top', ...common },
     { trigger: 'F15', action: 'brightness', value: '-20', ...common },
   ]);
-  expect(saved[0]?.rules).toEqual([
+  expect(saved.rules).toEqual([
     { trigger: { on: 'callBegan' }, action: 'window', value: 'on-top on', enabled: true },
   ]);
 });
@@ -689,18 +817,14 @@ test('switches keyboard layouts with keys, for an app and for a mistyped word', 
   await automations.getByLabel('App').fill('Code.exe');
   await automations.getByLabel('Action', { exact: true }).selectOption('Switch keyboard layout');
   await expect(automations.getByLabel('Action value')).toHaveValue('English (US)');
-  await page.getByRole('button', { name: 'Save changes' }).click();
-  await expect(page.getByText('Changes saved.')).toBeVisible();
-  const saved = await page.evaluate(
-    () => (window as unknown as { saved: (typeof ANSWERS.get_profiles)[] }).saved,
-  );
+  const saved = await savedLast(page);
   const common = { when: 'press', enabled: true };
-  expect(saved[0]?.profiles[0]?.bindings.slice(-3)).toEqual([
+  expect(saved.profiles[0]?.bindings.slice(-3)).toEqual([
     { trigger: 'F14', action: 'language', value: 'Russian', ...common },
     { trigger: 'F15', action: 'language', value: 'next', ...common },
     { trigger: 'F16', action: 'text', value: 'retype', ...common },
   ]);
-  expect(saved[0]?.rules).toEqual([
+  expect(saved.rules).toEqual([
     {
       trigger: { on: 'appFront', app: 'Code.exe' },
       action: 'language',
@@ -730,12 +854,8 @@ test('makes a profile for one website', async ({ page }) => {
     () => document.documentElement.scrollWidth > document.documentElement.clientWidth,
   );
   expect(wide).toBe(false);
-  await page.getByRole('button', { name: 'Save changes' }).click();
-  await expect(page.getByText('Changes saved.')).toBeVisible();
-  const saved = await page.evaluate(
-    () => (window as unknown as { saved: (typeof ANSWERS.get_profiles)[] }).saved,
-  );
-  expect(saved[0]?.profiles[1]).toMatchObject({
+  const saved = await savedLast(page);
+  expect(saved.profiles[1]).toMatchObject({
     name: 'Videos',
     apps: ['chrome.exe'],
     titleWords: ['YouTube'],
@@ -821,51 +941,45 @@ test('picks apps by the names people know', async ({ page }) => {
   await added.fill('word');
   await added.press('Enter');
   await expect(list).toHaveCount(0);
-  await page.getByRole('button', { name: 'Save changes' }).click();
-  await expect(page.getByText('Changes saved.')).toBeVisible();
-  const saved = await page.evaluate(
-    () => (window as unknown as { saved: (typeof ANSWERS.get_profiles)[] }).saved,
-  );
-  expect(saved[0]?.profiles[0]?.bindings.at(-1)).toMatchObject({ action: 'open', value: 'Word' });
-  expect(saved[0]?.profiles[1]?.apps).toEqual(['CalculatorApp.exe', 'WINWORD.EXE']);
+  const saved = await savedLast(page);
+  expect(saved.profiles[0]?.bindings.at(-1)).toMatchObject({ action: 'open', value: 'Word' });
+  expect(saved.profiles[1]?.apps).toEqual(['CalculatorApp.exe', 'WINWORD.EXE']);
 });
 
 test("has the other hotkeys rest in a game's profile", async ({ page }) => {
   await withCore(page);
-  // As small as the bar with the buttons still stays in view.
+  // As small as the line below still stays in view.
   await page.setViewportSize({ width: 480, height: 520 });
   await page.goto('/');
   await page.getByRole('tab', { name: 'Profiles' }).click();
-  const save = page.getByRole('button', { name: 'Save changes' });
-  await expect(save).not.toBeInViewport();
+  const line = page.locator('.saved-line');
+  await expect(line).toBeInViewport({ ratio: 1 });
+  await expect(line).toContainText('Saved.');
   await page.getByRole('button', { name: '+ Code.exe' }).click();
-  await expect(save).toBeInViewport({ ratio: 1 });
 
   const rest = page.getByLabel("Only this profile's hotkeys");
   await rest.check();
   await expect(page.getByText(/text shortcuts rest here/)).toBeVisible();
-  // Whatever gets the focus is above the bar.
-  const bar = page.locator('.save-bar');
+  // Whatever gets the focus is above the line.
   for (const button of [page.getByRole('button', { name: 'Delete profile' }), rest]) {
     await button.focus();
-    const [above, below] = [await button.boundingBox(), await bar.boundingBox()];
+    const [above, below] = [await button.boundingBox(), await line.boundingBox()];
     expect(above!.y + above!.height).toBeLessThanOrEqual(below!.y);
     expect(above!.y).toBeGreaterThanOrEqual(0);
   }
-  await save.click();
-  const saved = await page.evaluate(
-    () => (window as unknown as { saved: (typeof ANSWERS.get_profiles)[] }).saved,
-  );
-  expect(saved[0]?.profiles.map(({ onlyOwnHotkeys }) => onlyOwnHotkeys)).toEqual([false, true]);
-  // The message does not hide behind the bar, nor on it.
-  await expect(page.getByText('Changes saved.')).toBeInViewport({ ratio: 1 });
+  const saved = await savedLast(page);
+  expect(saved.profiles.map(({ onlyOwnHotkeys }) => onlyOwnHotkeys)).toEqual([false, true]);
+  // A message does not hide behind the line, nor does it cover that.
+  await page.getByRole('button', { name: 'Delete profile' }).click();
+  const message = page.getByRole('status').filter({ hasText: 'Deleted the profile' });
+  await expect(message).toBeInViewport({ ratio: 1 });
+  const [above, below] = [await message.boundingBox(), await line.boundingBox()];
+  expect(above!.y + above!.height).toBeLessThanOrEqual(below!.y);
 
-  // On a lower window the bar would take too much of it.
+  // On a lower window the line would take too much of it.
   await page.setViewportSize({ width: 480, height: 400 });
-  await rest.uncheck();
-  await expect(save).toBeEnabled();
   await page.evaluate(() => window.scrollTo(0, 0));
-  await expect(save).not.toBeInViewport();
+  await expect(line).not.toBeInViewport();
 });
 
 test('puts back a keymap that a firmware update has reset', async ({ page }) => {

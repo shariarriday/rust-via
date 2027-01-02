@@ -63,7 +63,8 @@ describe('Lighting scenes', () => {
 
   it('saves the look of the keyboard under a name, at once', async () => {
     const { native, profiles, card } = await setup();
-    // An edit that waits elsewhere stays one.
+    // What is being typed elsewhere is not meant yet.
+    profiles.hold();
     profiles.addSnippet();
     const name = card.getByLabelText('Name of the scene');
     expect(card.getByRole('button', { name: 'Save this look' })).toBeDisabled();
@@ -73,7 +74,7 @@ describe('Lighting scenes', () => {
     expect(native.profiles.scenes[1]!.lighting).toContainEqual({ command: [3, 1], value: [200] });
     expect(native.profiles.snippets).toEqual([]);
     expect(profiles.dirty).toBe(true);
-    expect(name).toHaveValue('');
+    await waitFor(() => expect(name).toHaveValue(''));
 
     await fireEvent.input(name, { target: { value: 'Calm' } });
     await fireEvent.click(card.getByRole('button', { name: 'Replace it with this look' }));

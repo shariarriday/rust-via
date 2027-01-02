@@ -13,7 +13,13 @@ import type {
   PluginStatus,
 } from '$lib/plugins/model';
 import type { InstalledApp } from '$lib/profiles/apps';
-import type { Matter, ProfilesConfig, ProfilesStatus, SoundOutput } from '$lib/profiles/model';
+import type {
+  Matter,
+  Place,
+  ProfilesConfig,
+  ProfilesStatus,
+  SoundOutput,
+} from '$lib/profiles/model';
 import type { TypingBackend, TypingCounts } from '$lib/typing/stats';
 
 /** A VIA keyboard found by the desktop app. */
@@ -59,9 +65,10 @@ export interface ProfilesBackend {
   getProfiles(): Promise<ProfilesConfig>;
   /**
    * Checks and saves profiles; rejects with a message naming what is wrong. What is unfinished
-   * is kept without being at work, unless everything new has to be `finished`.
+   * is kept without being active, unless everything new has to be `finished`. Resolves to what
+   * is not active.
    */
-  saveProfiles(config: ProfilesConfig, finished?: boolean): Promise<void>;
+  saveProfiles(config: ProfilesConfig, finished?: boolean): Promise<readonly Place[]>;
   /** What is unfinished or wrong in profiles while they are edited. Saves nothing. */
   checkProfiles(config: ProfilesConfig): Promise<Matter[]>;
   pauseProfiles(paused: boolean): Promise<void>;
@@ -178,6 +185,7 @@ export function tauriNative(): Native | null {
     openPage: (page) => invoke('open_page', { page }),
     noteUnsaved: (unsaved) => invoke('note_unsaved', { unsaved }),
     onQuitAsked: on<void>('quit-asked'),
+    onWindowClosed: on<void>('window-closed'),
     quitHeard: () => invoke('quit_heard'),
     quit: () => invoke('quit'),
   };

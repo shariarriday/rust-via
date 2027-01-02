@@ -8,12 +8,10 @@ export interface Hotkey {
   readonly binding: Binding;
   /** Its place in the profile. */
   readonly index: number;
-  /** Another hotkey with the same keys that it clashes with or stands in for. */
+  /** What it has to do with others. */
   readonly note: {
     readonly text: string;
-    /** It cannot be saved like that. */
-    readonly clash: boolean;
-    /** What has the keys of one that is unfinished. */
+    /** What has the keys of one that is not at work. */
     readonly other?: Binding | undefined;
   } | null;
 }
@@ -100,18 +98,16 @@ export function remarkOn({ binding, note }: Hotkey, to: References): string | nu
   return `${binding.trigger.trim()} is already used${how && `, ${how}`}: ${what}`;
 }
 
-/** The profiles without the hotkeys that are not at work, as they are unfinished. */
-export const withoutUnfinished = (
-  profiles: readonly Profile[],
-  matters: readonly Matter[],
-): Profile[] =>
-  profiles.map((profile, index) => {
-    const begun = matters.filter(
-      ({ list, profile: of, unfinished }) => list === 'bindings' && of === index && unfinished,
-    );
-    const bindings = profile.bindings.filter((_, at) => !begun.some((matter) => matter.at === at));
-    return { ...profile, bindings };
+/** The profiles that are at work, with the hotkeys that are. */
+export function atWork(profiles: readonly Profile[], matters: readonly Matter[]): Profile[] {
+  const isAside = (list: Matter['list'], at: number, profile?: number) =>
+    matters.some((one) => one.list === list && one.at === at && one.profile === profile);
+  return profiles.flatMap((profile, index) => {
+    if (isAside('profiles', index)) return [];
+    const bindings = profile.bindings.filter((_, at) => !isAside('bindings', at, index));
+    return [{ ...profile, bindings }];
   });
+}
 
 /** The profiles where no hotkeys but their own work, nor text shortcuts. */
 export const aloneIn = (profiles: readonly Profile[]): readonly Profile[] =>
@@ -168,30 +164,14 @@ function clash(binding: Binding, others: readonly Binding[]): string | null {
   return null;
 }
 
-/** The keys of hotkeys that are not as they were saved: new, changed and removed ones. */
-export function unsavedKeys(now: readonly Profile[], saved: readonly Profile[]): string[] {
-  const list = (profiles: readonly Profile[]) =>
-    profiles.flatMap(({ apps, titleWords, bindings }) =>
-      bindings.map((binding) => ({
-        keys: binding.trigger || 'one without keys',
-        all: JSON.stringify([apps, titleWords, binding]),
-      })),
-    );
-  const without = (some: ReturnType<typeof list>, others: ReturnType<typeof list>) =>
-    some.filter(({ all }) => !others.some((other) => other.all === all));
-  const [mine, theirs] = [list(now), list(saved)];
-  const differ = [...without(mine, theirs), ...without(theirs, mine)];
-  return [...new Set(differ.map(({ keys }) => keys))];
-}
-
 /**
- * Every hotkey of every profile, and which of them get in each other's way. An unfinished one
- * does not yet, as it is not at work. But whoever is filling it in should know that its keys are
- * taken before doing the rest.
+ * Every hotkey of every profile, and what it has to do with others. Those at work never get in
+ * each other's way: the core sees to that. But whoever edits one that is not should know who has
+ * its keys.
  */
 export function listHotkeys(
   profiles: readonly Profile[],
-  isUnfinished: (binding: Binding) => boolean = () => false,
+  isAside: (binding: Binding) => boolean = () => false,
 ): Hotkey[] {
   const all = profiles.flatMap((profile) =>
     profile.bindings.map((binding, index) => ({ profile, binding, index })),
@@ -200,15 +180,14 @@ export function listHotkeys(
     const { profile, binding } = hotkey;
     const keys = sameKeys(binding.trigger);
     if (!keys || !binding.enabled) return { ...hotkey, note: null };
-    const begun = isUnfinished(binding);
-    const isUsed = (one: Binding) =>
-      one !== binding && one.enabled && (begun || !isUnfinished(one));
-    const others = all.filter((other) => isUsed(other.binding));
-    const near = others.filter((other) => other.profile === profile).map((one) => one.binding);
-    const text = clash(binding, near);
-    if (text) {
-      const other = begun ? near.find((one) => rivals(one, binding)) : undefined;
-      return { ...hotkey, note: { text, clash: !begun, other } };
+    const others = all.filter(
+      ({ binding: one }) => one !== binding && one.enabled && !isAside(one),
+    );
+    if (isAside(binding)) {
+      const near = others.filter((other) => other.profile === profile).map((one) => one.binding);
+      const text = clash(binding, near);
+      const other = near.find((one) => rivals(one, binding));
+      if (text) return { ...hotkey, note: { text, other } };
     }
     const general = others.find(
       (other) => other.profile.apps.length === 0 && sameKeys(other.binding.trigger) === keys,
@@ -217,7 +196,7 @@ export function listHotkeys(
       ...hotkey,
       note:
         general && profile.apps.length > 0 && !profile.onlyOwnHotkeys
-          ? { text: `Replaces the one in ${general.profile.name}`, clash: false }
+          ? { text: `Replaces the one in ${general.profile.name}` }
           : null,
     };
   });

@@ -7,7 +7,7 @@ use std::path::PathBuf;
 
 use anyhow::{Context as _, Result};
 
-use crate::profiles::{Compiled, Config};
+use crate::profiles::{Compiled, Parted};
 use crate::store;
 
 #[derive(Debug)]
@@ -25,7 +25,7 @@ pub struct ProfilesFile {
 /// The profiles to begin with.
 #[derive(Debug)]
 pub struct Loaded {
-    pub config: Config,
+    pub config: Parted,
     pub compiled: Compiled,
     /// There were none yet, and from now on there are.
     pub first: bool,
@@ -57,7 +57,7 @@ impl ProfilesFile {
                 false
             }
         };
-        let config = Config::default();
+        let config = Parted::default();
         // What goes wrong is remembered in `problem`.
         let saved = file.save(&config).is_ok();
         let compiled = config.compile().unwrap_or_default();
@@ -69,15 +69,20 @@ impl ProfilesFile {
         (file, loaded)
     }
 
-    fn read(&self) -> Result<Option<(Config, Compiled)>> {
-        let Some(config) = Config::read(&self.path)? else {
+    fn read(&self) -> Result<Option<(Parted, Compiled)>> {
+        let Some(config) = Parted::read(&self.path)? else {
             return Ok(None);
         };
         let compiled = config.compile()?;
         Ok(Some((config, compiled)))
     }
 
-    pub fn save(&mut self, config: &Config) -> Result<()> {
+    /// Whether the file has what was to be saved last.
+    pub fn is_up_to_date(&self) -> bool {
+        self.damaged.is_none() && self.problem.is_none()
+    }
+
+    pub fn save(&mut self, config: &Parted) -> Result<()> {
         let saved = self.replace(config);
         self.problem = saved
             .as_ref()
@@ -86,7 +91,7 @@ impl ProfilesFile {
         saved
     }
 
-    fn replace(&mut self, config: &Config) -> Result<()> {
+    fn replace(&mut self, config: &Parted) -> Result<()> {
         if let Some(reason) = &self.damaged {
             let kept = store::set_aside(&self.path)
                 .with_context(|| format!("{reason}; it could not be set aside"))?;
@@ -99,7 +104,7 @@ impl ProfilesFile {
             self.notice = Some(notice);
             self.damaged = None;
         }
-        store::save(&self.path, &config.written()).with_context(|| self.path.display().to_string())
+        store::save(&self.path, config).with_context(|| self.path.display().to_string())
     }
 
     fn notice_path(&self) -> PathBuf {
@@ -145,7 +150,7 @@ mod tests {
         assert_eq!((file.notice, file.problem), (None, None));
         let (_, loaded) = ProfilesFile::open(path);
         assert!(!loaded.first);
-        assert_eq!(loaded.config, Config::default());
+        assert_eq!(loaded.config, Parted::default());
         fs::remove_dir_all(dir).unwrap();
     }
 
@@ -194,7 +199,8 @@ mod tests {
         let path = dir.join("profiles.json");
         block(&dir);
         let (mut file, loaded) = ProfilesFile::open(path.clone());
-        assert_eq!(loaded.config, Config::default());
+        assert_eq!(loaded.config, Parted::default());
+        assert!(!file.is_up_to_date());
         assert!(loaded.compiled.has_profile("Default"));
         assert!(!loaded.first, "or it would begin anew each time");
         let problem = file.problem.clone().unwrap();
@@ -204,6 +210,7 @@ mod tests {
         unblock(&dir);
         file.save(&loaded.config).unwrap();
         assert_eq!(file.problem, None);
+        assert!(file.is_up_to_date());
         fs::remove_dir_all(dir).unwrap();
     }
 
@@ -211,14 +218,15 @@ mod tests {
     fn keeps_what_is_unfinished_until_the_next_start() {
         let dir = folder("begun");
         let path = dir.join("profiles.json");
-        let (mut file, mut loaded) = ProfilesFile::open(path.clone());
+        let (mut file, loaded) = ProfilesFile::open(path.clone());
+        let mut config = loaded.config.whole();
         let begun = r#"{ "trigger": "", "action": "open", "value": "Word" }"#;
-        let bindings = &mut loaded.config.profiles[0].bindings;
+        let bindings = &mut config.profiles[0].bindings;
         bindings.push(serde_json::from_str(begun).unwrap());
-        file.save(&loaded.config).unwrap();
+        file.save(&config.part(&loaded.config)).unwrap();
         let (file, again) = ProfilesFile::open(path);
         assert_eq!((file.notice, file.problem), (None, None));
-        assert_eq!(again.config, loaded.config);
+        assert_eq!(again.config.whole(), config);
         fs::remove_dir_all(dir).unwrap();
     }
 

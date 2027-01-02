@@ -32,10 +32,14 @@ export async function collectDesktop(desktop: Desktop): Promise<DesktopBackup> {
     desktop.plugins(),
     desktop.quietLights(),
   ]);
-  const { profiles, macros, snippets, scenes, rules, screen, tapTime } = config;
+  const { profiles, macros, snippets, scenes, rules, screen, tapTime, inactive } = config;
   return {
     version: 2,
-    profiles: { profiles, macros, snippets, scenes, rules, screen, tapTime },
+    profiles: {
+      ...{ profiles, macros, snippets, scenes, rules, screen, tapTime },
+      // So that of two that clash, the same one is active again.
+      ...(inactive && { inactive }),
+    },
     plugins: plugins.map(({ id, enabled, begun, settings }) => ({ id, enabled, begun, settings })),
     quiet,
   };

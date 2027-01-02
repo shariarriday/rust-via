@@ -33,6 +33,11 @@ impl GoesOn {
         (*held == key && is_done).then(|| self.ask(act.clone()))
     }
 
+    /// The key that is held for it.
+    pub(super) fn key(&self) -> Option<Key> {
+        self.held.as_ref().map(|(key, _)| *key)
+    }
+
     /// Until a key is pressed for it anew: this one is let go, or what it was pressed for is
     /// not there any more.
     pub(super) fn end(&mut self) {

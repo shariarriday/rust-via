@@ -21,8 +21,9 @@ async function setup(profiles = [newProfile('Default', { bindings: [hotkey('F1',
 }
 
 describe('saving one hotkey', () => {
-  it('happens at once and leaves other edits unsaved', async () => {
+  it('happens at once and leaves alone what is being typed', async () => {
     const { native, store, saved } = await setup();
+    store.hold();
     store.profiles[0]!.name = 'Mine';
     store.addMacro();
     await store.saveHotkey(hotkey('F13', 'calc'));
@@ -31,19 +32,55 @@ describe('saving one hotkey', () => {
     expect(native.profiles.macros).toEqual([]);
     expect(store.profiles[0]).toMatchObject({ name: 'Mine', bindings: saved()[0] });
     expect(store.dirty).toBe(true);
-    store.revert();
-    expect(store.bindings).toEqual(saved()[0]);
+    await store.done();
+    expect(native.profiles.profiles[0]).toEqual(store.profiles[0]);
+    // First what was typed, and then the hotkey.
+    store.undo();
+    expect(store.profiles[0]).toMatchObject({ name: 'Default', bindings: [{}, {}] });
+    store.undo();
+    await store.done();
+    expect(saved()).toEqual([[hotkey('F1', 'help')]]);
+  });
+
+  it('is as if it never was when it is taken away again', async () => {
+    const { store, saved } = await setup();
+    store.addMacro();
+    await store.done();
+    await store.saveHotkey(hotkey('F13', 'calc'));
+    await store.removeHotkey(hotkey('F13', 'calc'));
+    expect(saved()).toEqual([[hotkey('F1', 'help')]]);
+    store.undo();
+    expect(store.macros).toEqual([]);
+    expect(store.canUndo).toBe(false);
+    store.redo();
+    expect(store.bindings).toEqual([hotkey('F1', 'help')]);
   });
 
   it('replaces the one with the same keys', async () => {
-    const { store, saved } = await setup();
-    await store.saveHotkey(hotkey('KC_F1', 'other'));
-    expect(saved()).toEqual([[hotkey('KC_F1', 'other')]]);
+    const tapped = (trigger: string, value: string) =>
+      ({ ...hotkey(trigger, value), when: 'tap' }) as const;
+    const { store, saved } = await setup([
+      newProfile('Default', { bindings: [tapped('F1', 'help')] }),
+    ]);
+    await store.saveHotkey(tapped('KC_F1', 'other'));
+    expect(saved()).toEqual([[tapped('KC_F1', 'other')]]);
     expect(store.dirty).toBe(false);
     await store.saveHotkey({ ...hotkey('F1', 'held'), when: 'hold' });
     expect(saved()[0]).toHaveLength(2);
-    await store.removeHotkey(hotkey('F1', ''));
+    await store.removeHotkey(tapped('F1', ''));
     expect(saved()).toEqual([[{ ...hotkey('F1', 'held'), when: 'hold' }]]);
+  });
+
+  it('is no step when it is the same as before', async () => {
+    const { store, saved } = await setup();
+    store.bindings[0]!.value = 'other';
+    await store.done();
+    store.undo();
+    await store.saveHotkey(hotkey('F1', 'help'));
+    expect([store.canUndo, store.canRedo]).toEqual([false, true]);
+    store.redo();
+    await store.done();
+    expect(saved()).toEqual([[hotkey('F1', 'other')]]);
   });
 
   it('changes nothing when it is refused', async () => {
@@ -71,6 +108,7 @@ describe('saving one hotkey', () => {
       newProfile('Default'),
       newProfile('Code', { apps: ['Code.exe', 'codium'] }),
     ]);
+    store.hold();
     store.profiles[1]!.name = 'Mine';
     const shared = {
       profile: newProfile('Theirs', { apps: ['code'], bindings: [hotkey('F1', 'zoom')] }),
@@ -95,12 +133,19 @@ describe('saving one hotkey', () => {
     expect(store.known.profiles.map(({ name }) => name)).toEqual(
       expect.arrayContaining(['Mine', 'Code']),
     );
-    store.revert();
-    expect(store.profiles).toEqual(profiles);
+    await store.done();
+    store.undo();
+    store.undo();
+    expect(store.profiles.map(({ name, apps }) => [name, apps])).toEqual([
+      ['Default', []],
+      ['Code', ['Code.exe', 'codium']],
+    ]);
+    expect(store.macros).toEqual([]);
   });
 
   it('knows the keys of saved and of edited hotkeys', async () => {
     const { store } = await setup();
+    store.hold();
     store.profiles[0]!.bindings[0]!.trigger = 'F2';
     expect(store.triggers).toEqual(['F1', 'F2']);
   });

@@ -1,10 +1,10 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import { describe, expect, it, vi } from 'vitest';
-import { ConfirmStore } from '$lib/state/confirm.svelte';
 import { PluginsStore } from '$lib/state/plugins.svelte';
 import { ProfilesStore } from '$lib/state/profiles.svelte';
 import { ToastStore } from '$lib/state/toasts.svelte';
 import { FakeNative, newProfile } from '../../test/fake-native';
+import { leave } from '../../test/leave';
 import { unfoldAll } from '../../test/unfold';
 import HotkeysTab from './HotkeysTab.svelte';
 
@@ -24,14 +24,12 @@ async function setup(prepare: (native: FakeNative) => void = () => {}, unfold = 
   native.profiles.macros = [{ name: 'Greeting', text: 'Hello' }];
   prepare(native);
   const toasts = new ToastStore();
-  const confirm = new ConfirmStore();
   const store = new ProfilesStore(native);
   const plugins = new PluginsStore(native);
   await Promise.all([store.load(), plugins.load()]);
-  render(HotkeysTab, { props: { store, plugins, toasts, confirm } });
+  render(HotkeysTab, { props: { store, plugins, toasts, onprofile: () => {} } });
   await unfold();
-  const save = () => fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
-  return { native, toasts, confirm, save };
+  return { native, toasts };
 }
 
 const hotkeys = () => within(screen.getByRole('region', { name: 'Hotkeys' }));
@@ -82,7 +80,7 @@ describe('HotkeysTab', () => {
   });
 
   it('lists what is worth a look, and leads to each', async () => {
-    const { save } = await setup((native) => {
+    await setup((native) => {
       native.profiles.profiles[1]!.bindings[0]!.enabled = false;
     });
     const list = hotkeys().getByRole('list', { name: 'Worth a look' });
@@ -96,7 +94,6 @@ describe('HotkeysTab', () => {
     await fireEvent.click(screen.getByLabelText('Use hotkey F1', { selector: ':not(:checked)' }));
     await fireEvent.input(triggers[1]!, { target: { value: 'F2' } });
     expect(hotkeys().queryByText(/Worth a look/)).not.toBeInTheDocument();
-    await save();
   });
 
   it('says where hotkeys and text shortcuts rest', async () => {
@@ -116,7 +113,7 @@ describe('HotkeysTab', () => {
   });
 
   it('has a key do nothing, and is honest about the Windows key', async () => {
-    const { native, save } = await setup();
+    const { native } = await setup();
     const trigger = hotkeys().getAllByLabelText('Key or shortcut')[0]!;
     await fireEvent.change(hotkeys().getAllByLabelText('Action')[0]!, {
       target: { value: 'nothing' },
@@ -126,7 +123,7 @@ describe('HotkeysTab', () => {
     await fireEvent.input(trigger, { target: { value: 'LGUI' } });
     expect(hotkeys().getByText(/^Shortcuts with it do not work then/)).toBeInTheDocument();
     expect(hotkeys().queryByText(/Worth a look/)).not.toBeInTheDocument();
-    await save();
+    await leave();
     await waitFor(() =>
       expect(native.profiles.profiles[0]?.bindings).toEqual([
         { trigger: 'LGUI', action: 'nothing', value: '', when: 'press', enabled: true },
@@ -135,7 +132,7 @@ describe('HotkeysTab', () => {
   });
 
   it('records a shortcut, unless Esc cancels', async () => {
-    const { native, save } = await setup();
+    const { native } = await setup();
     const trigger = hotkeys().getAllByLabelText('Key or shortcut')[0]!;
     const record = () =>
       fireEvent.click(screen.getAllByRole('button', { name: /^Record key/ })[0]!);
@@ -150,12 +147,15 @@ describe('HotkeysTab', () => {
     await fireEvent.keyUp(trigger, { code: 'KeyM', ctrlKey: true, shiftKey: true });
     await fireEvent.keyDown(trigger, { code: 'KeyX' });
     expect(trigger).toHaveValue('Ctrl+Shift+M');
-    await save();
-    expect(native.profiles.profiles[0]?.bindings[0]?.trigger).toBe('Ctrl+Shift+M');
+    expect(native.profiles.profiles[0]?.bindings[0]?.trigger).toBe('F1');
+    await leave();
+    await waitFor(() =>
+      expect(native.profiles.profiles[0]?.bindings[0]?.trigger).toBe('Ctrl+Shift+M'),
+    );
   });
 
   it('records a key that is held for another one', async () => {
-    const { native, save } = await setup();
+    const { native } = await setup();
     const trigger = hotkeys().getAllByLabelText('Key or shortcut')[0]!;
     const record = () =>
       fireEvent.click(screen.getAllByRole('button', { name: /^Record key/ })[0]!);
@@ -178,13 +178,13 @@ describe('HotkeysTab', () => {
     await record();
     await fireEvent.keyDown(trigger, caps);
     await fireEvent.keyDown(trigger, { code: 'KeyT', key: 't' });
-    await save();
-    expect(native.profiles.profiles[0]?.bindings[0]?.trigger).toBe('CAPS+T');
+    await leave();
+    await waitFor(() => expect(native.profiles.profiles[0]?.bindings[0]?.trigger).toBe('CAPS+T'));
   });
 
   it('adds a hotkey that turns the lights off, and switches another one off', async () => {
     const warn = vi.spyOn(console, 'warn');
-    const { native, save, toasts } = await setup();
+    const { native } = await setup();
     await fireEvent.click(hotkeys().getAllByRole('checkbox')[0]!);
     await fireEvent.change(screen.getByLabelText('Profile of the new hotkey'), {
       target: { value: '0' },
@@ -200,17 +200,18 @@ describe('HotkeysTab', () => {
     const value = hotkeys().getAllByLabelText('Action value')[1]!;
     expect(value).toHaveValue('rgb');
     expect(within(value).getByRole('option', { name: 'Music light' })).toBeInTheDocument();
-    await save();
-    await waitFor(() => expect(toasts.items.at(-1)?.message).toBe('Changes saved.'));
-    expect(native.profiles.profiles[0]?.bindings).toEqual([
-      { trigger: 'F1', action: 'run', value: 'calc', when: 'press', enabled: false },
-      { trigger: 'Ctrl+F12', action: 'toggle', value: 'rgb', when: 'press', enabled: true },
-    ]);
+    await leave();
+    await waitFor(() =>
+      expect(native.profiles.profiles[0]?.bindings).toEqual([
+        { trigger: 'F1', action: 'run', value: 'calc', when: 'press', enabled: false },
+        { trigger: 'Ctrl+F12', action: 'toggle', value: 'rgb', when: 'press', enabled: true },
+      ]),
+    );
     expect(warn).not.toHaveBeenCalled();
   });
 
   it('turns text shortcuts into longer text', async () => {
-    const { native, save, toasts } = await setup();
+    const { native, toasts } = await setup();
     const card = within(screen.getByRole('region', { name: 'Text shortcuts' }));
     expect(card.getByText('No text shortcuts yet.')).toBeInTheDocument();
     for (const [typed, text] of [
@@ -226,14 +227,15 @@ describe('HotkeysTab', () => {
       });
     }
     await fireEvent.click(card.getByLabelText('Use ;now'));
-    await save();
-    await waitFor(() => expect(toasts.items.at(-1)?.message).toBe('Changes saved.'));
-    expect(native.profiles.snippets).toEqual([
-      { typed: ';mail', text: 'me@example.com', enabled: true },
-      { typed: ';now', text: '{date} {time}', enabled: false },
-    ]);
+    await waitFor(() =>
+      expect(native.profiles.snippets).toEqual([
+        { typed: ';mail', text: 'me@example.com', enabled: true },
+        { typed: ';now', text: '{date} {time}', enabled: false },
+      ]),
+    );
     await fireEvent.click(card.getByRole('button', { name: 'Remove ;mail' }));
     expect(card.getAllByLabelText('What you type')).toHaveLength(1);
+    expect(toasts.items.at(-1)?.message).toBe('Deleted the text shortcut ;mail.');
   });
 
   it('lists the devices sound can play through', async () => {
@@ -247,7 +249,7 @@ describe('HotkeysTab', () => {
   });
 
   it('has a key for each keyboard layout, and says when one is gone', async () => {
-    const { native, save } = await setup((native) => {
+    const { native } = await setup((native) => {
       native.profiles.profiles[0]!.bindings[0] = {
         ...{ trigger: 'F1', action: 'language', value: 'German' },
         ...{ when: 'press', enabled: true },
@@ -266,7 +268,7 @@ describe('HotkeysTab', () => {
     });
     const offered = within(automations().getByLabelText('Action value')).getAllByRole('option');
     expect(offered.map(({ textContent }) => textContent)).toEqual(['English (US)', 'Russian']);
-    await save();
+    await leave();
     await waitFor(() => expect(native.profiles.rules).toHaveLength(1));
     expect(native.profiles.rules[0]).toMatchObject({ action: 'language', value: 'English (US)' });
     expect(native.profiles.profiles[0]?.bindings[0]?.value).toBe('Russian');
@@ -286,7 +288,7 @@ describe('HotkeysTab', () => {
   });
 
   it('gives one key a tap and a hold, and says when they cannot be told apart', async () => {
-    const { native, save } = await setup();
+    const { native } = await setup();
     const how = () => hotkeys().getAllByLabelText('How it is pressed');
     await fireEvent.change(how()[0]!, { target: { value: 'tap' } });
     await fireEvent.change(screen.getByLabelText('Profile of the new hotkey'), {
@@ -299,9 +301,10 @@ describe('HotkeysTab', () => {
     await fireEvent.input(hotkeys().getAllByLabelText('Action value')[1]!, {
       target: { value: 'Word' },
     });
-    expect(await hotkeys().findAllByText(/^Also tapped.* cannot be told apart$/)).toHaveLength(2);
+    const clash = /^Not active: "F1" cannot act at once/;
+    expect(await hotkeys().findByText(clash)).toBeInTheDocument();
     await fireEvent.change(how()[1]!, { target: { value: 'hold' } });
-    expect(hotkeys().queryByText(/cannot be told apart/)).not.toBeInTheDocument();
+    await waitFor(() => expect(hotkeys().queryByText(clash)).not.toBeInTheDocument());
 
     const action = hotkeys().getAllByLabelText('Action')[1]!;
     await fireEvent.change(action, { target: { value: 'overlay' } });
@@ -316,7 +319,7 @@ describe('HotkeysTab', () => {
       target: { value: '10' },
     });
     await fireEvent.input(screen.getByLabelText(/Held after/), { target: { value: '150' } });
-    await save();
+    await leave();
     await waitFor(() => expect(native.profiles.tapTime).toBe(150));
     expect(native.profiles.profiles[0]?.bindings).toEqual([
       { trigger: 'F1', action: 'run', value: 'calc', when: 'tap', enabled: true },
@@ -325,7 +328,7 @@ describe('HotkeysTab', () => {
   });
 
   it('has keys keep a window on top and make the screen brighter or darker', async () => {
-    const { native, save } = await setup();
+    const { native } = await setup();
     const [first, second] = hotkeys().getAllByLabelText('Action');
     await fireEvent.change(first!, { target: { value: 'volume' } });
     const value = () => hotkeys().getAllByLabelText('Action value')[0]!;
@@ -343,7 +346,7 @@ describe('HotkeysTab', () => {
       target: { value: '-' },
     });
     await fireEvent.input(percent, { target: { value: '20' } });
-    await save();
+    await leave();
     await waitFor(() =>
       expect(
         native.profiles.profiles.map(({ bindings }) => [bindings[0]?.action, bindings[0]?.value]),
@@ -355,7 +358,7 @@ describe('HotkeysTab', () => {
   });
 
   it('has a key hold the microphone, and another one change the volume of the app', async () => {
-    const { native, save } = await setup();
+    const { native } = await setup();
     const [first, second] = hotkeys().getAllByLabelText('Action');
     await fireEvent.change(first!, { target: { value: 'talk' } });
     const talk = hotkeys().getAllByLabelText('Action value')[0]!;
@@ -372,7 +375,7 @@ describe('HotkeysTab', () => {
       target: { value: '10' },
     });
     const kind = hotkeys().getAllByLabelText('Action value')[1]!;
-    await save();
+    await leave();
     const saved = () =>
       native.profiles.profiles.map(({ bindings }) => [bindings[0]?.action, bindings[0]?.value]);
     await waitFor(() =>
@@ -383,15 +386,15 @@ describe('HotkeysTab', () => {
     );
     await fireEvent.change(kind, { target: { value: 'mute' } });
     expect(whose).toHaveValue('app');
-    await save();
+    await leave();
     await waitFor(() => expect(saved()[1]).toEqual(['volume', 'app mute']));
     await fireEvent.change(whose, { target: { value: 'all' } });
-    await save();
+    await leave();
     await waitFor(() => expect(saved()[1]).toEqual(['volume', 'mute']));
   });
 
   it('records a macro and renames it everywhere', async () => {
-    const { native, save } = await setup();
+    const { native } = await setup();
     await fireEvent.input(macros().getByLabelText('Macro name'), { target: { value: 'Hi' } });
     expect(hotkeys().getAllByLabelText('Action value')[1]).toHaveValue('Hi');
     await fireEvent.click(macros().getByRole('button', { name: 'Record Hi' }));
@@ -401,27 +404,36 @@ describe('HotkeysTab', () => {
     await fireEvent.keyDown(box, { key: 'Enter', code: 'Enter', repeat: true });
     await fireEvent.click(macros().getByRole('button', { name: 'Record Hi' }));
     expect(macros().getByLabelText('What Hi types')).toHaveValue('Hello!{KC_ENT}');
-    await save();
+    await leave();
     await waitFor(() =>
       expect(native.profiles.macros).toEqual([{ name: 'Hi', text: 'Hello!{KC_ENT}' }]),
     );
     expect(native.profiles.profiles[1]?.bindings[0]?.value).toBe('Hi');
   });
 
-  it('asks before deleting a macro that hotkeys play', async () => {
-    const { confirm } = await setup();
+  it('deletes a macro, says what played it, and can have it back', async () => {
+    const { native, toasts } = await setup();
     await fireEvent.click(macros().getByRole('button', { name: 'New macro' }));
     await fireEvent.click(macros().getByRole('button', { name: 'Delete Macro 1' }));
-    expect(confirm.current).toBeNull();
+    expect(toasts.items.at(-1)?.message).toBe('Deleted the macro “Macro 1”.');
     await fireEvent.click(macros().getByRole('button', { name: 'Delete Greeting' }));
-    expect(confirm.current?.message).toContain('Played by 1 hotkey.');
-    confirm.answer(true);
+    // The offer for the one before would undo this one.
+    expect(toasts.items.map(({ message }) => message)).toEqual([
+      'Deleted the macro “Greeting”. 1 hotkey that played it does nothing now.',
+    ]);
     expect(await macros().findByText(/No computer macros yet/)).toBeInTheDocument();
     expect(hotkeys().getByText('Greeting (missing)')).toBeInTheDocument();
+    await waitFor(() => expect(native.profiles.macros).toEqual([]));
+    toasts.items[0]!.action!.run();
+    await waitFor(() =>
+      expect(native.profiles.macros).toEqual([{ name: 'Greeting', text: 'Hello' }]),
+    );
+    expect(toasts.items).toEqual([]);
+    expect(hotkeys().queryByText('Greeting (missing)')).not.toBeInTheDocument();
   });
 
   it('says which way a hotkey turns something', async () => {
-    const { native, save } = await setup();
+    const { native } = await setup();
     await fireEvent.change(hotkeys().getAllByLabelText('Action')[0]!, {
       target: { value: 'toggle' },
     });
@@ -430,7 +442,7 @@ describe('HotkeysTab', () => {
     await fireEvent.change(way, { target: { value: ' off' } });
     const value = hotkeys().getAllByLabelText('Action value')[0]!;
     await fireEvent.change(value, { target: { value: 'microphone' } });
-    await save();
+    await leave();
     await waitFor(() =>
       expect(native.profiles.profiles[0]?.bindings[0]?.value).toBe('microphone off'),
     );
@@ -438,7 +450,7 @@ describe('HotkeysTab', () => {
 
   it('makes an automation for a time and one for an app', async () => {
     const warn = vi.spyOn(console, 'warn');
-    const { native, save, toasts } = await setup();
+    const { native, toasts } = await setup();
     expect(automations().getByText('No automations yet.')).toBeInTheDocument();
     const add = automations().getByRole('button', { name: 'New automation' });
     await fireEvent.click(add);
@@ -473,8 +485,7 @@ describe('HotkeysTab', () => {
     const ways = within(second!.getByLabelText('Which way')).getAllByRole('option');
     expect(ways.map(({ textContent }) => textContent)).toEqual(['On', 'Off']);
     await fireEvent.click(automations().getByLabelText('Use automation 2'));
-    await save();
-    await waitFor(() => expect(toasts.items.at(-1)?.message).toBe('Changes saved.'));
+    await waitFor(() => expect(native.profiles.rules[1]?.enabled).toBe(false));
     expect(native.profiles.rules).toEqual([
       {
         trigger: { on: 'time', at: '08:30', days: ['mon', 'tue', 'wed', 'thu', 'fri'] },
@@ -491,11 +502,12 @@ describe('HotkeysTab', () => {
     ]);
     await fireEvent.click(automations().getByRole('button', { name: 'Remove automation 1' }));
     expect(automations().getByLabelText('App')).toHaveValue('zoom');
+    expect(toasts.items.at(-1)?.message).toMatch(/^Deleted the automation “.*08:30.*”\.$/);
     expect(warn).not.toHaveBeenCalled();
   });
 
   it('opens an app by its name, and says what pressing the key again does', async () => {
-    const { native, save } = await setup();
+    const { native } = await setup();
     const choose = async (all: ReturnType<typeof hotkeys>) => {
       await fireEvent.change(all.getAllByLabelText('Action')[0]!, { target: { value: 'open' } });
       const field = all.getAllByLabelText('Action value')[0]!;
@@ -515,7 +527,7 @@ describe('HotkeysTab', () => {
     expect(await choose(hotkeys())).toBe(true);
     await fireEvent.click(automations().getByRole('button', { name: 'New automation' }));
     expect(await choose(automations())).toBe(false);
-    await save();
+    await leave();
     await waitFor(() => expect(native.profiles.rules[0]).toMatchObject({ value: 'Word' }));
     expect(native.profiles.profiles[0]?.bindings[0]).toMatchObject({ value: 'Word' });
     expect(native.appsRead).toBe(1);
@@ -534,7 +546,7 @@ describe('HotkeysTab', () => {
   });
 
   it('adds actions to a macro, where the cursor is', async () => {
-    const { native, save } = await setup();
+    const { native } = await setup();
     const text = () => macros().getByLabelText<HTMLTextAreaElement>('What Greeting types');
     const add = async (action: string, value: string) => {
       await fireEvent.click(macros().getByRole('button', { name: 'Add action to Greeting' }));
@@ -551,7 +563,7 @@ describe('HotkeysTab', () => {
     await add('window', 'maximize on');
     await add('system', 'lock');
     expect(text()).toHaveValue('{do window maximize on}{do system lock}{do open C:\\{my\\}\\ }');
-    await save();
+    await leave();
     await waitFor(() => expect(native.profiles.macros[0]?.text).toBe(text().value));
 
     await fireEvent.click(macros().getByRole('button', { name: 'Add action to Greeting' }));
@@ -560,13 +572,13 @@ describe('HotkeysTab', () => {
   });
 
   it('counts and renames the automations that play a macro', async () => {
-    const { native, save } = await setup((native) => {
+    const { native } = await setup((native) => {
       const trigger = { on: 'locked' } as const;
       native.profiles.rules = [{ trigger, action: 'play', value: 'Greeting', enabled: true }];
     });
     expect(macros().getByText('Played by 1 hotkey and 1 automation')).toBeInTheDocument();
     await fireEvent.input(macros().getByLabelText('Macro name'), { target: { value: 'Hi' } });
-    await save();
+    await leave();
     await waitFor(() => expect(native.profiles.rules[0]?.value).toBe('Hi'));
   });
 });

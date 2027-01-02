@@ -45,8 +45,8 @@
     notify: toasts.push,
     legends: legends.shown,
   });
-  // Lives as long as the app, so unsaved profile edits survive switching tabs.
-  const profiles = untrack(() => native && new ProfilesStore(native));
+  // Lives as long as the app, so that edits can be undone after switching tabs.
+  const profiles = untrack(() => native && new ProfilesStore(native, toasts.push));
   const nativePlugins = untrack(() => native && new PluginsStore(native));
   const restorePoints: RestorePointsStore | null = untrack(
     () => native && new RestorePointsStore({ controller, native }, confirm.ask, () => lostKeys),
@@ -93,6 +93,13 @@
   });
   // A firmware update may have reset the keyboard while it was away.
   $effect(() => void lostKeys?.follow());
+  // Whichever tab it is by now. Told once for each reason, as it is tried again and again.
+  $effect(() => {
+    const problem = profiles?.problem;
+    if (problem) {
+      untrack(() => toasts.push('error', `Could not save hotkeys and profiles: ${problem}`));
+    }
+  });
   // The tray has to know, as quitting there must not lose edits without a word.
   $effect(() => {
     if (app) void native?.noteUnsaved(app.unsaved);
@@ -162,7 +169,10 @@
 
 <!-- Saves edits before the keys show a profile again: later it would make them flicker. -->
 <svelte:window
-  onblur={() => void controller.flushPendingWrites()}
+  onblur={() => {
+    void controller.flushPendingWrites();
+    profiles?.lookAway();
+  }}
   onfocus={() => void legends.refresh()}
 />
 

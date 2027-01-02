@@ -23,9 +23,9 @@ use crate::snippets::{Snippet, Snippets};
 use crate::talk::Talk;
 use crate::titles::fold;
 
-mod unfinished;
+mod aside;
 
-pub use unfinished::Matter;
+pub use aside::{Matter, Parted, Place, Whole};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -263,6 +263,72 @@ struct Known<'a> {
     names: Names<'a>,
 }
 
+/// The hotkeys of a profile that work together.
+#[derive(Debug, Default)]
+struct Taken {
+    bindings: HashMap<Combo, Gestures>,
+    /// What is held for others, and the keys of one of those.
+    led: HashMap<Combo, String>,
+}
+
+impl Taken {
+    /// Adds a hotkey, unless it cannot work together with those that are there.
+    fn add(&mut self, binding: &Binding, combo: Combo, bound: Bound) -> Result<()> {
+        let trigger = &binding.trigger;
+        let mut gestures = self.bindings.get(&combo).cloned().unwrap_or_default();
+        ensure!(
+            gestures.slot(binding.when).replace(bound).is_none(),
+            "\"{trigger}\" is bound twice"
+        );
+        ensure!(
+            !gestures.contradict(),
+            "\"{trigger}\" cannot act at once and also wait for a tap, a hold or a double tap"
+        );
+        let leader = combo.leader();
+        let at_once = |keys: &Combo| self.bindings.get(keys).is_some_and(|g| g.press.is_some());
+        let torn = match leader {
+            Some(leader) if at_once(&leader) => Some(trigger),
+            _ => self.led.get(&combo).filter(|_| gestures.press.is_some()),
+        };
+        if let Some(trigger) = torn {
+            let held = trigger.rsplit_once('+').map_or("", |(held, _)| held);
+            bail!(
+                "\"{held}\" cannot act at once and also be held for \"{trigger}\"; let it act when tapped or held"
+            );
+        }
+        self.led.extend(leader.map(|keys| (keys, trigger.clone())));
+        self.bindings.insert(combo, gestures);
+        Ok(())
+    }
+}
+
+/// Which profile has which windows.
+#[derive(Debug, Default)]
+struct Owners<'a>(HashMap<(&'a str, &'a str), &'a str>);
+
+impl<'a> Owners<'a> {
+    /// Gives a profile its windows. Each app, and "every app", may belong to one profile only,
+    /// or to several that ask for different words.
+    fn give(&mut self, profile: &'a Ready) -> Result<()> {
+        let name = profile.name.as_str();
+        let mut all = profile.windows();
+        let taken = all.find_map(|window| Some((window, *self.0.get(&window)?)));
+        match taken {
+            None => self
+                .0
+                .extend(profile.windows().map(|window| (window, name))),
+            Some((("", _), other)) => {
+                bail!("\"{other}\" and \"{name}\" both have no apps; add the apps each one is for")
+            }
+            Some(((app, ""), other)) => bail!("\"{app}\" is in both \"{other}\" and \"{name}\""),
+            Some(((app, words), other)) => bail!(
+                "\"{app}\" with \"{words}\" in the title is in both \"{other}\" and \"{name}\""
+            ),
+        }
+        Ok(())
+    }
+}
+
 /// The profiles, checked and ready to use.
 #[derive(Debug, Default)]
 pub struct Compiled {
@@ -317,8 +383,8 @@ impl Ready {
 }
 
 impl Config {
-    /// Checks every profile; the error names the profile and binding at fault. What is
-    /// unfinished is left out.
+    /// Checks every profile, for whoever edits the file by hand: the error names the profile
+    /// and binding at fault. What is unfinished is left out.
     pub fn compile(&self) -> Result<Compiled> {
         self.finished().compile_all()
     }
@@ -334,26 +400,8 @@ impl Config {
                     .with_context(|| format!("profile \"{}\"", p.name))
             })
             .collect::<Result<_>>()?;
-        // Each app, and "every app", may belong to one profile only, or to several that
-        // ask for different words.
-        let mut owners: HashMap<(&str, &str), &str> = HashMap::new();
-        for profile in &profiles {
-            let name = &profile.name;
-            for window in profile.windows() {
-                let Some(other) = owners.insert(window, name) else {
-                    continue;
-                };
-                match window {
-                    ("", _) => bail!(
-                        "\"{other}\" and \"{name}\" both have no apps; add the apps each one is for"
-                    ),
-                    (app, "") => bail!("\"{app}\" is in both \"{other}\" and \"{name}\""),
-                    (app, words) => bail!(
-                        "\"{app}\" with \"{words}\" in the title is in both \"{other}\" and \"{name}\""
-                    ),
-                }
-            }
-        }
+        let mut owners = Owners::default();
+        profiles.iter().try_for_each(|one| owners.give(one))?;
         let rules = Rules::compile(&self.rules, |action, value| known.steps(action, value))?;
         self.screen.check().context("screen colour")?;
         ensure!(
@@ -414,34 +462,22 @@ impl Config {
 
 impl Profile {
     fn compile(&self, known: &Known) -> Result<Ready> {
-        let mut bindings: HashMap<Combo, Gestures> = HashMap::new();
-        let mut led = Vec::new();
+        let mut taken = Taken::default();
         for binding in &self.bindings {
             // Checked even when off, so turning it on cannot fail.
             let (combo, bound) = known.binding(binding)?;
-            if !binding.enabled {
-                continue;
-            }
-            led.extend(combo.leader().map(|leader| (leader, &binding.trigger)));
-            let gestures = bindings.entry(combo).or_default();
-            if gestures.slot(binding.when).replace(bound).is_some() {
-                bail!("\"{}\" is bound twice", binding.trigger);
-            }
-            if gestures.contradict() {
-                bail!(
-                    "\"{}\" cannot act at once and also wait for a tap, a hold or a double tap",
-                    binding.trigger
-                );
+            if binding.enabled {
+                taken.add(binding, combo, bound)?;
             }
         }
-        for (leader, trigger) in led {
-            let press = bindings.get(&leader).is_some_and(|g| g.press.is_some());
-            let held = trigger.rsplit_once('+').map_or("", |(held, _)| held);
-            ensure!(
-                !press,
-                "\"{held}\" cannot act at once and also be held for \"{trigger}\"; let it act when tapped or held"
-            );
-        }
+        Ok(Ready {
+            bindings: taken.bindings,
+            ..self.outline()?
+        })
+    }
+
+    /// Everything but its hotkeys.
+    fn outline(&self) -> Result<Ready> {
         let hotkey_light = self.hotkey_light.as_ref().map(|light| {
             let color = color::parse_hex(&light.color)
                 .ok_or_else(|| anyhow!("\"{}\" is not a colour", light.color))?;
@@ -462,7 +498,7 @@ impl Profile {
             apps: distinct(&self.apps, app_id),
             words,
             only_own: self.only_own_hotkeys,
-            bindings,
+            bindings: HashMap::new(),
             lighting: self.lighting.clone(),
             match_screen: self.match_screen,
             hotkey_light: hotkey_light.transpose()?,
@@ -551,6 +587,17 @@ impl Compiled {
 
     pub fn binding(&self, front: &Front, combo: Combo) -> Option<&Gestures> {
         self.active(front).find_map(|p| p.bindings.get(&combo))
+    }
+
+    /// The hotkeys that work now and have this as their last key.
+    pub fn on_key(&self, front: &Front, key: Key) -> HashMap<Combo, &Gestures> {
+        let mut found = HashMap::new();
+        for (combo, gestures) in self.active(front).flat_map(|p| &p.bindings) {
+            if combo.key == key {
+                found.entry(*combo).or_insert(gestures);
+            }
+        }
+        found
     }
 
     /// Whether a key has to wait and see if it is held for others. In a profile where

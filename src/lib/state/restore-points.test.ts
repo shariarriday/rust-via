@@ -3,6 +3,7 @@ import type { Cause } from '$lib/backup/history';
 import { NativeKeyboard } from '$lib/native/keyboard';
 import { connectedDemo } from '../../test/controller';
 import { FakeNative } from '../../test/fake-native';
+import { ProfilesStore } from './profiles.svelte';
 import { RestorePointsStore } from './restore-points.svelte';
 
 const DAY = 24 * 60 * 60 * 1000;
@@ -34,6 +35,22 @@ describe('RestorePointsStore', () => {
     expect(causes()).toEqual(['daily', 'daily']);
     await store.daily(now + 2 * DAY);
     expect(causes(), 'nothing changed').toHaveLength(2);
+  });
+
+  it('makes no more copies when edits are saved again and again', async () => {
+    const { native, store, causes } = await setup();
+    const profiles = new ProfilesStore(native);
+    await profiles.load();
+    const now = Date.now();
+    for (let edit = 1; edit <= 30; edit++) {
+      profiles.addMacro();
+      await profiles.done();
+      await store.daily(now);
+    }
+    expect(native.saves).toBe(30);
+    expect(causes()).toEqual(['daily']);
+    await store.daily(now + DAY);
+    expect(causes()).toEqual(['daily', 'daily']);
   });
 
   it('remembers across restarts that today is done', async () => {

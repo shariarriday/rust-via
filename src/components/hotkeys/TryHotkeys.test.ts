@@ -1,6 +1,5 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import { describe, expect, it } from 'vitest';
-import { ConfirmStore } from '$lib/state/confirm.svelte';
 import { PluginsStore } from '$lib/state/plugins.svelte';
 import { ProfilesStore } from '$lib/state/profiles.svelte';
 import { ToastStore } from '$lib/state/toasts.svelte';
@@ -20,7 +19,7 @@ async function setup(prepare: (native: FakeNative) => void = () => {}) {
   const store = new ProfilesStore(native);
   await store.load();
   const plugins = new PluginsStore(native);
-  const props = { store, plugins, toasts: new ToastStore(), confirm: new ConfirmStore() };
+  const props = { store, plugins, toasts: new ToastStore(), onprofile: () => {} };
   const view = render(HotkeysTab, { props });
   await unfoldAll();
   const card = within(screen.getByRole('region', { name: 'Try them here' }));
@@ -67,19 +66,15 @@ describe('trying hotkeys out', () => {
     expect(native.asked.at(-1)).toBeNull();
   });
 
-  it('says which hotkeys are not saved yet', async () => {
+  it('offers the hotkeys of every profile that is at work', async () => {
     const { store, card } = await setup();
-    expect(card.queryByText(/last saved/)).not.toBeInTheDocument();
-    store.addBinding(store.profiles[0]);
-    store.profiles[0]!.bindings[1]!.trigger = 'F7';
-    expect(await card.findByText(/last saved/)).toHaveTextContent('Not saved yet: F7.');
-    // A profile that is not saved has none to try.
+    store.addProfile();
     store.addProfile('gimp');
-    const options = within(card.getByLabelText('With the hotkeys of')).getAllByRole('option');
-    expect(options.map(({ textContent }) => textContent?.trim())).toEqual([
-      'Default (every app)',
-      'Code',
-    ]);
+    const options = () =>
+      within(card.getByLabelText('With the hotkeys of'))
+        .getAllByRole('option')
+        .map(({ textContent }) => textContent?.trim());
+    await waitFor(() => expect(options()).toEqual(['Default (every app)', 'Code', 'gimp']));
   });
 
   it('says why they do nothing', async () => {

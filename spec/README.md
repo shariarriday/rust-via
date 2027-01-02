@@ -103,15 +103,16 @@ The status table below is the source of truth for what is done.
 | 73  | Settings that begin with the app                                              | Done. See [configurator.md](configurator.md#settings).                                                                                                                                                                       |
 | 74  | Hotkeys in the app's own window, and labels without the focus, on Windows     | Done. See [profiles.md](profiles.md#labels). Written by the documentation; not tried on Windows yet.                                                                                                                         |
 | 75  | Tests of the core that run on Windows                                         | Done. See [packaging.md](packaging.md#tests-on-windows). They have not run yet.                                                                                                                                              |
+| 76  | Hotkeys and profiles that save themselves, with undo and redo                 | Done. See [profiles.md](profiles.md#saving-and-undoing).                                                                                                                                                                     |
 
 ### Verified so far
 
 All of this runs in Docker and on CI:
 
-- 876 UI unit and component tests, at about 95% statement coverage;
-- 42 Playwright end-to-end tests;
+- 924 UI unit and component tests, at about 95% statement coverage;
+- 47 Playwright end-to-end tests;
 - a standalone C test for the optional firmware extension;
-- 520 Rust unit tests;
+- 530 Rust unit tests;
 - clippy with warnings as errors for Linux and Windows;
 - Linux deb and rpm packages build.
 

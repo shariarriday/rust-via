@@ -1,9 +1,9 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
+  import { onMount, tick } from 'svelte';
   import AppField from './AppField.svelte';
   import ImportProfile from './ImportProfile.svelte';
   import Problems from './Problems.svelte';
-  import SaveBar from './SaveBar.svelte';
+  import SavedLine from './SavedLine.svelte';
   import Icon from '../common/Icon.svelte';
   import { collectControls } from '$lib/definition/menus';
   import { findLightingControls } from '$lib/lighting/preview';
@@ -17,9 +17,10 @@
   } from '$lib/profiles/model';
   import { countHotkeys } from '$lib/profiles/hotkeys';
   import { shareProfile } from '$lib/profiles/share';
-  import type { ConfirmStore } from '$lib/state/confirm.svelte';
+  import { deleteAndOffer } from '$lib/state/delete';
   import type { KeyboardController } from '$lib/state/keyboard-controller.svelte';
   import type { Entry } from '$lib/state/matters.svelte';
+  import { occasions } from '$lib/state/occasions';
   import type { PluginsStore } from '$lib/state/plugins.svelte';
   import type { ProfilesStore } from '$lib/state/profiles.svelte';
   import type { ToastStore } from '$lib/state/toasts.svelte';
@@ -31,17 +32,15 @@
     store: ProfilesStore;
     plugins: PluginsStore;
     toasts: ToastStore;
-    confirm: ConfirmStore;
     /** Shows the hotkeys of a profile in the Hotkeys tab. */
     onhotkeys: (profile: Profile) => void;
-    /** Shows something there that is unfinished or wrong. */
+    /** Shows something there that is not at work. */
     onentry: (entry: Entry) => void;
     /** Shows the Live lights tab. */
     onlivelights: () => void;
   }
 
-  let { controller, store, plugins, toasts, confirm, onhotkeys, onentry, onlivelights }: Props =
-    $props();
+  let { controller, store, plugins, toasts, onhotkeys, onentry, onlivelights }: Props = $props();
   const lighting = $derived(
     findLightingControls(collectControls(controller.definition?.menus ?? [])),
   );
@@ -58,14 +57,15 @@
   const forApp = $derived(store.status?.app ? ` for ${store.status.app}` : '');
   const following = $derived(store.status?.screen ? ', following the screen' : '');
   const scene = $derived(store.status?.scene ? `, with the scene ${store.status.scene}` : '');
+  /** Why the selected profile is not at work, if so. */
+  const matter = $derived(store.current && store.matters.of(store.current));
   /** The profile used for every app without one of its own. */
-  const defaultIndex = $derived(store.profiles.findIndex((p) => p.apps.length === 0));
+  const general = $derived(store.profiles.find((p) => !p.apps.length && !store.matters.of(p)));
+  let appField = $state<HTMLFormElement>();
+  let list = $state<HTMLElement>();
 
   const references = $derived(store.references(plugins.plugins));
   const LIGHT = { color: '#ffffff', only: true };
-
-  let newApp = $state('');
-  let newWords = $state('');
 
   onMount(() => void store.loadComputer());
 
@@ -96,7 +96,9 @@
   function exportProfile() {
     const { macros, scenes } = store;
     // Whoever gets it could not finish what only the user knows.
-    const profile = store.finished[store.selected]!;
+    const isWorking = (one: object) => !store.matters.of(one as Entry);
+    const bindings = store.current!.bindings.filter(isWorking);
+    const profile = { ...store.current!, bindings };
     downloadJson(backupFilename(profile.name), shareProfile({ profile, macros, scenes }));
     toasts.push(
       'info',
@@ -105,27 +107,48 @@
     );
   }
 
-  async function removeProfile(name: string) {
-    const ok = await confirm.ask({
-      title: `Delete "${name}"?`,
-      message: 'Its keys and lighting are removed when you save.',
-      confirmLabel: 'Delete profile',
-      danger: true,
+  const removeProfile = (name: string) =>
+    deleteAndOffer(store, toasts, {
+      said: `Deleted the profile “${name || 'Unnamed'}”.`,
+      change: () => store.removeProfile(store.selected),
+      show: () => list?.querySelector<HTMLElement>('[aria-current="true"]')?.focus(),
     });
-    if (ok) store.removeProfile(store.selected);
+
+  /** Shows a profile that is not at work, at what most of them lack. */
+  async function show(profile: Profile) {
+    store.selected = store.profiles.indexOf(profile);
+    await tick();
+    appField?.querySelector('input')?.focus();
   }
 
-  function addApp(event: SubmitEvent) {
-    event.preventDefault();
-    store.addApp(newApp);
-    newApp = '';
+  /** What was typed last and cannot be added. */
+  let refused = $state.raw({ text: '', why: '' });
+  const whyNot = (text: string) => (text && text === refused.text ? refused.why : '');
+
+  function addApp() {
+    const { app } = store.draft;
+    refused = { text: app, why: store.addApp(app) ?? '' };
+    if (!refused.why) store.draft = { ...store.draft, app: '' };
   }
 
-  function addWords(event: SubmitEvent) {
-    event.preventDefault();
-    store.addTitleWords(newWords);
-    newWords = '';
+  function addWords() {
+    const { words } = store.draft;
+    refused = { text: words, why: store.addTitleWords(words) ?? '' };
+    if (!refused.why) store.draft = { ...store.draft, words: '' };
   }
+
+  const submit = (add: () => void) => (event: SubmitEvent) => {
+    event.preventDefault();
+    add();
+  };
+
+  /** What was typed beside a button counts without it, unless it may be half of something. */
+  const leave =
+    (add: () => void, isWhole = () => true) =>
+    ({ currentTarget, relatedTarget }: FocusEvent & { currentTarget: HTMLElement }) => {
+      const stays = relatedTarget instanceof Node && currentTarget.contains(relatedTarget);
+      if (!stays && document.hasFocus() && isWhole()) add();
+    };
 </script>
 
 {#snippet chips(names: string[])}
@@ -140,280 +163,302 @@
 {/snippet}
 
 {#if store.loaded}
-  <section class="card">
-    <div class="card-head">
-      <h2><Icon name="profiles" /> Per-app profiles</h2>
-      <label class="check pause">
-        <input
-          type="checkbox"
-          checked={store.status?.paused ?? false}
-          onchange={(event) => setPaused(event.currentTarget)}
-        />
-        Pause
-      </label>
-      <p>
-        Change what keys do and how the keyboard lights up, depending on the app in front. Profiles
-        keep working in the background while this window is closed.
-      </p>
-    </div>
-    <p class="now" role="status">
-      {#if store.status?.paused}
-        Paused: keys and lighting are left as they are.
-      {:else if store.status?.resting}
-        Resting while this window is in front, so keys can be recorded and lighting edited.
-      {:else}
-        {store.status?.pinned ? 'Staying with' : 'Using'}
-        <strong>{store.status?.profile ?? 'no profile'}</strong>{forApp}{following}{scene}.
-        {#if store.status?.onlyOwnHotkeys}Only its own hotkeys work now.{/if}
-      {/if}
-    </p>
-    {#if store.profiles.length > 1 && !store.status?.paused}
-      <label class="check stay">
-        Use
-        <select
-          value={store.status?.pinned ? store.status.profile : ''}
-          onchange={(event) => stayWith(event.currentTarget)}
-        >
-          <option value="">the profile of the app in front</option>
-          {#each store.profiles as profile, index (index)}
-            <option value={profile.name}>always {profile.name}</option>
-          {/each}
-        </select>
-      </label>
-    {/if}
-    <Problems {store} />
-  </section>
-
-  <div class="layout">
-    <nav class="card list" aria-label="Profiles">
-      {#each store.profiles as profile, index (index)}
-        <button
-          class="item"
-          class:active={index === store.selected}
-          aria-current={index === store.selected}
-          onclick={() => (store.selected = index)}
-        >
-          <span class="name">{profile.name || 'Unnamed'}</span>
-          <span class="muted small">
-            {describeUse(profile)}
-          </span>
-        </button>
-      {/each}
-      <button class="btn btn-sm" onclick={() => store.addProfile()}>New profile</button>
-      <ImportProfile {store} {references} {toasts} />
-      {#if suggestions.length}
-        <p class="muted small">Recent apps</p>
-        <div class="chip-tabs">
-          {#each suggestions as app (app)}
-            <button
-              class="chip"
-              title="New profile for {app}"
-              onclick={() => store.addProfile(app)}
-            >
-              + {app}
-            </button>
-          {/each}
-        </div>
-      {/if}
-    </nav>
-
-    {#if store.current}
-      {@const profile = store.current}
-      <section class="card editor" aria-label="Profile settings">
-        <div class="row">
-          <label class="grow">
-            <span class="label">Name</span>
-            <input
-              type="text"
-              value={profile.name}
-              onfocus={store.beginNaming}
-              oninput={(event) => store.renameProfile(profile, event.currentTarget.value)}
-            />
-          </label>
-          <button class="btn btn-ghost btn-sm" onclick={exportProfile}> Export… </button>
-          <button class="btn btn-ghost btn-sm" onclick={() => removeProfile(profile.name)}>
-            Delete profile
-          </button>
-        </div>
-
-        <h3>Apps</h3>
-        {#if profile.apps.length}
-          {@render chips(profile.apps)}
-        {:else if store.selected === defaultIndex}
-          <p class="muted">No apps: the default profile, used for every other app.</p>
-        {:else}
-          <p class="error-text">
-            Add the apps this profile is for: only one profile can have none.
-          </p>
-        {/if}
-        <form class="row" onsubmit={addApp}>
-          <AppField
-            bind:value={newApp}
-            apps={store.apps}
-            fills="program"
-            recent={store.status?.recentApps}
-            aria-label="App to add"
-            placeholder="App or program, e.g. Word or code.exe"
-          />
-          <button class="btn btn-sm" type="submit" disabled={!newApp.trim()}>Add app</button>
-        </form>
-
-        {#if profile.apps.length || profile.titleWords.length}
-          <h3>Title of the window</h3>
-          {@render chips(profile.titleWords)}
-          <p class="muted small">
-            {#if profile.titleWords.length}
-              Used while one of these is in the title, and then goes before the profile for the
-              whole app. Titles are compared and forgotten: they are never kept or passed on.
-            {:else}
-              Every window. To have a profile for one website or project only, add words from its
-              title, such as YouTube.
-            {/if}
-          </p>
-          <form class="row" onsubmit={addWords}>
-            <input
-              type="text"
-              class="grow"
-              placeholder="Words in the title, e.g. YouTube"
-              aria-label="Words in the title"
-              bind:value={newWords}
-            />
-            <button class="btn btn-sm" type="submit" disabled={!newWords.trim()}>Add words</button>
-          </form>
-        {/if}
-
-        <h3>Hotkeys</h3>
-        <p class="beside">
-          {countHotkeys(profile.bindings)}
-          <button class="btn btn-sm" onclick={() => onhotkeys(profile)}>
-            {profile.bindings.length ? 'Show them' : 'Add some'} in the Hotkeys tab
-          </button>
-        </p>
-        {#if profile.apps.length}
-          <div class="row">
-            <label class="check">
-              <input type="checkbox" bind:checked={profile.onlyOwnHotkeys} />
-              Only this profile's hotkeys
-            </label>
-          </div>
-          <p class="muted small">
-            {#if profile.onlyOwnHotkeys}
-              The default profile's hotkeys and your text shortcuts rest here. The default's
-              lighting still applies, and automations go on.
-            {:else}
-              The default profile's hotkeys and your text shortcuts work here, too. Tick this for a
-              game or a remote desktop, to keep them out of the way.
-            {/if}
-          </p>
-        {/if}
-        {#if plugins.lights.singleKeys || profile.hotkeyLight}
-          <div class="row">
-            <label class="check">
-              <input
-                type="checkbox"
-                checked={profile.hotkeyLight !== null}
-                onchange={(event) =>
-                  (profile.hotkeyLight = event.currentTarget.checked ? { ...LIGHT } : null)}
-              />
-              Light the keys that have hotkeys
-            </label>
-            {#if profile.hotkeyLight}
-              <input
-                type="color"
-                aria-label="Colour of keys with hotkeys"
-                bind:value={profile.hotkeyLight.color}
-              />
-              <label class="check">
-                <input type="checkbox" bind:checked={profile.hotkeyLight.only} />
-                Keep the others dark
-              </label>
-            {/if}
-          </div>
-        {/if}
-
-        <h3>Lighting</h3>
-        <label class="check">
+  <div {@attach occasions(store)}>
+    <section class="card">
+      <div class="card-head">
+        <h2><Icon name="profiles" /> Per-app profiles</h2>
+        <label class="check pause">
           <input
             type="checkbox"
-            checked={profile.matchScreen}
-            disabled={!colourCommands && !profile.matchScreen}
-            onchange={(event) => store.setMatchScreen(event.currentTarget.checked, colourCommands)}
+            checked={store.status?.paused ?? false}
+            onchange={(event) => setPaused(event.currentTarget)}
           />
-          Match the screen's colour
+          Pause
         </label>
-        {#if !controller.ready}
-          {#if !profile.matchScreen}
-            <p class="muted small">Connect a keyboard to turn this on.</p>
-          {/if}
-        {:else if !colourCommands}
-          <p class="muted small">
-            This keyboard's lighting has no colour to follow the screen with.
-          </p>
-        {/if}
-        {#if profile.matchScreen}
-          <p class="beside muted small">
-            {store.ownWay
-              ? 'Profiles follow the screen in their own way for now.'
-              : 'The Screen light in the Live lights tab says how, for every profile.'}
-            <button class="btn btn-sm" onclick={onlivelights}>Open Live lights</button>
-          </p>
-        {/if}
         <p>
-          {#if profile.lighting.length && !controller.ready}
-            Lighting of its own. Connect a keyboard to see what it is.
-          {:else if profile.lighting.length}
-            {describeSettings(profile.lighting, lighting)}
-          {:else if profile.matchScreen}
-            <span class="muted">Otherwise the keyboard's own lighting.</span>
-          {:else}
-            <span class="muted">
-              {profile.apps.length
-                ? 'Same as the default profile.'
-                : "The keyboard's own lighting."}
-            </span>
-          {/if}
+          Change what keys do and how the keyboard lights up, depending on the app in front.
+          Profiles keep working in the background while this window is closed.
         </p>
-        <div class="row">
-          <button
-            class="btn btn-sm"
-            disabled={!lightingNow.length || plugins.lights.off}
-            onclick={() => store.setLighting(lightingNow)}
+      </div>
+      <p class="now" role="status">
+        {#if store.status?.paused}
+          Paused: keys and lighting are left as they are.
+        {:else if store.status?.resting}
+          Resting while this window is in front, so keys can be recorded and lighting edited.
+        {:else}
+          {store.status?.pinned ? 'Staying with' : 'Using'}
+          <strong>{store.status?.profile ?? 'no profile'}</strong>{forApp}{following}{scene}.
+          {#if store.status?.onlyOwnHotkeys}Only its own hotkeys work now.{/if}
+        {/if}
+      </p>
+      {#if store.profiles.length > 1 && !store.status?.paused}
+        <label class="check stay">
+          Use
+          <select
+            value={store.status?.pinned ? store.status.profile : ''}
+            onchange={(event) => stayWith(event.currentTarget)}
           >
-            Use current lighting
-          </button>
-          {#if store.scenes.length}
-            <select aria-label="Use a scene" onchange={(event) => takeScene(event.currentTarget)}>
-              <option value="">Use a scene…</option>
-              {#each store.scenes as scene, index (index)}
-                <option value={index}>{scene.name}</option>
-              {/each}
-            </select>
-          {/if}
-          {#if profile.lighting.length}
-            <button class="btn btn-ghost btn-sm" onclick={() => store.setLighting([])}>
-              Clear lighting
-            </button>
-          {/if}
-        </div>
-        <p class="muted small">
-          {#if !controller.ready}
-            Connect a keyboard to use its current lighting here.
-          {:else if plugins.lights.off}
-            The lights are off. Turn them back on to use how the keyboard looks.
-          {:else}
-            Set up the lighting in the Lighting tab, then use it here.
-          {/if}
-        </p>
-      </section>
-    {/if}
-  </div>
+            <option value="">the profile of the app in front</option>
+            {#each store.working as profile, index (index)}
+              <option value={profile.name}>always {profile.name}</option>
+            {/each}
+          </select>
+        </label>
+      {/if}
+      <Problems {store} />
+    </section>
 
-  <SaveBar {store} {toasts} onshow={onentry} where=" in the Hotkeys tab" />
+    <div class="layout">
+      <nav class="card list" aria-label="Profiles" bind:this={list}>
+        {#each store.profiles as profile, index (index)}
+          <button
+            class="item"
+            class:active={index === store.selected}
+            aria-current={index === store.selected}
+            onclick={() => (store.selected = index)}
+          >
+            <span class="name">{profile.name || 'Unnamed'}</span>
+            <span class="muted small">
+              {store.matters.of(profile) ? 'Not active' : describeUse(profile)}
+            </span>
+          </button>
+        {/each}
+        <button class="btn btn-sm" onclick={() => store.addProfile()}>New profile</button>
+        <ImportProfile {store} {references} {toasts} />
+        {#if suggestions.length}
+          <p class="muted small">Recent apps</p>
+          <div class="chip-tabs">
+            {#each suggestions as app (app)}
+              <button
+                class="chip"
+                title="New profile for {app}"
+                onclick={() => store.addProfile(app)}
+              >
+                + {app}
+              </button>
+            {/each}
+          </div>
+        {/if}
+      </nav>
+
+      {#if store.current}
+        {@const profile = store.current}
+        <section class="card editor" aria-label="Profile settings">
+          <div class="row">
+            <label class="grow">
+              <span class="label">Name</span>
+              <input
+                type="text"
+                value={profile.name}
+                oninput={(event) => store.renameProfile(profile, event.currentTarget.value)}
+              />
+            </label>
+            <button class="btn btn-ghost btn-sm" onclick={exportProfile}> Export… </button>
+            <button class="btn btn-ghost btn-sm" onclick={() => removeProfile(profile.name)}>
+              Delete profile
+            </button>
+          </div>
+
+          <h3>Apps</h3>
+          {#if matter && !matter.unfinished}
+            <p class="error-text">Not active: {matter.text}.</p>
+          {/if}
+          {#if profile.apps.length}
+            {@render chips(profile.apps)}
+          {:else if profile === general}
+            <p class="muted">No apps: the default profile, used for every other app.</p>
+          {:else}
+            <p class="error-text">
+              Add the apps this profile is for: only one profile can have none.
+            </p>
+          {/if}
+          <form
+            class="row"
+            onsubmit={submit(addApp)}
+            onfocusout={leave(addApp, () => store.knowsApp(store.draft.app))}
+            bind:this={appField}
+          >
+            <AppField
+              bind:value={() => store.draft.app, (app) => (store.draft = { ...store.draft, app })}
+              apps={store.apps}
+              fills="program"
+              recent={store.status?.recentApps}
+              aria-label="App to add"
+              placeholder="App or program, e.g. Word or code.exe"
+            />
+            <button class="btn btn-sm" type="submit" disabled={!store.draft.app.trim()}>
+              Add app
+            </button>
+          </form>
+          <p class="error-text" role="status">{whyNot(store.draft.app)}</p>
+
+          {#if profile.apps.length || profile.titleWords.length}
+            <h3>Title of the window</h3>
+            {@render chips(profile.titleWords)}
+            <p class="muted small">
+              {#if profile.titleWords.length}
+                Used while one of these is in the title, and then goes before the profile for the
+                whole app. Titles are compared and forgotten: they are never kept or passed on.
+              {:else}
+                Every window. To have a profile for one website or project only, add words from its
+                title, such as YouTube.
+              {/if}
+            </p>
+            <form class="row" onsubmit={submit(addWords)} onfocusout={leave(addWords)}>
+              <input
+                type="text"
+                class="grow"
+                placeholder="Words in the title, e.g. YouTube"
+                aria-label="Words in the title"
+                bind:value={
+                  () => store.draft.words, (words) => (store.draft = { ...store.draft, words })
+                }
+              />
+              <button class="btn btn-sm" type="submit" disabled={!store.draft.words.trim()}>
+                Add words
+              </button>
+            </form>
+            <p class="error-text" role="status">{whyNot(store.draft.words)}</p>
+          {/if}
+
+          <h3>Hotkeys</h3>
+          <p class="beside">
+            {countHotkeys(profile.bindings)}
+            <button class="btn btn-sm" onclick={() => onhotkeys(profile)}>
+              {profile.bindings.length ? 'Show them' : 'Add some'} in the Hotkeys tab
+            </button>
+          </p>
+          {#if profile.apps.length}
+            <div class="row">
+              <label class="check">
+                <input type="checkbox" bind:checked={profile.onlyOwnHotkeys} />
+                Only this profile's hotkeys
+              </label>
+            </div>
+            <p class="muted small">
+              {#if profile.onlyOwnHotkeys}
+                The default profile's hotkeys and your text shortcuts rest here. The default's
+                lighting still applies, and automations go on.
+              {:else}
+                The default profile's hotkeys and your text shortcuts work here, too. Tick this for
+                a game or a remote desktop, to keep them out of the way.
+              {/if}
+            </p>
+          {/if}
+          {#if plugins.lights.singleKeys || profile.hotkeyLight}
+            <div class="row">
+              <label class="check">
+                <input
+                  type="checkbox"
+                  checked={profile.hotkeyLight !== null}
+                  onchange={(event) =>
+                    (profile.hotkeyLight = event.currentTarget.checked ? { ...LIGHT } : null)}
+                />
+                Light the keys that have hotkeys
+              </label>
+              {#if profile.hotkeyLight}
+                <input
+                  type="color"
+                  aria-label="Colour of keys with hotkeys"
+                  bind:value={profile.hotkeyLight.color}
+                />
+                <label class="check">
+                  <input type="checkbox" bind:checked={profile.hotkeyLight.only} />
+                  Keep the others dark
+                </label>
+              {/if}
+            </div>
+          {/if}
+
+          <h3>Lighting</h3>
+          <label class="check">
+            <input
+              type="checkbox"
+              checked={profile.matchScreen}
+              disabled={!colourCommands && !profile.matchScreen}
+              onchange={(event) =>
+                store.setMatchScreen(event.currentTarget.checked, colourCommands)}
+            />
+            Match the screen's colour
+          </label>
+          {#if !controller.ready}
+            {#if !profile.matchScreen}
+              <p class="muted small">Connect a keyboard to turn this on.</p>
+            {/if}
+          {:else if !colourCommands}
+            <p class="muted small">
+              This keyboard's lighting has no colour to follow the screen with.
+            </p>
+          {/if}
+          {#if profile.matchScreen}
+            <p class="beside muted small">
+              {store.ownWay
+                ? 'Profiles follow the screen in their own way for now.'
+                : 'The Screen light in the Live lights tab says how, for every profile.'}
+              <button class="btn btn-sm" onclick={onlivelights}>Open Live lights</button>
+            </p>
+          {/if}
+          <p>
+            {#if profile.lighting.length && !controller.ready}
+              Lighting of its own. Connect a keyboard to see what it is.
+            {:else if profile.lighting.length}
+              {describeSettings(profile.lighting, lighting)}
+            {:else if profile.matchScreen}
+              <span class="muted">Otherwise the keyboard's own lighting.</span>
+            {:else}
+              <span class="muted">
+                {profile.apps.length
+                  ? 'Same as the default profile.'
+                  : "The keyboard's own lighting."}
+              </span>
+            {/if}
+          </p>
+          <div class="row">
+            <button
+              class="btn btn-sm"
+              disabled={!lightingNow.length || plugins.lights.off}
+              onclick={() => store.setLighting(lightingNow)}
+            >
+              Use current lighting
+            </button>
+            {#if store.scenes.length}
+              <select aria-label="Use a scene" onchange={(event) => takeScene(event.currentTarget)}>
+                <option value="">Use a scene…</option>
+                {#each store.scenes as scene, index (index)}
+                  <option value={index}>{scene.name}</option>
+                {/each}
+              </select>
+            {/if}
+            {#if profile.lighting.length}
+              <button class="btn btn-ghost btn-sm" onclick={() => store.setLighting([])}>
+                Clear lighting
+              </button>
+            {/if}
+          </div>
+          <p class="muted small">
+            {#if !controller.ready}
+              Connect a keyboard to use its current lighting here.
+            {:else if plugins.lights.off}
+              The lights are off. Turn them back on to use how the keyboard looks.
+            {:else}
+              Set up the lighting in the Lighting tab, then use it here.
+            {/if}
+          </p>
+        </section>
+      {/if}
+    </div>
+
+    <SavedLine {store} {toasts} tab="profiles" {onentry} onprofile={show} />
+  </div>
 {:else}
   <p class="muted">Loading profiles…</p>
 {/if}
 
 <style>
+  .error-text:empty {
+    margin: 0;
+  }
+
   .check {
     display: inline-flex;
     align-items: center;

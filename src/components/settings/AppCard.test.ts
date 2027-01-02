@@ -64,27 +64,40 @@ describe('the app itself', () => {
     expect(screen.getByRole('button', { name: 'Factory reset' })).toBeVisible();
   });
 
-  it('asks before quitting loses edits, also from the tray', async () => {
-    const native = new FakeNative();
+  /** Begins to type the name of a profile. */
+  async function typeName(native: FakeNative) {
     render(App, { props: { native } });
-    await fireEvent.click(await screen.findByRole('tab', { name: 'Hotkeys' }));
-    await fireEvent.click(await screen.findByRole('button', { name: 'Add hotkey' }));
+    await fireEvent.click(await screen.findByRole('tab', { name: 'Profiles' }));
+    await fireEvent.input(await screen.findByLabelText('Name'), { target: { value: 'Mine' } });
     await waitFor(() => expect(native.unsaved).toBe(true));
-    expect(tabNames()).toContain('Hotkeys (unsaved changes)');
+  }
 
+  it('saves what is being typed when it quits from the tray, and asks nothing', async () => {
+    const native = new FakeNative();
+    await typeName(native);
+    native.quitFromTray();
+    await waitFor(() => expect(native.running).toBe(false));
+    expect(native.heard).toBe(1);
+    expect(native.profiles.profiles[0]?.name).toBe('Mine');
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+
+  it('asks before quitting loses what could not be saved', async () => {
+    const native = new FakeNative();
+    await typeName(native);
+    native.rejectSave = 'the disk is full';
     native.quitFromTray();
     const question = await screen.findByRole('dialog');
     expect(question).toHaveTextContent('Quit without saving?');
-    expect(native.heard).toBe(1);
+    expect(question).toHaveTextContent('could not be saved: the disk is full');
     await fireEvent.click(within(question).getByRole('button', { name: 'Cancel' }));
     expect(native.running).toBe(true);
 
+    // Each time is a new try.
     await fireEvent.click(screen.getByRole('tab', { name: 'Settings' }));
-    const quit = await screen.findByRole('button', { name: 'Quit' });
-    await fireEvent.click(quit);
-    expect(await screen.findByRole('dialog')).toHaveTextContent('loses those changes');
-    await fireEvent.click(screen.getByRole('button', { name: 'Quit without saving' }));
+    await fireEvent.click(await screen.findByRole('button', { name: 'Quit' }));
     await waitFor(() => expect(native.running).toBe(false));
+    expect(native.profiles.profiles[0]?.name).toBe('Mine');
   });
 
   it('asks before quitting loses macros of the keyboard', async () => {
@@ -98,7 +111,11 @@ describe('the app itself', () => {
     await waitFor(() => expect(tabNames()).toContain('Keyboard macros (unsaved changes)'));
     expect(native.unsaved).toBe(true);
     native.quitFromTray();
-    expect(await screen.findByRole('dialog')).toHaveTextContent('Quit without saving?');
+    expect(await screen.findByRole('dialog')).toHaveTextContent(
+      'The Keyboard macros tab has changes you did not save. Quitting now loses that.',
+    );
+    await fireEvent.click(screen.getByRole('button', { name: 'Quit without saving' }));
+    await waitFor(() => expect(native.running).toBe(false));
   });
 
   it('quits at once when everything is saved', async () => {

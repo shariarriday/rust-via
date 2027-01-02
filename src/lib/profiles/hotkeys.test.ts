@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  atWork,
   aloneIn,
   countHotkeys,
   hotkeysNow,
@@ -9,8 +10,6 @@ import {
   readHotkey,
   remarkOn,
   sameKeys,
-  unsavedKeys,
-  withoutUnfinished,
 } from './hotkeys';
 import type { Binding, Matter, Profile } from './model';
 import { newProfile } from '../../test/fake-native';
@@ -45,34 +44,23 @@ describe('hotkeys', () => {
 
   it('points out a key that cannot act at once and be held for others', () => {
     const caps = profile('Default', [], 'CAPS+T', 'kc_caps', 'Ctrl+CAPS', 'T', 'caps + t');
-    const notes = () => listHotkeys([caps]).map(({ note }) => note?.text ?? null);
-    expect(notes()).toEqual([
-      'Used twice in this profile',
+    const [pair, alone, , , again] = caps.bindings;
+    const notes = (...aside: Binding[]) =>
+      listHotkeys([caps], (one) => aside.includes(one)).map(({ note }) => note?.text ?? null);
+    // Only the one that is not at work is told, as nothing is wrong with the other.
+    expect(notes(alone!, again!)).toEqual([
+      null,
       'Also held for other keys in this profile, so "Pressed" cannot be told apart',
       null,
       null,
       'Used twice in this profile',
     ]);
     caps.bindings.pop();
-    expect(notes()[0]).toBe(
+    expect(notes(pair!)[0]).toBe(
       'CAPS is "Pressed" in this profile, so it cannot be held for another key',
     );
-    caps.bindings[1]!.when = 'tap';
-    expect(notes()).toEqual([null, null, null, null]);
-  });
-
-  it('names the ones that are not as they were saved', () => {
-    const saved = [profile('Default', [], 'F1', 'F2', 'F3'), profile('Code', ['code'], 'F4')];
-    const now = structuredClone(saved);
-    expect(unsavedKeys(now, saved)).toEqual([]);
-    now[0]!.name = 'Everywhere';
-    now[0]!.bindings[0]!.value = 'y';
-    now[0]!.bindings.splice(1, 1);
-    now[0]!.bindings.push(...profile('', [], 'F5', '').bindings);
-    expect(unsavedKeys(now, saved)).toEqual(['F1', 'F5', 'one without keys', 'F2']);
-    // The same keys do something else in another app.
-    now[1]!.apps = ['vim'];
-    expect(unsavedKeys(now, saved)).toContain('F4');
+    alone!.when = 'tap';
+    expect(notes(pair!)).toEqual([null, null, null, null]);
   });
 
   it('counts the ones of a profile', () => {
@@ -127,25 +115,30 @@ describe('hotkeys', () => {
     expect(line({ trigger: '', action: 'open', value: ' ' })).toBe('Open or focus app');
   });
 
-  it('leaves out what is unfinished, by its place', () => {
-    const profiles = [profile('Default', [], 'F1', '', 'F3'), profile('Code', ['code'], '', 'F5')];
+  it('leaves out what is not at work, by its place', () => {
+    const profiles = [
+      profile('Default', [], 'F1', '', 'F1', 'F3'),
+      profile('New', [], 'F4'),
+      profile('Code', ['code'], '', 'F5'),
+    ];
     const about = (change: Partial<Matter>): Matter => {
       return { list: 'bindings', profile: 0, at: 1, unfinished: true, text: '', ...change };
     };
     const matters = [
       about({}),
       about({ at: 2, unfinished: false }),
-      about({ profile: 1, at: 0 }),
+      about({ profile: 2, at: 0 }),
       { list: 'macros', at: 0, unfinished: true, text: '' } as const,
+      { list: 'profiles', at: 1, unfinished: true, text: '' } as const,
     ];
-    const left = withoutUnfinished(profiles, matters);
+    const left = atWork(profiles, matters);
     expect(left.map(({ bindings }) => bindings.map(({ trigger }) => trigger))).toEqual([
       ['F1', 'F3'],
       ['F5'],
     ]);
   });
 
-  it('tells only the unfinished one that its keys are taken', () => {
+  it('tells only the one that is not at work that its keys are taken', () => {
     const nothing = { macros: [], plugins: [], profiles: [], scenes: [], outputs: [], layouts: [] };
     const first = profile('Default', [], 'F1', 'kc_f1', 'CAPS+T', 'CAPS', 'F2');
     const second = profile('Code', ['x'], 'F1', 'F2');
@@ -159,20 +152,15 @@ describe('hotkeys', () => {
     const begun = [again!, caps!, second.bindings[1]!];
     const used = 'kc_f1 is already used: Run x';
     expect(remarks(...begun)).toEqual([null, used, null, held, null, replaces, replaces]);
-    expect(list(...begun).some(({ note }) => note?.clash)).toBe(false);
 
     again!.when = 'hold';
     first.bindings[0]!.when = 'hold';
     expect(remarks(...begun)[1]).toBe('kc_f1 is already used, held: Run x');
     again!.when = 'tap';
     expect(remarks(...begun)[1]).toBeNull();
-
-    // Once they are finished, both are marked, and neither can be saved.
+    // Two that are not at work are in nobody's way.
     again!.when = 'hold';
-    const notes = list().slice(0, 2);
-    expect(notes.map(({ note }) => note)).toEqual(
-      Array(2).fill({ text: 'Used twice in this profile', clash: true }),
-    );
+    expect(list(first.bindings[0]!, again!)[1]?.note).toBeNull();
   });
 
   it('lets one key be tapped, held and double-tapped', () => {
@@ -181,23 +169,25 @@ describe('hotkeys', () => {
     first!.when = 'tap';
     second!.when = 'hold';
     third!.when = 'double';
-    const clashes = () => listHotkeys([caps]).map(({ note }) => note?.clash ?? false);
-    expect(clashes()).toEqual([false, false, false]);
+    const clash = () => listHotkeys([caps], (one) => one === third)[2]?.note?.text;
+    expect(clash()).toBeUndefined();
     third!.when = 'press';
-    expect(clashes()).toEqual([true, true, true]);
+    expect(clash()).toContain('"Pressed" cannot be told apart');
     third!.when = 'tap';
-    expect(listHotkeys([caps])[0]?.note?.text).toBe('Used twice in this profile');
+    expect(clash()).toBe('Used twice in this profile');
   });
 
   it('points out keys used twice and keys that stand in for the default ones', () => {
     const general = profile('Default', [], 'F1', 'F2');
     const code = profile('Code', ['code'], 'f1', 'F3', 'F3');
-    const notes = () => listHotkeys([general, code]).map(({ note }) => note?.text ?? null);
+    const last = code.bindings[2];
+    const notes = () =>
+      listHotkeys([general, code], (one) => one === last).map(({ note }) => note?.text ?? null);
     expect(notes()).toEqual([
       null,
       null,
       'Replaces the one in Default',
-      'Used twice in this profile',
+      null,
       'Used twice in this profile',
     ]);
     code.bindings[2]!.enabled = false;

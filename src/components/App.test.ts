@@ -66,20 +66,96 @@ describe('App', () => {
     expect(await screen.findByRole('navigation', { name: 'Profiles' })).toBeInTheDocument();
   });
 
-  it('keeps unsaved profile edits while switching tabs', async () => {
+  it('saves what is typed when the tab is left or the window loses the focus', async () => {
     const native = new FakeNative();
     native.plug(nut65Keyboard());
     render(App, { props: { native } });
     await fireEvent.click(await screen.findByRole('tab', { name: 'Profiles' }));
-    await fireEvent.click(await screen.findByRole('button', { name: '+ firefox' }));
+    const saved = () => native.profiles.profiles[0]?.name;
+    const type = (value: string) =>
+      fireEvent.input(screen.getByLabelText('Name'), { target: { value } });
+    await screen.findByLabelText('Name');
+    await type('Everywhere');
+    expect(await screen.findByText('Saves when you leave this field.')).toBeVisible();
+    expect(saved()).toBe('Default');
+    // No tab has to be told apart meanwhile.
+    expect(screen.getByRole('tab', { name: 'Profiles' })).toBeInTheDocument();
     await fireEvent.click(await screen.findByRole('tab', { name: 'Lighting' }));
-    // The tab says so meanwhile. The other one shows nothing of it.
-    expect(screen.getByRole('tab', { name: 'Hotkeys' })).toBeInTheDocument();
-    await fireEvent.click(screen.getByRole('tab', { name: 'Profiles (unsaved changes)' }));
-    expect(screen.getByText('Unsaved changes')).toBeInTheDocument();
-    expect(screen.getByLabelText('Name')).toHaveValue('firefox');
-    await fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
-    expect(await screen.findByRole('tab', { name: 'Profiles' })).toBeInTheDocument();
+    await waitFor(() => expect(saved()).toBe('Everywhere'));
+
+    await fireEvent.click(screen.getByRole('tab', { name: 'Profiles' }));
+    // It can still be undone.
+    expect(screen.getByRole('button', { name: 'Undo' })).toBeEnabled();
+    await type('All');
+    await fireEvent.blur(window);
+    await waitFor(() => expect(saved()).toBe('All'));
+  });
+
+  it('does not run half a command while the user looks for the rest', async () => {
+    const native = new FakeNative();
+    const begun = { trigger: { on: 'appFront', app: 'chrome.exe' }, action: 'run' } as const;
+    native.profiles.rules = [{ ...begun, value: 'calc', enabled: true }];
+    native.profiles.snippets = [{ typed: ';hi', text: 'Hello', enabled: true }];
+    native.profiles.macros = [{ name: 'Greet', text: 'Hello' }];
+    render(App, { props: { native } });
+    await fireEvent.click(await screen.findByRole('tab', { name: 'Hotkeys' }));
+    const unfold = async (card: string) => {
+      const region = within(await screen.findByRole('region', { name: card }));
+      await fireEvent.click(region.getByRole('button', { expanded: false }));
+    };
+    const type = (label: string, value: string) =>
+      fireEvent.input(screen.getByLabelText(label), { target: { value } });
+    await unfold('Automations');
+    await type('Action value', 'del C:\\tem');
+    await fireEvent.blur(window);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(native.profiles.rules[0]?.value).toBe('calc');
+    expect(screen.getByText('Saves when you leave this entry.')).toBeVisible();
+    // Going on to another entry is another matter.
+    await unfold('Text shortcuts');
+    await waitFor(() => expect(native.profiles.rules[0]?.value).toBe('del C:\\tem'));
+
+    await type('What takes its place', 'Hel');
+    await fireEvent.blur(window);
+    await unfold('Computer macros');
+    await waitFor(() => expect(native.profiles.snippets[0]?.text).toBe('Hel'));
+    await type('What Greet types', 'Hel');
+    await fireEvent.blur(window);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(native.profiles.macros[0]?.text).toBe('Hello');
+    native.close();
+    await waitFor(() => expect(native.profiles.macros[0]?.text).toBe('Hel'));
+  });
+
+  it('has the focus on its tab when something came back on another one', async () => {
+    const native = new FakeNative();
+    const hotkey = { action: 'run', value: 'calc', when: 'press', enabled: true } as const;
+    native.profiles.profiles[0]!.bindings = [{ ...hotkey, trigger: 'F1' }];
+    render(App, { props: { native } });
+    await fireEvent.click(await screen.findByRole('tab', { name: 'Hotkeys' }));
+    await fireEvent.click(await screen.findByRole('button', { name: /^F1/ }));
+    await fireEvent.click(screen.getByRole('button', { name: 'Remove key F1' }));
+    await fireEvent.click(screen.getByRole('tab', { name: 'Profiles' }));
+    const message = (await screen.findByText('Deleted the hotkey F1.')).parentElement!;
+    const undo = within(message).getByRole('button', { name: 'Undo' });
+    undo.focus();
+    await fireEvent.click(undo);
+    await waitFor(() => expect(native.profiles.profiles[0]?.bindings).toHaveLength(1));
+    await waitFor(() => expect(screen.getByRole('tab', { name: 'Profiles' })).toHaveFocus());
+  });
+
+  it('says so on any tab when edits could not be saved', async () => {
+    const native = new FakeNative();
+    native.plug(nut65Keyboard());
+    render(App, { props: { native } });
+    await fireEvent.click(await screen.findByRole('tab', { name: 'Profiles' }));
+    await screen.findByLabelText('Name');
+    native.rejectSave = 'the disk is full';
+    await fireEvent.input(screen.getByLabelText('Name'), { target: { value: 'Everywhere' } });
+    await fireEvent.click(screen.getByRole('tab', { name: 'Live lights' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Could not save hotkeys and profiles: the disk is full',
+    );
   });
 
   it('offers the keymap that an update has reset, but not after a reset here', async () => {
@@ -191,12 +267,8 @@ describe('App', () => {
     native.profiles.profiles = [newProfile('Default', { bindings })];
     render(App, { props: { native } });
     await fireEvent.click(await screen.findByRole('tab', { name: /^Profiles/ }));
-    const wrong = '1 entry in the Hotkeys tab is wrong. Put it right to save.';
-    expect(await screen.findByText(wrong)).toBeVisible();
-    const unfinished = '1 unfinished in the Hotkeys tab: kept, but does nothing yet.';
-    expect(screen.getByText(unfinished)).toBeVisible();
-    const show = { name: 'Show what is wrong or unfinished in the Hotkeys tab' };
-    await fireEvent.click(screen.getByRole('button', show));
+    expect(await screen.findByText('Not active: 2 hotkeys in the Hotkeys tab.')).toBeVisible();
+    await fireEvent.click(screen.getByRole('button', { name: 'Show what is not active' }));
     await waitFor(() => expect(screen.getByLabelText('Key or shortcut')).toHaveFocus());
     expect(screen.getByLabelText('Key or shortcut')).toHaveValue('Ctrl+nope');
     expect(screen.getByRole('tab', { name: 'Hotkeys' })).toHaveAttribute('aria-selected', 'true');
@@ -269,7 +341,7 @@ describe('App', () => {
     expect(tabNames()).toEqual(['Connect', 'Live lights', 'Hotkeys', 'Profiles', 'Settings']);
     await fireEvent.click(screen.getByRole('tab', { name: 'Hotkeys' }));
     await fireEvent.click(await screen.findByRole('button', { name: 'Add hotkey' }));
-    expect(screen.getByRole('button', { name: 'Save changes' })).toBeEnabled();
+    expect(await screen.findByText('Not active: 1 hotkey.')).toBeVisible();
   });
 
   it('saves a lighting edit at once when another window comes to the front', async () => {

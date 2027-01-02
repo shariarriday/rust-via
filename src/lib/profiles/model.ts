@@ -179,15 +179,23 @@ export interface ProfilesConfig {
   screen: ScreenSettings;
   /** Milliseconds that tell a tap from a hold. */
   tapTime: number;
+  /**
+   * What was not active when they were like this. Whoever goes back to them passes it on, so
+   * that of two that clash the same one works again. Left out when nobody knows.
+   */
+  inactive?: readonly Place[];
 }
 
-/** What is the matter with an entry (src-tauri/src/profiles/unfinished.rs). */
-export interface Matter {
-  /** Where the entry is; `profile` is only for bindings. */
-  readonly list: 'bindings' | 'macros' | 'snippets' | 'rules';
+/** Where an entry is; `profile` is only for bindings. */
+export interface Place {
+  readonly list: 'profiles' | 'bindings' | 'macros' | 'snippets' | 'rules';
   readonly profile?: number;
   readonly at: number;
-  /** It lacks something: it is kept, but not at work. Otherwise it is wrong, and cannot be saved. */
+}
+
+/** Why an entry is not at work (src-tauri/src/profiles/aside.rs). */
+export interface Matter extends Place {
+  /** It only lacks something. Otherwise it is wrong. Either way it is kept, and does nothing. */
   readonly unfinished: boolean;
   /** Such as `choose the program to open`. */
   readonly text: string;

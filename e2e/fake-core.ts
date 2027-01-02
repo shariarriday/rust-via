@@ -1,4 +1,7 @@
 import type { Page } from '@playwright/test';
+import { judge } from '../src/test/judge';
+
+type Judge = typeof judge;
 
 /** What the desktop app's core answers, by command. */
 export const ANSWERS = {
@@ -102,6 +105,7 @@ export const ANSWERS = {
  * that. In the page, `answers` can be changed; `saved`, `tried` and `shown` hold what it was sent.
  */
 export async function withCore(page: Page, change: Record<string, unknown> = {}) {
+  await page.addInitScript({ content: `window.judge = ${judge}` });
   await page.addInitScript(
     (answers: Record<string, unknown>) => {
       /** Keys that were written: layer, row, column and the two bytes of the keycode. */
@@ -122,32 +126,21 @@ export async function withCore(page: Page, change: Record<string, unknown> = {})
         const start = high * 256 + low;
         return [0x12, high, low, size, ...Array.from({ length: size }, (_, i) => byte(start + i))];
       };
-      /** What the core says about hotkeys and text shortcuts, roughly. */
-      const matters = ({ profiles, snippets }: typeof ANSWERS.get_profiles) => {
-        const lacking = (texts: string[]) => texts.findIndex((text) => !text.trim());
-        const lists = [
-          ...profiles.map(({ bindings }, profile) => ({
-            place: { list: 'bindings', profile },
-            entries: bindings.map(({ trigger, action, value }) => ({
-              lacks: lacking([trigger, ['overlay', 'nothing'].includes(action) ? '-' : value]),
-              wrong: trigger.includes('nope') && `unknown key "nope" in "${trigger}"`,
-            })),
-          })),
-          {
-            place: { list: 'snippets' },
-            entries: (snippets as { typed: string; text: string }[]).map(({ typed, text }) => ({
-              lacks: lacking([typed, text]),
-              wrong: false,
-            })),
-          },
-        ];
-        const says = ['it has no keys yet', 'say what it does'];
-        return lists.flatMap(({ place, entries }) =>
-          entries.flatMap(({ lacks, wrong }, at) => {
-            const text = says[lacks] ?? wrong;
-            return text ? [{ ...place, at, unfinished: lacks >= 0, text }] : [];
-          }),
-        );
+      const { judge } = window as unknown as { judge: Judge };
+      type Profiles = Parameters<Judge>[0];
+      /** Profiles with the places of what is not active, as the core keeps them. */
+      const judged = (profiles: Profiles, before?: Profiles): Profiles => {
+        const found = judge(profiles, before);
+        return { ...profiles, inactive: found.map(({ unfinished: _, text: __, ...at }) => at) };
+      };
+      let last = judged(answers.get_profiles as Profiles);
+      const save = (profiles: Profiles, finished: boolean) => {
+        if (answers.cannot_save) throw answers.cannot_save;
+        const next = judged(profiles, last);
+        if (finished && next.inactive!.length > last.inactive!.length) throw 'it is not finished';
+        last = next;
+        saved.push(profiles);
+        return next.inactive;
       };
       const saved: unknown[] = [];
       const tried: unknown[] = [];
@@ -173,12 +166,9 @@ export async function withCore(page: Page, change: Record<string, unknown> = {})
           transformCallback: () => 1,
           invoke: async (command: string, args: Record<string, never>) => {
             if (command === 'via_request') return via(args.command);
-            if (command === 'check_profiles') return matters(args.config);
-            if (command === 'save_profiles') {
-              const wrong = matters(args.config).find(({ unfinished }) => !unfinished);
-              if (wrong) throw wrong.text;
-              saved.push(args.config);
-            }
+            if (command === 'get_profiles') return structuredClone(last);
+            if (command === 'check_profiles') return judge(args.config, last);
+            if (command === 'save_profiles') return save(args.config, args.finished);
             if (command === 'try_hotkeys') return tried.push(args.profile) && args.profile !== null;
             if (command === 'turn_on_plugin') return turnOn(args.id);
             if (command === 'show_plugin') return shown.push(args.id) > 0;

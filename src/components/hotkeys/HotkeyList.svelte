@@ -4,13 +4,16 @@
   import type { References } from '$lib/profiles/actions';
   import { short } from '$lib/profiles/check';
   import { readHotkey, remarkOn, type Hotkey } from '$lib/profiles/hotkeys';
-  import { describeUse, type Binding, type Profile } from '$lib/profiles/model';
+  import { describeUse, type Binding, type Matter, type Profile } from '$lib/profiles/model';
+  import { deleteAndOffer } from '$lib/state/delete';
   import { goThroughLines, type Folds } from '$lib/state/folds.svelte';
   import type { ProfilesStore } from '$lib/state/profiles.svelte';
+  import type { ToastStore } from '$lib/state/toasts.svelte';
 
   // The hotkeys that are shown, by profile, as one list for the keyboard.
   interface Props {
     store: ProfilesStore;
+    toasts: ToastStore;
     hotkeys: readonly Hotkey[];
     folds: Folds<Binding>;
     references: References;
@@ -18,33 +21,57 @@
     onedit: (binding: Binding) => void;
   }
 
-  let { store, hotkeys, folds, references, onedit }: Props = $props();
+  let { store, toasts, hotkeys, folds, references, onedit }: Props = $props();
   const groups = $derived(
     store.profiles
       .map((profile) => ({ profile, own: hotkeys.filter((one) => one.profile === profile) }))
       .filter(({ own }) => own.length),
   );
   const nameOf = (profile: Profile) => profile.name || 'Unnamed';
-  const removed = (profile: Profile, binding: Binding) => () =>
-    profile.bindings.splice(profile.bindings.indexOf(binding), 1);
+  const removed = (profile: Profile, binding: Binding) => () => {
+    const at = profile.bindings.indexOf(binding);
+    deleteAndOffer(store, toasts, {
+      said: `Deleted the hotkey${binding.trigger.trim() && ` ${binding.trigger.trim()}`}.`,
+      change: () => profile.bindings.splice(at, 1),
+      show: () => {
+        const back = profile.bindings[at];
+        // Also when it is not among those that were looked for meanwhile.
+        if (back) onedit(back);
+        return folds.goTo(back);
+      },
+    });
+  };
+
+  /** Why it is not at work, and what else there is to know. */
+  function tell(hotkey: Hotkey): { matter: Matter | null; note: string | null } {
+    const { binding, note } = hotkey;
+    const matter = store.matters.of(binding);
+    const remark = remarkOn(hotkey, references);
+    if (!matter || matter.unfinished) return { matter, note: remark };
+    // Who has its keys says more than that they are taken, and everything else says it again.
+    const isTaken = remark && note?.other?.when === binding.when;
+    return { matter: isTaken ? { ...matter, text: remark } : matter, note: null };
+  }
 </script>
 
 <div role="presentation" onkeydown={goThroughLines}>
   {#each groups as { profile, own } (profile)}
     {#if store.profiles.length > 1}
-      <h3>{nameOf(profile)} <span class="muted">{describeUse(profile)}</span></h3>
+      {@const aside = store.matters.of(profile)}
+      <h3>
+        {nameOf(profile)}
+        <span class="muted">{aside ? `not active: ${aside.text}` : describeUse(profile)}</span>
+      </h3>
     {/if}
     <ul aria-label="Hotkeys of {nameOf(profile)}">
       {#each own as hotkey (hotkey.binding)}
-        {@const { binding, index, note } = hotkey}
+        {@const { binding, index } = hotkey}
         {@const { keys, how, what } = readHotkey(binding, references)}
         <EntryLine
           entry={binding}
           {folds}
           name="hotkey {keys || 'without keys'}"
-          matter={store.matters.of(binding)}
-          note={remarkOn(hotkey, references)}
-          clash={note?.clash}
+          {...tell(hotkey)}
           bind:enabled={binding.enabled}
         >
           {#snippet line()}

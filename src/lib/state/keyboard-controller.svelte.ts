@@ -24,6 +24,7 @@ import { debounce, errorMessage, LatestValueQueue, type Debounced } from '$lib/u
 import type { Rgb } from '$lib/utils/color';
 import { ViaClient } from '$lib/via/client';
 import type { Keymap } from '$lib/via/keymap';
+import { Edits } from './edits.svelte';
 import type { ToastKind } from './toasts.svelte';
 
 export type ConnectionState =
@@ -55,8 +56,6 @@ export interface KeyChange {
   readonly keycode: number;
 }
 
-/** How many edits of the keymap can be undone. */
-const MAX_HISTORY = 100;
 /** Where QMK keeps the lighting effect: of the underglow and of the keys. */
 const EFFECTS = ['2,2', '3,2'];
 /** The effect that shows one colour. */
@@ -88,9 +87,8 @@ export class KeyboardController {
   unsupportedMenuIds = $state.raw<readonly string[]>([]);
   layoutOptions = $state.raw<number[]>([]);
 
-  /** Keymap edits to undo and to do again, the latest last. */
-  private past = $state.raw<readonly (readonly KeyChange[])[]>([]);
-  private undone = $state.raw<readonly (readonly KeyChange[])[]>([]);
+  /** Edits of the keymap. */
+  private readonly keyEdits = new Edits<readonly KeyChange[]>();
 
   private device: RawHidDevice | null = null;
   private channel: CommandChannel | null = null;
@@ -197,10 +195,7 @@ export class KeyboardController {
   /** Changes keys in one step, which can be undone. */
   async setKeys(changes: readonly KeyChange[]): Promise<void> {
     const { before, done } = this.writeKeys(changes);
-    if (before.length) {
-      this.past = [...this.past, before].slice(-MAX_HISTORY);
-      this.undone = [];
-    }
+    if (before.length) this.keyEdits.note(before);
     await done;
   }
 
@@ -213,29 +208,24 @@ export class KeyboardController {
   }
 
   get canUndo(): boolean {
-    return this.past.length > 0;
+    return this.keyEdits.canUndo;
   }
 
   get canRedo(): boolean {
-    return this.undone.length > 0;
+    return this.keyEdits.canRedo;
   }
 
-  async undo(): Promise<void> {
-    const last = this.past.at(-1);
-    if (!last) return;
-    const { before, done } = this.writeKeys(last);
-    this.past = this.past.slice(0, -1);
-    this.undone = [...this.undone, before];
-    await done;
-  }
+  undo = (): Promise<void> => this.travel('undo');
+  redo = (): Promise<void> => this.travel('redo');
 
-  async redo(): Promise<void> {
-    const last = this.undone.at(-1);
-    if (!last) return;
-    const { before, done } = this.writeKeys(last);
-    this.undone = this.undone.slice(0, -1);
-    this.past = [...this.past, before];
-    await done;
+  private async travel(way: 'undo' | 'redo'): Promise<void> {
+    let written = Promise.resolve();
+    this.keyEdits[way]((changes) => {
+      const { before, done } = this.writeKeys(changes);
+      written = done;
+      return before;
+    });
+    await written;
   }
 
   /**
@@ -272,16 +262,10 @@ export class KeyboardController {
     return { before, done };
   }
 
-  /** For when the keymap changes in a way that cannot be undone. */
-  private forgetEdits(): void {
-    this.past = [];
-    this.undone = [];
-  }
-
   async resetKeymap(): Promise<void> {
     const service = this.requireService();
     await service.client.resetKeymap();
-    this.forgetEdits();
+    this.keyEdits.forget();
     this.keymap = await service.readKeymap(this.requireInfo().layerCount);
   }
 
@@ -522,7 +506,7 @@ export class KeyboardController {
     const definition = this.requireDefinition();
     const { contents, warnings } = this.readBackup(json);
 
-    this.forgetEdits();
+    this.keyEdits.forget();
     await service.writeLayers(contents.layers, $state.snapshot(this.keymap));
     this.keymap = await service.readKeymap(info.layerCount);
 
@@ -589,7 +573,7 @@ export class KeyboardController {
       legends: this.deps.legends,
     });
     this.keymap = keymap;
-    this.forgetEdits();
+    this.keyEdits.forget();
     this.macros = macros;
     this.macroDraft = null;
     this.menuValues = menu.values;
@@ -638,7 +622,7 @@ export class KeyboardController {
     this.info = null;
     this.codec = null;
     this.keymap = [];
-    this.forgetEdits();
+    this.keyEdits.forget();
     this.macros = [];
     this.menuValues = {};
     this.lightBar = null;

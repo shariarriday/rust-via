@@ -37,6 +37,20 @@ describe('desktop backups', () => {
     expect((await other.plugins()).slice(0, 2).map(({ id }) => id)).toEqual(['music', 'timer']);
   });
 
+  it('has the same one of two hotkeys active on another computer', async () => {
+    const native = await used();
+    const { profiles } = await native.getProfiles();
+    // The user has put it before the one that has the key.
+    const [first] = profiles[0]!.bindings;
+    profiles[0]!.bindings.unshift({ ...first!, value: 'notepad' });
+    await native.saveProfiles({ ...native.profiles, profiles });
+    const backup = await collectDesktop(native);
+    expect(backup.profiles.inactive).toEqual([{ list: 'bindings', profile: 0, at: 0 }]);
+    const other = new FakeNative();
+    await restoreDesktop(other, readDesktop(JSON.parse(JSON.stringify({ desktop: backup })))!);
+    expect(await collectDesktop(other)).toEqual(backup);
+  });
+
   it('leaves the keys alone on another computer if the user wanted that on theirs', async () => {
     const native = await used();
     native.lights = { strip: 'unsupported' };

@@ -22,10 +22,10 @@ use crate::listening::{Heard, Listening};
 use crate::lock;
 use crate::paste::{Lender, Writer};
 use crate::platform::{self, ANY_KEYBOARD, Foreground, Languages, Presence, Problem, Title};
-use crate::profiles::{Config, app_id};
+use crate::profiles::{Config, Matter, Parted, Place, Whole, app_id};
 use crate::profiles_file::ProfilesFile;
 use crate::rules::{Needs, Seen, Watcher};
-use crate::screen::{Displays, Follower, Following, ScreenSettings};
+use crate::screen::{Displays, Follower, Following};
 use crate::talk;
 use crate::titles::Titles;
 use crate::trial::{self, LEASE, Trial};
@@ -83,7 +83,7 @@ pub struct Shared {
 pub struct Background {
     /// Hears about each change of the status.
     tell: Box<dyn Fn(&Status) + Send + Sync>,
-    config: Mutex<Config>,
+    config: Mutex<Parted>,
     file: Mutex<ProfilesFile>,
     engine: Arc<Mutex<Engine>>,
     lights: Arc<Lights>,
@@ -168,7 +168,7 @@ impl Background {
         let this = Arc::new(Self {
             tell: Box::new(move |status| _ = window.emit("profiles-status", status)),
             status: Mutex::new(Status {
-                paused: loaded.config.paused,
+                paused: loaded.config.works().paused,
                 ..Status::default()
             }),
             config: Mutex::new(loaded.config),
@@ -211,12 +211,9 @@ impl Background {
 
     /// Has profiles follow the screen as the screen light does from now on.
     pub fn share_screen_light(&self) -> Result<()> {
-        let config = self.config();
-        let screen = ScreenSettings {
-            shared: true,
-            ..config.screen
-        };
-        self.save(Config { screen, ..config })
+        let mut all = self.whole();
+        all.config.screen.shared = true;
+        self.save(all).map(drop)
     }
 
     /// The last app in front other than this one.
@@ -236,13 +233,14 @@ impl Background {
     }
 
     /// Lets hotkeys work in this app's own window for a moment longer, as they do in the app
-    /// of a saved profile. Tells whether they work: not before that window is in front. Fails
+    /// of a profile at work. Tells whether they work: not before that window is in front. Fails
     /// when no hotkey can; `keyboard` tells whether the VIA keyboard is there.
     pub fn try_hotkeys(&self, name: &str, keyboard: bool) -> Result<bool> {
         let (app, words) = {
             let config = lock(&self.config);
-            let profile = config.profiles.iter().find(|profile| profile.name == name);
-            trial::front_of(profile.with_context(|| format!("\"{name}\" is not saved yet"))?)
+            let mut all = config.works().profiles.iter();
+            let profile = all.find(|profile| profile.name == name);
+            trial::front_of(profile.with_context(|| format!("\"{name}\" is not active yet"))?)
         };
         let status = self.status();
         if status.paused || !status.resting {
@@ -285,42 +283,63 @@ impl Background {
         }
     }
 
+    /// Everything as the user edits it, also what does not work.
     pub fn config(&self) -> Config {
-        lock(&self.config).clone()
+        lock(&self.config).whole()
+    }
+
+    /// The same with what of it is not active.
+    pub fn whole(&self) -> Whole {
+        let config = lock(&self.config);
+        Whole {
+            inactive: config.inactive().to_vec(),
+            config: config.whole(),
+        }
+    }
+
+    pub fn works(&self) -> Config {
+        lock(&self.config).works().clone()
+    }
+
+    /// What keeps each entry of edited profiles from working.
+    pub fn matters(&self, edited: &Whole) -> Vec<Matter> {
+        edited.matters(&lock(&self.config))
     }
 
     pub fn status(&self) -> Status {
         lock(&self.status).clone()
     }
 
-    /// Checks and saves edited profiles, with what is unfinished among them. Pausing is left
-    /// as it is: see `set_paused`.
-    pub fn save(&self, edited: Config) -> Result<()> {
+    /// Saves edited profiles, and has all of them work that can. Pausing is left as it is: see
+    /// `set_paused`. The UI saves often, so nothing happens when there is nothing new. Tells what
+    /// is not active.
+    pub fn save(&self, edited: impl Into<Whole>) -> Result<Vec<Place>> {
+        let mut edited = edited.into();
         let mut config = lock(&self.config);
-        let next = Config {
-            paused: config.paused,
-            ..edited
-        };
-        let compiled = next.compile()?;
-        lock(&self.file).save(&next)?;
-        lock(&self.engine).set_profiles(compiled);
-        *config = next;
-        Ok(())
+        edited.config.paused = config.works().paused;
+        let as_before = edited.inactive.is_empty() || edited.inactive == config.inactive();
+        let is_known = as_before && edited.config == config.whole();
+        if !is_known || !lock(&self.file).is_up_to_date() {
+            let next = edited.part(&config);
+            let compiled = next.compile()?;
+            lock(&self.file).save(&next)?;
+            lock(&self.engine).set_profiles(compiled);
+            *config = next;
+        }
+        Ok(config.inactive().to_vec())
     }
 
     /// The same for what is added at once, by somebody who is not about to finish it.
-    pub fn save_finished(&self, edited: Config) -> Result<()> {
-        edited.check_added(&self.config())?;
+    pub fn save_finished(&self, edited: Whole) -> Result<Vec<Place>> {
+        edited.config.check_added(&lock(&self.config))?;
         self.save(edited)
     }
 
     /// Pauses or resumes, and saves that. Only then: it has to work on a full disk, too.
     pub fn set_paused(&self, paused: bool) -> Result<()> {
         let mut config = lock(&self.config);
-        let next = Config {
-            paused,
-            ..config.clone()
-        };
+        let mut next = config.clone();
+        next.pause(paused);
         let compiled = next.compile()?;
         lock(&self.engine).set_profiles(compiled);
         if paused {
@@ -368,7 +387,7 @@ impl Background {
     /// Does what a script asks for, as a hotkey would: an action and its value.
     pub fn act_for_script(&self, words: &[String]) {
         let steps = parse_action(words)
-            .and_then(|(action, value)| lock(&self.config).steps(action, &value));
+            .and_then(|(action, value)| lock(&self.config).works().steps(action, &value));
         match steps {
             Ok(steps) => self.worker.send(Task {
                 steps,
@@ -727,7 +746,7 @@ mod tests {
 
         front(true);
         let error = background.try_hotkeys("New", true).unwrap_err();
-        assert_eq!(error.to_string(), "\"New\" is not saved yet");
+        assert_eq!(error.to_string(), "\"New\" is not active yet");
         // Nobody claims that they work when no key arrives.
         assert!(try_out("Code") && works());
         let refused = "Key bindings are off: refused";
@@ -795,6 +814,75 @@ mod tests {
     }
 
     #[test]
+    fn saves_only_what_is_new() {
+        let (background, dir, _) = begin("often", |_| {});
+        let path = dir.join("profiles.json");
+        let mut config = background.config();
+        let binding = |trigger: &str| {
+            let binding = r#"{ "trigger": "F1", "action": "remap", "value": "A" }"#;
+            let mut binding: crate::profiles::Binding = serde_json::from_str(binding).unwrap();
+            binding.trigger = trigger.into();
+            binding
+        };
+        // The second one waits for the keys of the first, and the third means nothing.
+        config.profiles[0].bindings = ["F1", "F1", "nope"].map(binding).into();
+        background.save(config.clone()).unwrap();
+        assert_eq!(background.config(), config);
+        assert_eq!(background.works().profiles[0].bindings.len(), 1);
+        assert_eq!(background.matters(&config.clone().into()).len(), 2);
+
+        fs::remove_file(&path).unwrap();
+        background.save(config.clone()).unwrap();
+        assert!(!path.exists(), "nothing is new");
+        let tmp = dir.join("profiles.json.tmp");
+        fs::create_dir(&tmp).unwrap();
+        assert!(background.set_paused(true).is_err());
+        fs::remove_dir(&tmp).unwrap();
+        background.save(config.clone()).unwrap();
+        assert!(path.exists(), "that one is missing in the file");
+        assert!(background.config().paused);
+        drop(background);
+        let (_, loaded) = ProfilesFile::open(path);
+        let paused = true;
+        assert_eq!(loaded.config.whole(), Config { paused, ..config });
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn goes_back_to_who_was_active() {
+        let (background, dir, _) = begin("back", |_| {});
+        let hotkeys = |values: &[&str]| {
+            let mut config = background.config();
+            let all = values.iter().map(|value| {
+                let binding =
+                    serde_json::json!({ "trigger": "F1", "action": "run", "value": value });
+                serde_json::from_value(binding).unwrap()
+            });
+            config.profiles[0].bindings = all.collect();
+            config
+        };
+        let works = || background.works().profiles[0].bindings[0].value.clone();
+        background.save(hotkeys(&["a"])).unwrap();
+        let inactive = background.save(hotkeys(&["b", "a"])).unwrap();
+        let step = background.whole();
+        assert_eq!((works().as_str(), &step.inactive), ("a", &inactive));
+        assert_eq!(background.save(hotkeys(&["b"])).unwrap(), []);
+        assert_eq!(background.save(step.clone()).unwrap(), inactive);
+        assert_eq!(works(), "a");
+
+        // The same entries, as in a backup, but the other one works there.
+        let place = |at| Place::Bindings { profile: 0, at };
+        let inactive = vec![place(1)];
+        let backup = Whole { inactive, ..step };
+        background.save(backup).unwrap();
+        assert_eq!(works(), "b");
+        drop(background);
+        let (_, loaded) = ProfilesFile::open(dir.join("profiles.json"));
+        assert_eq!(loaded.config.inactive(), [place(1)]);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn pauses_even_when_nothing_can_be_saved() {
         let (background, dir, typed) = begin("pause", |_| {});
         let mut config = background.config();
@@ -849,7 +937,7 @@ mod tests {
         assert_eq!((&light.how, light.keys), (&own, false));
         assert!(!host.is_on(SCREEN_LIGHT));
         let (_, loaded) = ProfilesFile::open(dir.join("profiles.json"));
-        for config in [background.config(), loaded.config] {
+        for config in [background.config(), loaded.config.whole()] {
             assert_eq!(config.screen.own_way(), None);
             assert_eq!(config.screen.color, [2, 4]);
             assert_eq!(

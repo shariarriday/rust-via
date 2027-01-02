@@ -9,7 +9,7 @@ import type { OverlayView, ShownLayer } from '$lib/layers/model';
 import type { Native } from '$lib/native';
 import { NativeKeyboard } from '$lib/native/keyboard';
 import type { References } from '$lib/profiles/actions';
-import { hotkeysNow, keyOf, ordinaryKeys, withoutUnfinished } from '$lib/profiles/hotkeys';
+import { atWork, hotkeysNow, keyOf, ordinaryKeys } from '$lib/profiles/hotkeys';
 import type { Binding } from '$lib/profiles/model';
 import { KeyboardService } from '$lib/services/keyboard-service';
 import { browserStorage } from '$lib/utils/storage';
@@ -86,11 +86,11 @@ export class OverlayStore {
     this.loaded = true;
   }
 
-  /** What is unfinished does nothing yet, and so is not shown. */
+  /** What is not at work is not shown. */
   private async readProfiles() {
     const config = await this.native.getProfiles();
     const matters = await this.native.checkProfiles(config);
-    return { ...config, profiles: withoutUnfinished(config.profiles, matters) };
+    return { ...config, profiles: atWork(config.profiles, matters) };
   }
 
   /** The hotkeys on a key by itself, and whether shortcuts use it too. */

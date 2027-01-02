@@ -12,11 +12,12 @@ import {
   DEFAULT_SCREEN,
   type DisplayInfo,
   type Matter,
+  type Place,
   type Profile,
   type ProfilesConfig,
   type ProfilesStatus,
 } from '$lib/profiles/model';
-import { roughMatters } from './matters';
+import { judge } from './judge';
 
 interface Plugged {
   readonly info: NativeKeyboardInfo;
@@ -36,6 +37,9 @@ class Listeners<T> {
     for (const listener of this.all) listener(payload);
   }
 }
+
+const placeOf = ({ list, profile, at }: Matter): Place =>
+  profile === undefined ? { list, at } : { list, profile, at };
 
 export const newProfile = (name: string, change: Partial<Profile> = {}): Profile => ({
   name,
@@ -61,6 +65,7 @@ export class FakeNative extends DemoPlugins implements Native {
   private readonly overlayShown = new Listeners<OverlayView | null>();
   private readonly atLogin = new Listeners<boolean>();
   private readonly quitAsked = new Listeners<void>();
+  private readonly closed = new Listeners<void>();
   profiles: ProfilesConfig = {
     paused: false,
     profiles: [newProfile('Default')],
@@ -92,6 +97,10 @@ export class FakeNative extends DemoPlugins implements Native {
   };
   /** Makes the next change fail with this message, as the Rust core does for invalid settings. */
   rejectSave: string | null = null;
+  /** Saving profiles waits for this. */
+  slowSave: Promise<void> | null = null;
+  /** How often profiles were saved. */
+  saves = 0;
 
   readonly onKeyboardChanged = this.keyboardChanged.add;
   readonly onKeyboardsChanged = this.keyboardsChanged.add;
@@ -100,6 +109,7 @@ export class FakeNative extends DemoPlugins implements Native {
   readonly onOverlayShown = this.overlayShown.add;
   readonly onStartAtLogin = this.atLogin.add;
   readonly onQuitAsked = this.quitAsked.add;
+  readonly onWindowClosed = this.closed.add;
   /** What was sent to the signals plugin. */
   readonly signals: string[] = [];
   layers: LayerOverlayStatus = { settings: null, problem: null };
@@ -197,21 +207,34 @@ export class FakeNative extends DemoPlugins implements Native {
     this.keyboardChanged.emit(plugged?.info ?? null);
   }
 
-  async getProfiles(): Promise<ProfilesConfig> {
-    return structuredClone(this.profiles);
+  /** What of the profiles was not active the last time. */
+  private inactive: readonly Place[] = [];
+
+  /** As the core has them. Tests may have put others there. */
+  private whole(): ProfilesConfig {
+    const inactive = judge(this.profiles, { ...this.profiles, inactive: this.inactive });
+    return { ...this.profiles, ...(inactive.length && { inactive: inactive.map(placeOf) }) };
   }
 
-  async saveProfiles(config: ProfilesConfig, finished = false): Promise<void> {
+  async getProfiles(): Promise<ProfilesConfig> {
+    return structuredClone(this.whole());
+  }
+
+  async saveProfiles(config: ProfilesConfig, finished = false): Promise<readonly Place[]> {
+    await this.slowSave;
     this.failIfAsked();
-    const wrong = roughMatters(config).find(({ unfinished }) => !unfinished);
-    if (wrong) throw wrong.text;
-    const [before, after] = [this.profiles, config].map(roughMatters);
-    if (finished && after!.length > before!.length) throw after!.at(-1)!.text;
-    this.profiles = { ...structuredClone(config), paused: this.profiles.paused };
+    const before = this.whole();
+    const after = judge(config, before);
+    if (finished && after.length > (before.inactive ?? []).length) throw after.at(-1)!.text;
+    const { inactive: _, ...profiles } = structuredClone(config);
+    this.profiles = { ...profiles, paused: this.profiles.paused };
+    this.inactive = after.map(placeOf);
+    this.saves += 1;
+    return this.inactive;
   }
 
   async checkProfiles(config: ProfilesConfig): Promise<Matter[]> {
-    return roughMatters(config);
+    return judge(config, this.whole());
   }
 
   /** Whether the screen light was made one for all, and whether at any price. */
@@ -369,6 +392,11 @@ export class FakeNative extends DemoPlugins implements Native {
 
   async quit(): Promise<void> {
     this.running = false;
+  }
+
+  /** Closes the window, which goes on in the tray. */
+  close(): void {
+    this.closed.emit();
   }
 
   async layerOverlay(): Promise<LayerOverlayStatus> {

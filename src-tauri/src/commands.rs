@@ -23,7 +23,7 @@ use crate::layers::{self, Layers};
 use crate::lighting::{self, Lights, Quiet};
 use crate::platform::{self, App, Awake, Display, Legends, SoundOutput};
 use crate::plugins::{self, Beginning, Host, SCREEN_LIGHT};
-use crate::profiles::{Config, Matter};
+use crate::profiles::{Config, Matter, Place, Whole};
 use crate::screen::{self, ScreenLight};
 use crate::text::Change;
 use crate::typing::{Counts, TypingStats};
@@ -93,17 +93,18 @@ pub fn via_request(
 // Profiles
 
 #[tauri::command]
-pub fn get_profiles(background: State<Arc<Background>>) -> Config {
-    background.config()
+pub fn get_profiles(background: State<Arc<Background>>) -> Whole {
+    background.whole()
 }
 
-/// With `finished`, it refuses to add anything that is not.
-#[tauri::command]
+/// With `finished`, it refuses to add anything that would not work. The UI waits for each one
+/// before the next, and keeps what it hears is not active with the steps to undo.
+#[tauri::command(async)]
 pub fn save_profiles(
     background: State<Arc<Background>>,
-    config: Config,
+    config: Whole,
     finished: bool,
-) -> Answer<()> {
+) -> Answer<Vec<Place>> {
     answer(match finished {
         true => background.save_finished(config),
         false => background.save(config),
@@ -112,8 +113,8 @@ pub fn save_profiles(
 
 /// What is unfinished or wrong in profiles that are being edited. Nothing is saved.
 #[tauri::command(async)]
-pub fn check_profiles(config: Config) -> Vec<Matter> {
-    config.matters()
+pub fn check_profiles(background: State<Arc<Background>>, config: Whole) -> Vec<Matter> {
+    background.matters(&config)
 }
 
 #[tauri::command]
@@ -447,11 +448,15 @@ pub fn open_page(page: Page) -> Answer<()> {
     }))
 }
 
-/// What the UI holds that nobody saved.
+/// How long the computer may have to wait for what the UI is still to save.
+#[cfg(target_os = "linux")]
+const LAST_MOMENT: Duration = Duration::from_secs(1);
+
+/// What the UI holds that is not saved yet.
 #[derive(Default)]
 pub struct Unsaved {
     edits: AtomicBool,
-    /// The UI was asked about them, and has not heard it.
+    /// The UI was told to see to them, and has not heard it.
     asked: AtomicBool,
 }
 
@@ -461,6 +466,19 @@ impl Unsaved {
     fn may_quit(&self) -> bool {
         !self.edits.load(Ordering::Relaxed) || self.asked.swap(true, Ordering::Relaxed)
     }
+
+    /// Has the page save what it can, and waits for that, but not for an answer of the user.
+    #[cfg(target_os = "linux")]
+    fn save_soon(&self, ask: impl FnOnce()) {
+        if self.may_quit() {
+            return;
+        }
+        ask();
+        let begun = std::time::Instant::now();
+        while self.edits.load(Ordering::Relaxed) && begun.elapsed() < LAST_MOMENT {
+            thread::sleep(Duration::from_millis(10));
+        }
+    }
 }
 
 #[tauri::command]
@@ -468,7 +486,7 @@ pub fn note_unsaved(state: State<Unsaved>, unsaved: bool) {
     state.edits.store(unsaved, Ordering::Relaxed);
 }
 
-/// The UI asks the user now.
+/// The UI saves what it can now, and asks the user about the rest.
 #[tauri::command]
 pub fn quit_heard(state: State<Unsaved>) {
     state.asked.store(false, Ordering::Relaxed);
@@ -480,7 +498,7 @@ pub fn quit(app: AppHandle) {
     app.exit(0);
 }
 
-/// Quits, but has the UI ask first when there are edits to lose.
+/// Quits, but has the UI see to edits first that would be lost.
 pub fn ask_to_quit(app: &AppHandle) {
     if app.state::<Unsaved>().may_quit() {
         app.exit(0);
@@ -488,6 +506,14 @@ pub fn ask_to_quit(app: &AppHandle) {
         crate::show_main_window(app);
         let _ = app.emit("quit-asked", ());
     }
+}
+
+/// Quits because the system wants it, as at logout: nobody is there to be asked.
+#[cfg(target_os = "linux")]
+pub fn quit_soon(app: &AppHandle) {
+    app.state::<Unsaved>()
+        .save_soon(|| _ = app.emit("quit-asked", ()));
+    app.exit(0);
 }
 
 // Things that can also be done from the tray or with a key
@@ -640,5 +666,33 @@ mod tests {
         }
         assert!(!unsaved.may_quit());
         assert!(unsaved.may_quit(), "nobody heard the question");
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn has_the_page_save_before_the_computer_ends_the_app() {
+        use std::time::Instant;
+        let unsaved = Arc::new(Unsaved::default());
+        unsaved.save_soon(|| panic!("there is nothing to save"));
+        unsaved.edits.store(true, Ordering::Relaxed);
+        let page = unsaved.clone();
+        let begun = Instant::now();
+        let mut saving = None;
+        unsaved.save_soon(|| {
+            saving = Some(thread::spawn(move || {
+                thread::sleep(Duration::from_millis(50));
+                page.edits.store(false, Ordering::Relaxed);
+            }));
+        });
+        saving.expect("the page is asked").join().unwrap();
+        let took = begun.elapsed();
+        assert!(took >= Duration::from_millis(50) && took < LAST_MOMENT);
+
+        // One that hangs, or asks the user, does not hold it up for long.
+        let begun = Instant::now();
+        let hangs = Unsaved::default();
+        hangs.edits.store(true, Ordering::Relaxed);
+        hangs.save_soon(|| ());
+        assert!(begun.elapsed() >= LAST_MOMENT);
     }
 }

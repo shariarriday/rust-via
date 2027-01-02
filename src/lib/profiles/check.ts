@@ -11,7 +11,7 @@ import {
   sameKeys,
   type Hotkey,
 } from './hotkeys';
-import { appId, type Binding, type Profile } from './model';
+import { appId, type Binding, type Matter, type Profile } from './model';
 import { isKept, usualUse } from './system-shortcuts';
 
 /** A hotkey that never works, or may surprise. */
@@ -23,8 +23,8 @@ export interface Finding {
 export interface World {
   readonly windows: boolean;
   readonly references: References;
-  /** What a hotkey still lacks, as the core sees it; null for a finished one. */
-  readonly lacks: (binding: Binding) => string | null;
+  /** Why a hotkey is not at work, as the core sees it; null for one that is. */
+  readonly matter: (binding: Binding) => Matter | null;
   /** The connected keyboard and the keys it can send, if that is known. */
   readonly keyboard: { readonly name: string; readonly keys: ReadonlySet<string> } | null;
 }
@@ -44,21 +44,23 @@ const TOLD_BY_LAYERS = new Set(
 
 /** What is worth a look about hotkeys, the worst first. It only advises. */
 export function worthALook(hotkeys: readonly Hotkey[], world: World): Finding[] {
-  const { windows, references, keyboard, lacks } = world;
+  const { windows, references, keyboard, matter } = world;
   const inUse = hotkeys.filter(({ binding }) => binding.enabled);
-  const onKeys = inUse.filter(({ binding }) => binding.trigger.trim() && !lacks(binding));
+  const onKeys = inUse.filter(({ binding }) => !matter(binding));
   const general = onKeys.filter(({ profile }) => !profile.apps.length);
 
   const unfinished = ({ binding }: Hotkey) => {
-    const what = lacks(binding);
-    return what && `is not finished: ${what}.`;
+    const about = matter(binding);
+    return about?.unfinished ? `is not finished: ${about.text}.` : null;
+  };
+
+  const wrong = ({ binding }: Hotkey) => {
+    const about = matter(binding);
+    return about && !about.unfinished ? `does not work: ${about.text}.` : null;
   };
 
   const never = ({ binding }: Hotkey) =>
     isKept(binding.trigger, windows) ? 'cannot work: Windows keeps it to itself.' : null;
-
-  const clashes = ({ note }: Hotkey) =>
-    note?.clash ? 'gets in the way of another hotkey of its profile.' : null;
 
   const unreachable = ({ binding }: Hotkey) => {
     const missing = ordinaryKeys(binding.trigger).filter(
@@ -161,7 +163,7 @@ export function worthALook(hotkeys: readonly Hotkey[], world: World): Finding[] 
     });
   return [
     ...find(onKeys, never),
-    ...find(onKeys, clashes),
+    ...find(inUse, wrong),
     ...find(onKeys, unreachable),
     ...find(inUse, unfinished),
     ...find(onKeys, covers),

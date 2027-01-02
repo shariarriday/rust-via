@@ -2,16 +2,26 @@
   import EntryLine from './EntryLine.svelte';
   import { short } from '$lib/profiles/check';
   import type { Snippet } from '$lib/profiles/model';
+  import { deleteAndOffer } from '$lib/state/delete';
   import { goThroughLines, type Folds } from '$lib/state/folds.svelte';
   import type { ProfilesStore } from '$lib/state/profiles.svelte';
+  import type { ToastStore } from '$lib/state/toasts.svelte';
 
   interface Props {
     store: ProfilesStore;
     folds: Folds<Snippet>;
+    toasts: ToastStore;
   }
 
-  let { store, folds }: Props = $props();
+  let { store, folds, toasts }: Props = $props();
   const fills = '{date}, {time}, {year}, {month}, {day} and {clipboard}';
+
+  const remove = (snippet: Snippet, index: number) => () =>
+    deleteAndOffer(store, toasts, {
+      said: `Deleted the text shortcut${snippet.typed && ` ${snippet.typed}`}.`,
+      change: () => store.snippets.splice(index, 1),
+      show: () => folds.goTo(store.snippets[index]),
+    });
 </script>
 
 {#if store.snippets.length}
@@ -51,7 +61,7 @@
             <button
               class="btn btn-ghost btn-sm"
               aria-label="Remove {name}"
-              onclick={() => void folds.remove(snippet, () => store.snippets.splice(index, 1))}
+              onclick={() => void folds.remove(snippet, remove(snippet, index))}
             >
               Remove
             </button>

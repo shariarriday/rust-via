@@ -51,12 +51,14 @@ export interface AppBackend {
   /** Plain text to pass on when something is wrong, without anything private. */
   problemReport(): Promise<string>;
   openPage(page: Page): Promise<void>;
-  /** Tells whether there are edits to lose, so that Quit in the tray asks first. */
+  /** Tells whether there are edits to lose, so that Quit in the tray leaves it to the window. */
   noteUnsaved(unsaved: boolean): Promise<void>;
-  /** Quit was chosen in the tray, and there are edits to lose. */
+  /** Quit was chosen in the tray, and there are edits to save, or to ask about. */
   onQuitAsked(listener: () => void): Promise<() => void>;
-  /** Says that the user is being asked now. */
+  /** Says that the window sees to that now. */
   quitHeard(): Promise<void>;
   /** Quits, whatever is not saved. */
   quit(): Promise<void>;
+  /** The user has closed the window, and the app goes on in the tray. */
+  onWindowClosed(listener: () => void): Promise<() => void>;
 }

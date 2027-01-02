@@ -9,24 +9,34 @@
   import { readHotkey } from '$lib/profiles/hotkeys';
   import type { Rule, RuleTrigger } from '$lib/profiles/model';
   import { DAYS, describeTrigger, newTrigger, toggleDay, TRIGGERS } from '$lib/profiles/rules';
+  import { deleteAndOffer } from '$lib/state/delete';
   import { goThroughLines, type Folds } from '$lib/state/folds.svelte';
   import type { ProfilesStore } from '$lib/state/profiles.svelte';
+  import type { ToastStore } from '$lib/state/toasts.svelte';
 
   interface Props {
     store: ProfilesStore;
     folds: Folds<Rule>;
     /** What actions can refer to. */
     references: References;
+    toasts: ToastStore;
   }
 
-  let { store, folds, references }: Props = $props();
+  let { store, folds, references, toasts }: Props = $props();
 
   /** It is described like a hotkey, only that nobody presses anything. */
   const doing = (rule: Rule) =>
     readHotkey({ ...rule, trigger: '', when: 'press' }, references).what;
+
+  const remove = (rule: Rule, index: number) => () =>
+    deleteAndOffer(store, toasts, {
+      said: `Deleted the automation “${describeTrigger(rule.trigger)}”.`,
+      change: () => store.rules.splice(index, 1),
+      show: () => folds.goTo(store.rules[index]),
+    });
 </script>
 
-<section class="card" aria-label="Automations">
+<section class="card" aria-label="Automations" data-starts-itself>
   <div class="card-head">
     <h2 id={CARDS.automations} tabindex="-1"><Icon name="play" /> Automations</h2>
     <p>
@@ -83,7 +93,7 @@
       <button
         class="btn btn-ghost btn-sm remove"
         aria-label="Remove automation {index + 1}"
-        onclick={() => void folds.remove(rule, () => store.rules.splice(index, 1))}
+        onclick={() => void folds.remove(rule, remove(rule, index))}
       >
         Remove
       </button>

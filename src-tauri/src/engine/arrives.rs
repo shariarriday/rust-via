@@ -1129,6 +1129,52 @@ fn louder_ends_with_what_it_was_meant_for() {
 }
 
 #[test]
+fn saving_another_hotkey_disturbs_nothing() {
+    let bindings = [
+        ("F5", PRESS, Action::Volume, "+5"),
+        ("CAPS", When::Tap, Action::Remap, "ESC"),
+        ("CAPS", When::Hold, Action::Remap, "LCTL"),
+        ("X+T", PRESS, Action::Remap, "UP"),
+    ];
+    let snippet = |typed: &str| Snippet {
+        typed: typed.into(),
+        text: "me@example.com".into(),
+        enabled: true,
+    };
+    let mut before = config(&bindings);
+    before.snippets = vec![snippet(";m")];
+    let mut edited = config(&[&bindings[..], &[("F6", PRESS, Action::Volume, "-5")]].concat());
+    edited.snippets = vec![snippet(";m"), snippet(";other")];
+    // What is played before saving, and after it.
+    let plays = |first: &str, then: &str, saves: bool| {
+        let mut desk = Desk::with(&before);
+        let (mut all, mut asked) = (Vec::new(), 0);
+        for keys in [first, then] {
+            for word in keys.split_whitespace() {
+                all.extend(Some(desk.play(word)).filter(|got| !got.is_empty()));
+                asked += desk.asked();
+            }
+            if saves {
+                desk.engine.set_profiles(edited.compile().unwrap());
+            }
+        }
+        assert!(desk.is_clean());
+        (all, asked)
+    };
+    for (first, then) in [
+        ("F5+ 500 F5+", "30 F5+ 30 F5+ F5-"),
+        ("CAPS+ 50", "CAPS- 300"),
+        ("CAPS+ 50 A+", "A- CAPS-"),
+        ("X+ 50", "T+ T- X-"),
+        ("SCLN+ SCLN-", "M+ M-"),
+    ] {
+        let whole = plays(first, then, false);
+        assert!(whole.0.len() + whole.1 > 0, "{first}");
+        assert_eq!(plays(first, then, true), whole, "{first}");
+    }
+}
+
+#[test]
 fn louder_never_piles_up() {
     let bindings = [
         ("F5", PRESS, Action::Volume, "+5"),

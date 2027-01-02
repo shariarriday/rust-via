@@ -1,12 +1,15 @@
+import { untrack } from 'svelte';
+import { SvelteMap } from 'svelte/reactivity';
 import type { ProfilesBackend } from '$lib/native';
 import type { References } from '$lib/profiles/actions';
-import { freeName, type Here } from '$lib/profiles/adopt';
-import { programOf } from '$lib/profiles/apps';
+import { freeName, ownersOf, type Here } from '$lib/profiles/adopt';
+import { isListed, programOf } from '$lib/profiles/apps';
 import { listHotkeys, sameKeys } from '$lib/profiles/hotkeys';
 import type { Starter } from '$lib/profiles/starters';
-import { calledIn, callersOf, renameEverywhere } from '$lib/profiles/rename';
+import { calledIn, renameEverywhere } from '$lib/profiles/rename';
 import { newRule } from '$lib/profiles/rules';
 import type { SharedProfile } from '$lib/profiles/share';
+import { errorMessage } from '$lib/utils/async';
 import {
   appId,
   DEFAULT_SCREEN,
@@ -17,6 +20,7 @@ import {
   type ColourCommands,
   type Following,
   type Macro,
+  type Place,
   type Profile,
   type ProfilesStatus,
   type Rule,
@@ -26,13 +30,30 @@ import {
   type Snippet,
 } from '$lib/profiles/model';
 import { InstalledApps } from './apps.svelte';
+import { Edits } from './edits.svelte';
 import { Matters, type Entry } from './matters.svelte';
+import { Naming, tellTaken } from './naming';
+
+/** What is typed for a profile to have, until it is added. */
+interface Draft {
+  readonly app: string;
+  readonly words: string;
+}
+const NO_DRAFT: Draft = { app: '', words: '' };
 
 /** After the last key, as asking for each letter would be of no use. */
 const LOOK_AFTER_MS = 150;
 
 const sameHotkey = (a: Binding, b: Binding) =>
   a.when === b.when && sameKeys(a.trigger) === sameKeys(b.trigger);
+
+/** How something is saved at once. */
+interface AtOnce {
+  /** What changes besides the scenes. It is called for more than one copy. */
+  readonly adapt?: (edited: Edited) => void;
+  readonly finished?: boolean;
+  readonly isStep?: boolean;
+}
 
 /** What a save hands to the engine, besides pausing and the scenes. */
 interface Edited {
@@ -44,9 +65,66 @@ interface Edited {
   tapTime: number;
 }
 
-/** The profile for every app; a new one when there is none. */
-function general(profiles: Profile[]): Profile {
-  const found = profiles.find(({ apps }) => apps.length === 0);
+/** A state of all that, to go back to. */
+interface Step {
+  readonly text: string;
+  /** What was not active then, as far as the core has told. */
+  inactive: readonly Place[];
+}
+
+/** How many entries there are, which is what the places of the others depend on. */
+const size = ({ profiles, macros, snippets, rules }: Edited) =>
+  [macros, snippets, rules, profiles, ...profiles.map(({ bindings }) => bindings)]
+    .map(({ length }) => length)
+    .join();
+
+/** The tabs on which the edits are. */
+interface Where {
+  readonly hotkeys: boolean;
+  readonly profiles: boolean;
+}
+
+/** Where to find what differs. */
+function whereDiffers(a: Edited, b: Edited): Where {
+  const same = (one: unknown, other: unknown) => JSON.stringify(one) === JSON.stringify(other);
+  const listed = ({ profiles, macros, snippets, rules, tapTime }: Edited) => [
+    profiles.flatMap(({ bindings }) => bindings),
+    [macros, snippets, rules, tapTime],
+  ];
+  const others = ({ profiles, screen }: Edited) => [
+    profiles.map((profile) => ({ ...profile, bindings: [] })),
+    screen,
+  ];
+  return { hotkeys: !same(listed(a), listed(b)), profiles: !same(others(a), others(b)) };
+}
+
+/**
+ * Makes a list as it was once. Entries that are in both stay the same objects, which is what
+ * tells the lists on the screen that they are still unfolded.
+ */
+function putBack<T extends object>(
+  now: readonly T[],
+  then: readonly T[],
+  change: (entry: T, to: T) => T = Object.assign,
+): T[] {
+  const left = [...now];
+  const alike = then.map((one) => {
+    const text = JSON.stringify(one);
+    const at = left.findIndex((other) => JSON.stringify(other) === text);
+    return at < 0 ? null : left.splice(at, 1)[0]!;
+  });
+  return then.map((one, index) => {
+    const other = alike[index] ?? null;
+    if (other) return other;
+    const changed = left.shift();
+    return changed ? change(changed, one) : one;
+  });
+}
+
+/** The profile for every app, of several the one at work; a new one when there is none. */
+function general(profiles: Profile[], working?: string): Profile {
+  const all = profiles.filter(({ apps }) => apps.length === 0);
+  const found = all.find(({ name }) => name === working) ?? all[0];
   if (found) return found;
   const name = profiles.some((profile) => profile.name === 'Default') ? 'Every app' : 'Default';
   profiles.push({
@@ -62,9 +140,12 @@ function general(profiles: Profile[]): Profile {
   return profiles.at(-1)!;
 }
 
-/** Per-app profiles being edited, and what the background engine is doing. */
+/**
+ * Per-app profiles being edited, and what the background engine is doing. Edits save themselves:
+ * `occasions` says when.
+ */
 export class ProfilesStore {
-  /** The profiles being edited; `save` hands them to the engine. */
+  /** The profiles being edited. */
   profiles = $state<Profile[]>([]);
   /** Macros that hotkeys can play. */
   macros = $state<Macro[]>([]);
@@ -84,62 +165,62 @@ export class ProfilesStore {
   status = $state<ProfilesStatus | null>(null);
   selected = $state(0);
   loaded = $state(false);
-  private saved = $state('');
+  /** Why the last edits are not saved, if that failed. */
+  problem = $state('');
+  /** As the core has it. */
+  private saved = $state.raw<Step>({ text: '', inactive: [] });
+  /** As the user meant it: what is being typed is not in here, and so is never saved. */
+  private meant = $state.raw<Step>({ text: '', inactive: [] });
+  /** Something is being typed. Once it is saved, it may start by itself. */
+  private typing = $state.raw<false | { readonly startsItself: boolean }>(false);
+  private readonly now = $derived(JSON.stringify(this.edited()));
+  private readonly edits = new Edits<Step>();
+  private turn: Promise<unknown> = Promise.resolve();
+  /** What is typed for a profile, and not in it yet: an app, and words for the title. */
+  private readonly drafts = new SvelteMap<Profile, Draft>();
 
-  readonly dirty = $derived(this.loaded && JSON.stringify(this.edited()) !== this.saved);
-  /** Which tabs show something that is not saved. */
-  readonly unsaved = $derived.by(() => {
-    if (!this.dirty) return { hotkeys: false, profiles: false };
-    const [now, saved] = [this.edited(), JSON.parse(this.saved) as Edited];
-    const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
-    const listed = ({ profiles, macros, snippets, rules, tapTime }: Edited) => [
-      profiles.flatMap(({ bindings }) => bindings),
-      [macros, snippets, rules, tapTime],
-    ];
-    const others = ({ profiles, screen }: Edited) => [
-      profiles.map((profile) => ({ ...profile, bindings: [] })),
-      screen,
-    ];
-    return {
-      hotkeys: !same(listed(now), listed(saved)),
-      profiles: !same(others(now), others(saved)),
-    };
-  });
+  readonly dirty = $derived(this.loaded && this.now !== this.saved.text);
+  /** It is saved once the user is done with it. */
+  readonly waits = $derived(this.typing !== false && this.now !== this.meant.text);
   readonly current = $derived(this.profiles[this.selected] ?? null);
   readonly apps: InstalledApps;
   /** What is unfinished or wrong, also in what is not saved yet. */
   readonly matters: Matters;
-  private readonly asSaved = $derived(this.saved ? (JSON.parse(this.saved) as Edited) : null);
-  /** The profiles that are at work, without the edits. */
-  readonly savedProfiles = $derived(this.asSaved?.profiles ?? []);
-  /** The user has saved neither a hotkey nor a text shortcut yet. */
-  readonly isNew = $derived(
-    this.loaded &&
-      this.savedProfiles.every(({ bindings }) => !bindings.length) &&
-      !this.asSaved?.snippets.length,
+  /** What that is about, as the answer comes a little after the edit. */
+  private judged = $state('');
+  private readonly asSaved = $derived(
+    this.saved.text ? (JSON.parse(this.saved.text) as Edited) : null,
   );
-  /** The profiles as they are edited, without the hotkeys that are unfinished. */
-  readonly finished: readonly Profile[] = $derived(
-    this.profiles.map((profile) => ({
-      ...profile,
-      bindings: profile.bindings.filter((binding) => !this.matters.isUnfinished(binding)),
-    })),
+  /** The user has neither a hotkey nor a text shortcut yet. */
+  readonly isNew = $derived(this.loaded && !this.bindings.length && !this.snippets.length);
+  /** The profiles that are at work, with the hotkeys that are. */
+  readonly working: readonly Profile[] = $derived(
+    this.profiles
+      .filter((profile) => !this.matters.of(profile))
+      .map((profile) => ({
+        ...profile,
+        bindings: profile.bindings.filter((binding) => !this.matters.of(binding)),
+      })),
   );
-  /** Every hotkey, and which of them get in each other's way. */
-  readonly hotkeys = $derived(listHotkeys(this.profiles, (one) => this.matters.isUnfinished(one)));
-  /** What somebody has to see to, in the order of the Hotkeys tab. */
-  readonly amiss = $derived.by(() => {
-    const clashing: Entry[] = this.hotkeys
-      .filter(({ note }) => note?.clash)
-      .map(({ binding }) => binding);
-    const all: Entry[] = [...this.bindings, ...this.rules, ...this.macros, ...this.snippets];
-    const { isUnfinished, of } = this.matters;
-    return {
-      unfinished: all.filter(isUnfinished),
-      wrong: all.filter((one) => !isUnfinished(one) && (of(one) || clashing.includes(one))),
-      all: all.filter((one) => of(one) || clashing.includes(one)),
-    };
+  /**
+   * The hotkeys and text shortcuts that are at work and turned on; null while that is not
+   * certain.
+   */
+  readonly atWork: readonly (Binding | Snippet)[] | null = $derived.by(() => {
+    if (this.dirty || this.judged !== this.now) return null;
+    const snippets = this.snippets.filter((snippet) => !this.matters.of(snippet));
+    const all = [...this.working.flatMap(({ bindings }) => bindings), ...snippets];
+    return all.filter(({ enabled }) => enabled);
   });
+  /** Every hotkey, and what it has to do with others. */
+  readonly hotkeys = $derived(listHotkeys(this.profiles, (one) => this.matters.of(one) !== null));
+  /** What is not at work, in the order of the tabs. */
+  readonly amiss: { readonly hotkeys: readonly Entry[]; readonly profiles: readonly Profile[] } =
+    $derived.by(() => {
+      const { bindings, rules, macros, snippets, profiles, matters } = this;
+      const all: Entry[] = [...bindings, ...rules, ...macros, ...snippets];
+      return { hotkeys: all.filter(matters.of), profiles: profiles.filter(matters.of) };
+    });
   /** The profiles that match the screen's colour, by name. */
   readonly matching = $derived(
     this.profiles.filter(({ matchScreen }) => matchScreen).map(({ name }) => name),
@@ -149,7 +230,10 @@ export class ProfilesStore {
     hasOwnWay(this.screen) ? this.screen : null,
   );
 
-  constructor(private readonly native: ProfilesBackend) {
+  constructor(
+    private readonly native: ProfilesBackend,
+    private readonly tell: (kind: 'error', message: string) => unknown = () => {},
+  ) {
     this.apps = new InstalledApps(native);
     this.matters = new Matters(native);
   }
@@ -159,40 +243,174 @@ export class ProfilesStore {
     const stop = await this.native.onProfilesStatus((status) => (this.status = status));
     this.status = await this.native.profilesStatus();
     await this.reload();
-    const stopLooking = $effect.root(() => {
+    const stopFollowing = $effect.root(() => {
       $effect(() => {
-        // Reads everything, so that it runs after any edit. Scenes are replaced as a whole.
-        void [JSON.stringify(this.edited()), this.scenes];
+        // Whatever changes while nobody types is a choice.
+        void this.now;
+        untrack(() => !this.typing && void this.done());
+      });
+      $effect(() => {
+        void [this.now, this.scenes];
         const later = setTimeout(() => void this.look(), LOOK_AFTER_MS);
         return () => clearTimeout(later);
       });
     });
     return () => {
-      stopLooking();
+      stopFollowing();
       stop();
     };
   }
 
-  private look(): Promise<void> {
-    return this.matters.look({ ...this.edited(), scenes: [...this.scenes] });
+  private async look(): Promise<void> {
+    const { now, meant } = this;
+    // After going back to it, the core may not have heard of that yet.
+    const inactive = now === meant.text ? meant.inactive : [];
+    const scenes = [...this.scenes];
+    if (await this.matters.look({ ...this.edited(), scenes, inactive })) this.judged = now;
   }
 
   /** Takes the saved profiles, and forgets edits. */
   async reload(): Promise<void> {
-    const config = await this.native.getProfiles();
-    const { profiles, macros, snippets, rules, scenes, screen, tapTime } = config;
-    this.reset({ profiles, macros, snippets, rules, screen, tapTime });
-    this.scenes = scenes;
-    this.loaded = true;
+    await this.inTurn(async () => {
+      const config = await this.native.getProfiles();
+      const { profiles, macros, snippets, rules, scenes, screen, tapTime, inactive = [] } = config;
+      this.put({ profiles, macros, snippets, rules, screen, tapTime });
+      this.meant = this.saved = { text: this.now, inactive };
+      this.scenes = scenes;
+      this.problem = '';
+      this.typing = false;
+      this.edits.forget();
+      this.goOn();
+      this.loaded = true;
+    });
     await this.look();
   }
 
-  /** Has profiles follow the screen as the screen light does. Unsaved edits stay as they are. */
-  async shareScreenLight(): Promise<void> {
-    await this.native.shareScreenLight(true);
-    this.screen.shared = true;
-    const saved = JSON.parse(this.saved) as Edited;
-    this.saved = JSON.stringify({ ...saved, screen: { ...saved.screen, shared: true } });
+  /** The user is typing something: what it is so far is not meant yet. */
+  hold(startsItself = false): void {
+    this.typing = { startsItself };
+  }
+
+  /**
+   * Another window is in front. People go there to try a hotkey, and that takes a key. But they
+   * also go there for the rest of a command, and half of it must not start by itself meanwhile.
+   */
+  lookAway(): void {
+    if (this.typing && (this.typing.startsItself || this.naming.taken)) return;
+    void this.done();
+  }
+
+  /**
+   * What there is by now is meant. Saves it, or what could not be saved the last time. Resolves
+   * when that is done; `problem` tells how it went.
+   */
+  done(): Promise<void> {
+    this.typing = false;
+    const refused = this.naming.settle();
+    if (refused) this.tell('error', refused);
+    this.take();
+    return this.inTurn(() => this.save());
+  }
+
+  /** Makes a change that is a step of its own, also while the user is typing. */
+  step(change: () => void): void {
+    void this.done();
+    change();
+    void this.done();
+  }
+
+  /** Takes what there is as meant. If it is anything new, that is a step that can be undone. */
+  private take(): void {
+    if (!this.loaded || this.now === this.meant.text) return;
+    this.edits.note(this.meant);
+    this.meant = { text: this.now, inactive: [] };
+    this.goOn();
+  }
+
+  /** Whoever offers to undo the last step has to stop once it is not the last any more. */
+  private passed: (() => void)[] = [];
+
+  onNextStep(passed: () => void): void {
+    this.passed.push(passed);
+  }
+
+  private goOn(): void {
+    this.passed.splice(0).forEach((passed) => passed());
+  }
+
+  get canUndo(): boolean {
+    return this.edits.canUndo || this.waits;
+  }
+
+  get canRedo(): boolean {
+    return this.edits.canRedo && !this.waits;
+  }
+
+  /** Takes back the last step, saved or not. Tells on which tabs that was; null for nowhere. */
+  undo(): Where | null {
+    return this.travel('undo');
+  }
+
+  redo(): Where | null {
+    return this.travel('redo');
+  }
+
+  private travel(way: 'undo' | 'redo'): Where | null {
+    void this.done();
+    const before = [...this.profiles];
+    let where: Where | null = null;
+    this.edits[way]((step) => {
+      const [from, to] = [this.meant, JSON.parse(step.text) as Edited];
+      where = whereDiffers(JSON.parse(from.text) as Edited, to);
+      this.put(to);
+      this.meant = step;
+      return from;
+    });
+    // Whoever gets one back wants to see it.
+    const back = this.profiles.findIndex((profile) => !before.includes(profile));
+    if (back >= 0) this.selected = back;
+    this.goOn();
+    void this.done();
+    return where;
+  }
+
+  /**
+   * Saves what is meant, unless it is saved. Never fails: what went wrong is told, and it is
+   * tried again the next time something is done.
+   */
+  private async save(): Promise<void> {
+    const { meant } = this;
+    try {
+      if (meant.text !== this.saved.text) {
+        // For whoever comes back to it, also when there is something newer by then.
+        meant.inactive = await this.send(
+          JSON.parse(meant.text) as Edited,
+          this.scenes,
+          meant.inactive,
+        );
+        this.saved = meant;
+      }
+      meant.inactive = this.saved.inactive;
+      this.problem = '';
+    } catch (error) {
+      this.problem = errorMessage(error);
+    }
+  }
+
+  /** One after the other, so that none overtakes another. */
+  private inTurn(task: () => Promise<void>): Promise<void> {
+    const result = this.turn.then(task);
+    this.turn = result.catch(() => undefined);
+    return result;
+  }
+
+  /** Has profiles follow the screen as the screen light does. What is being typed stays so. */
+  shareScreenLight(): Promise<void> {
+    const save = async () => {
+      await this.native.shareScreenLight(true);
+      return this.saved.inactive;
+    };
+    return this.atOnce(save, (edited) => void (edited.screen.shared = true));
   }
 
   /**
@@ -214,26 +432,14 @@ export class ProfilesStore {
     return { macros, profiles, scenes, outputs, layouts, plugins, apps };
   }
 
-  /**
-   * Saves the edited profiles, with what is unfinished among them. @throws the engine's
-   * explanation when one is invalid.
-   */
-  async save(): Promise<void> {
-    const edited = $state.snapshot(this.edited()) as Edited;
-    await this.send(edited, this.scenes);
-    this.saved = JSON.stringify(edited);
-    // Whoever saves has seen what happened to the profiles before.
-    if (this.status?.notice) await this.dismissNotice();
-  }
-
   /** Saves lighting under a name, in the place of a scene that has it already. */
   async saveScene(name: string, lighting: Setting[]): Promise<void> {
     const scene = { name, lighting };
-    const known = this.scenes.some((other) => other.name === name);
-    const scenes = known
-      ? this.scenes.map((other) => (other.name === name ? scene : other))
-      : [...this.scenes, scene];
-    await this.saveScenes(scenes);
+    await this.saveScenes((all) =>
+      all.some((other) => other.name === name)
+        ? all.map((other) => (other.name === name ? scene : other))
+        : [...all, scene],
+    );
   }
 
   /** The user has read what happened to the profiles. */
@@ -241,49 +447,61 @@ export class ProfilesStore {
     return this.native.dismissProfilesNotice();
   }
 
-  /** Renames a scene and what calls it. */
+  /**
+   * Renames a scene and what calls it.
+   * @throws when another one has that name: what calls the one would show the other.
+   */
   async renameScene(scene: Scene, name: string): Promise<void> {
     const names = this.scenes.map((other) => other.name);
-    const scenes = this.scenes.map((other) => (other === scene ? { ...other, name } : other));
-    await this.saveScenes(scenes, (edited) =>
-      renameEverywhere(edited, 'scene', names, scene.name, name),
+    if (name !== scene.name && names.includes(name))
+      throw new Error(tellTaken('lighting scene', name, scene.name));
+    await this.saveScenes(
+      (all) => all.map((other) => (other === scene ? { ...other, name } : other)),
+      { adapt: (edited) => renameEverywhere(edited, 'scene', names, scene.name, name) },
     );
   }
 
   removeScene(scene: Scene): Promise<void> {
     // Refused while a hotkey shows it, which would do nothing from then on.
-    const scenes = this.scenes.filter((other) => other !== scene);
-    return this.saveScenes(scenes, undefined, true);
+    return this.saveScenes((all) => all.filter((other) => other !== scene), { finished: true });
+  }
+
+  /** The name of the profile that works in every app. */
+  private get everywhere(): string | undefined {
+    return this.working.find(({ apps }) => !apps.length)?.name;
   }
 
   /**
-   * Saves a hotkey for every app at once, in the place of one with the same keys, and
-   * leaves unsaved edits as they are. @throws the engine's explanation when it is invalid.
+   * Saves a hotkey for every app at once, in the place of one with the same keys.
+   * @throws the engine's explanation when it would not work.
    */
   saveHotkey(hotkey: Binding): Promise<void> {
-    const put = ({ profiles }: Edited) => {
-      const { bindings } = general(profiles);
+    const { everywhere } = this;
+    const adapt = ({ profiles }: Edited) => {
+      const { bindings } = general(profiles, everywhere);
       const at = bindings.findIndex((other) => sameHotkey(other, hotkey));
       bindings.splice(at < 0 ? bindings.length : at, 1, { ...hotkey });
     };
-    return this.saveScenes(this.scenes, put, true);
+    return this.saveScenes((all) => all, { adapt, finished: true, isStep: true });
   }
 
-  /** Takes a hotkey for every app away again, also at once. */
+  /** Takes a hotkey for every app away again, as if there never was one. */
   removeHotkey(hotkey: Binding): Promise<void> {
-    return this.saveScenes(this.scenes, ({ profiles }) => {
-      const profile = general(profiles);
+    const { everywhere } = this;
+    const adapt = ({ profiles }: Edited) => {
+      const profile = general(profiles, everywhere);
       profile.bindings = profile.bindings.filter((other) => !sameHotkey(other, hotkey));
-    });
+    };
+    return this.saveScenes((all) => all, { adapt });
   }
 
   /**
-   * Adds somebody's profile at once, and leaves unsaved edits as they are. Its apps no
-   * longer belong to others for the same windows. @throws the engine's explanation when it is invalid.
+   * Adds somebody's profile at once. Its apps no longer belong to others for the same windows.
+   * @throws the engine's explanation when something in it would not work.
    */
   async addShared({ profile, macros, scenes }: SharedProfile): Promise<void> {
     const ids = profile.apps.map(appId);
-    const put = (edited: Edited) => {
+    const adapt = (edited: Edited) => {
       const rivals = edited.profiles.filter(({ titleWords }) =>
         sameWindows(titleWords, profile.titleWords),
       );
@@ -292,7 +510,7 @@ export class ProfilesStore {
       edited.profiles.push(structuredClone(profile));
       edited.macros.push(...structuredClone([...macros]));
     };
-    await this.saveScenes([...this.scenes, ...scenes], put, true);
+    await this.saveScenes((all) => [...all, ...scenes], { adapt, finished: true, isStep: true });
     this.selected = this.profiles.length - 1;
   }
 
@@ -310,7 +528,7 @@ export class ProfilesStore {
 
   /** The keys of every hotkey, as edited and as saved: neither is free for another. */
   get triggers(): string[] {
-    const all = [...this.savedProfiles, ...this.profiles];
+    const all = [...(this.asSaved?.profiles ?? []), ...this.profiles];
     return all.flatMap(({ bindings }) => bindings.map((binding) => binding.trigger));
   }
 
@@ -320,25 +538,64 @@ export class ProfilesStore {
   }
 
   /**
-   * Saves scenes at once, and leaves unsaved edits of everything else as they are. With
-   * `finished`, it is refused when it would leave something unfinished.
+   * Saves scenes at once, and what they have to do with the rest. With `finished`, it is refused
+   * when it would leave something that is not at work.
    */
-  private async saveScenes(
-    scenes: readonly Scene[],
-    adapt: (edited: Edited) => void = () => undefined,
-    finished = false,
+  private saveScenes(
+    change: (all: readonly Scene[]) => readonly Scene[],
+    { adapt = () => undefined, finished = false, isStep = false }: AtOnce = {},
   ): Promise<void> {
-    const saved = JSON.parse(this.saved) as Edited;
-    adapt(saved);
-    await this.send(saved, scenes, finished);
-    adapt(this);
-    this.scenes = scenes;
-    this.saved = JSON.stringify(saved);
+    const save = async (edited: Edited) => {
+      const scenes = change(this.scenes);
+      const inactive = await this.send(edited, scenes, [], finished);
+      this.scenes = scenes;
+      return inactive;
+    };
+    return this.atOnce(save, adapt, isStep);
   }
 
-  private send(edited: Edited, scenes: readonly Scene[], finished = false): Promise<void> {
+  /**
+   * Makes a change that is saved at once, or not made at all when that fails. What the user is
+   * typing stays as it is, and is not meant any sooner. Unless it is a step itself, which can be
+   * undone, the other steps follow it: none of them may bring back how it was before.
+   */
+  private atOnce(
+    save: (edited: Edited) => Promise<readonly Place[]>,
+    adapt: (edited: Edited) => void,
+    isStep = false,
+  ): Promise<void> {
+    const changed = ({ text, inactive }: Step): Step => {
+      const edited = JSON.parse(text) as Edited;
+      const before = size(edited);
+      adapt(edited);
+      const isInPlace = size(edited) === before;
+      return { text: JSON.stringify(edited), inactive: isInPlace ? inactive : [] };
+    };
+    return this.inTurn(async () => {
+      const { text } = changed(this.saved);
+      this.saved = { text, inactive: await save(JSON.parse(text) as Edited) };
+      const { meant } = this;
+      const next = changed(meant);
+      this.meant = next.text === text ? this.saved : next;
+      adapt(this);
+      if (!isStep) this.edits.adapt(changed, (step) => step.text === next.text);
+      else if (next.text !== meant.text) {
+        this.edits.note(meant);
+        this.goOn();
+      }
+    });
+  }
+
+  private send(
+    edited: Edited,
+    scenes: readonly Scene[],
+    inactive: readonly Place[],
+    finished = false,
+  ): Promise<readonly Place[]> {
     const paused = this.status?.paused ?? false;
-    return this.native.saveProfiles({ paused, ...edited, scenes: [...scenes] }, finished);
+    const known = inactive.length && { inactive };
+    const config = { paused, ...edited, scenes: [...scenes], ...known };
+    return this.native.saveProfiles(config, finished);
   }
 
   async setPaused(paused: boolean): Promise<void> {
@@ -354,10 +611,6 @@ export class ProfilesStore {
   /** Stays with a profile, whatever app is in front; null follows apps again. */
   stayWith(name: string | null): Promise<void> {
     return this.native.stayWithProfile(name);
-  }
-
-  revert(): void {
-    this.reset(JSON.parse(this.saved) as Edited);
   }
 
   /** Adds a profile, for an app when given, and selects it. */
@@ -382,56 +635,104 @@ export class ProfilesStore {
     this.selected = Math.min(this.selected, Math.max(this.profiles.length - 1, 0));
   }
 
-  /** Renames a profile and what calls it, for each letter: see `beginNaming`. */
+  private readonly naming = new Naming(this);
+
+  /** Renames a profile and what calls it, for each letter. */
   renameProfile(profile: Profile, name: string): void {
-    this.rename(profile, 'profile', this.profiles, name);
+    this.naming.rename(profile, 'profile', name);
   }
 
-  /** What is being renamed, and how to have what calls it follow. */
-  private naming: { readonly of: object; readonly follow: (to: string) => void } | null = null;
-
-  /** The user goes to the name of something: what calls it now is what follows. */
-  beginNaming = (): void => void (this.naming = null);
-
-  private rename<T extends Profile | Macro>(
-    one: T,
-    what: 'profile' | 'play',
-    all: readonly T[],
-    name: string,
-  ): void {
-    if (this.naming?.of !== one) {
-      const names = all.map((other) => other.name);
-      // Nobody can tell which of two was meant, nor what calls something without a name.
-      const isKnown = one.name.trim() && names.filter((other) => other === one.name).length === 1;
-      const follow = isKnown ? callersOf(this, what, names, one.name) : () => undefined;
-      this.naming = { of: one, follow };
-    }
-    this.naming.follow(name);
-    one.name = name;
+  /** What was typed for the selected profile and is not added to it. */
+  get draft(): Draft {
+    return (this.current && this.drafts.get(this.current)) ?? NO_DRAFT;
   }
 
-  /** Adds an app to the selected profile, by its program once the list of apps is there. */
-  addApp(app: string): void {
+  set draft(draft: Draft) {
+    if (!this.current) return;
+    if (draft.app.trim() || draft.words.trim()) this.drafts.set(this.current, draft);
+    else this.drafts.delete(this.current);
+  }
+
+  /** What was typed for any profile and is left there without being added, by its name. */
+  get unadded(): { readonly text: string; readonly name: string }[] {
+    if (this.typing) return [];
+    return this.profiles.flatMap((profile) => {
+      const { app, words } = this.drafts.get(profile) ?? NO_DRAFT;
+      const texts = [app.trim(), words.trim()].filter(Boolean);
+      return texts.map((text) => ({ text, name: profile.name }));
+    });
+  }
+
+  /** Why a profile cannot have windows that another one has: it would stop as a whole. */
+  private rivalry(profile: Profile, app: string, words: readonly string[]): string | null {
+    const others = this.profiles.filter((other) => other !== profile);
+    const [owner] = ownersOf(app, words, others);
+    if (!owner) return null;
+    const windows = words.length
+      ? `${app} with “${words.join('” or “')}” in the title`
+      : `“${app}”`;
+    return `${windows} is in the profile “${owner.name || 'Unnamed'}” already. Two can only share an app when they have different words for the title.`;
+  }
+
+  /**
+   * Adds an app to the selected profile, by its program once the list of apps is there. Returns
+   * why not, if so. A new profile may take one that another has: it does nothing yet, and is
+   * about to ask for words in the title.
+   */
+  addApp(app: string): string | null {
     const name = app.trim();
-    const apps = this.current?.apps;
-    if (!name || !apps || apps.includes(name)) return;
+    const profile = this.current;
+    if (!name || !profile || profile.apps.includes(name)) return null;
+    const { apps } = profile;
+    const isNew = !apps.length && general(this.profiles, this.everywhere) !== profile;
+    const refusal = (app: string) =>
+      isNew ? null : this.rivalry(profile, app, profile.titleWords);
+    const problem = refusal(programOf(this.apps.all, name)) ?? refusal(name);
+    if (problem) return problem;
     apps.push(name);
     void this.apps.refresh().then(() => {
       const program = programOf(this.apps.all, name);
       const at = apps.indexOf(name);
       if (at < 0 || program === name) return;
-      if (apps.includes(program)) apps.splice(at, 1);
-      else apps[at] = program;
+      const problem = refusal(program);
+      this.amend(() => {
+        if (problem || apps.includes(program)) apps.splice(at, 1);
+        else apps[at] = program;
+      });
+      if (problem) this.tell('error', problem);
     });
+    return null;
   }
 
-  /** Has the selected profile ask for words in the title of the window. */
-  addTitleWords(text: string): void {
-    const known = this.current?.titleWords.map(wordsId) ?? [];
-    if (text.trim() && !known.includes(wordsId(text))) this.current?.titleWords.push(text.trim());
+  /** Whether that is an app somebody knows, and not half the name of one. */
+  knowsApp(app: string): boolean {
+    const isRecent = (this.status?.recentApps ?? []).some((other) => appId(other) === appId(app));
+    return isRecent || isListed(this.apps.all, app) || /.\.exe$/i.test(app.trim());
   }
 
-  addBinding(profile = this.current ?? general(this.profiles)): Binding {
+  /** Changes something by itself that the user has done: nobody would want to undo only that. */
+  private amend(change: () => void): void {
+    if (!this.typing) this.take();
+    change();
+    if (this.typing) return;
+    this.meant = { text: this.now, inactive: [] };
+    void this.done();
+  }
+
+  /** Has the selected profile ask for words in the title of the window. Returns why not, if so. */
+  addTitleWords(text: string): string | null {
+    const profile = this.current;
+    const words = text.trim();
+    if (!profile || !words || profile.titleWords.map(wordsId).includes(wordsId(words))) return null;
+    for (const app of profile.apps) {
+      const problem = this.rivalry(profile, app, [words]);
+      if (problem) return problem;
+    }
+    profile.titleWords.push(words);
+    return null;
+  }
+
+  addBinding(profile = this.current ?? general(this.profiles, this.everywhere)): Binding {
     const binding = {
       trigger: '',
       action: 'open',
@@ -445,7 +746,7 @@ export class ProfilesStore {
 
   /** Adds something ready-made, for every app. Returns what it consists of. */
   addStarter({ bindings = [], snippet }: Starter): Entry[] {
-    const list = general(this.profiles).bindings;
+    const list = general(this.profiles, this.everywhere).bindings;
     list.push(...structuredClone([...bindings]));
     return [
       ...list.slice(list.length - bindings.length),
@@ -466,9 +767,9 @@ export class ProfilesStore {
     return this.macros.at(-1)!;
   }
 
-  /** Renames a macro and what plays it, for each letter: see `beginNaming`. */
+  /** Renames a macro and what plays it, for each letter. */
   renameMacro(macro: Macro, name: string): void {
-    this.rename(macro, 'play', this.macros, name);
+    this.naming.rename(macro, 'macro', name);
   }
 
   /** The hotkeys and automations that play a macro. Without a name it cannot be played. */
@@ -507,14 +808,19 @@ export class ProfilesStore {
     return { profiles, macros, snippets, rules, screen, tapTime };
   }
 
-  private reset(edited: Edited): void {
-    this.profiles = edited.profiles;
-    this.macros = edited.macros;
-    this.snippets = edited.snippets;
-    this.rules = edited.rules;
+  private put(edited: Edited): void {
+    const { current } = this;
+    this.profiles = putBack(this.profiles, edited.profiles, (profile, to) =>
+      Object.assign(profile, { ...to, bindings: putBack(profile.bindings, to.bindings) }),
+    );
+    this.macros = putBack(this.macros, edited.macros);
+    this.snippets = putBack(this.snippets, edited.snippets);
+    this.rules = putBack(this.rules, edited.rules);
     this.screen = edited.screen;
     this.tapTime = edited.tapTime;
-    this.saved = JSON.stringify(edited);
-    this.selected = Math.min(this.selected, Math.max(edited.profiles.length - 1, 0));
+    this.naming.forget();
+    const at = this.profiles.findIndex((profile) => profile === current);
+    const last = Math.max(this.profiles.length - 1, 0);
+    this.selected = at < 0 ? Math.min(this.selected, last) : at;
   }
 }

@@ -3,7 +3,7 @@ import type { Binding, Macro } from './model';
 /**
  * Before there was `nothing`, a macro without text was how to have a key do nothing. So that is
  * what one means in a file from then; from now on, it is one the user has not filled in yet.
- * The core does the same with its settings file (src-tauri/src/profiles/unfinished.rs).
+ * The core does the same with its settings file (src-tauri/src/profiles/aside.rs).
  */
 export function emptyMacrosDoNothing(
   bindings: readonly Binding[],

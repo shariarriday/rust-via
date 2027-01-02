@@ -1,4 +1,5 @@
 <script lang="ts">
+  import UndoButtons from '../common/UndoButtons.svelte';
   import KeyboardView from '../keyboard/KeyboardView.svelte';
   import KeyCap from '../keyboard/KeyCap.svelte';
   import ComputerKeyCard from './ComputerKeyCard.svelte';
@@ -61,7 +62,7 @@
   /** What a key does, also when the computer does it. */
   function legendOf(code: number): KeyLegend {
     const onComputer =
-      profiles && references && computerLegend(code, codec, profiles.finished, references);
+      profiles && references && computerLegend(code, codec, profiles.working, references);
     return onComputer ?? codec.describe(code);
   }
 
@@ -111,22 +112,11 @@
       target.closest('input:not([type="checkbox"]), select, textarea')
     )
       return;
-    if (!capturing || !selected) {
-      travel(event);
-      return;
-    }
+    if (!capturing || !selected) return;
     const name = keycodeNameForCode(event.code);
     if (!name) return;
     event.preventDefault();
     void assign(codec.parse(name));
-  }
-  /** Ctrl+Z, and Ctrl+Y or Ctrl+Shift+Z. */
-  function travel(event: KeyboardEvent) {
-    if (!(event.ctrlKey || event.metaKey) || event.altKey) return;
-    const key = event.key.toLowerCase();
-    if (key !== 'z' && key !== 'y') return;
-    event.preventDefault();
-    void (key === 'z' && !event.shiftKey ? controller.undo() : controller.redo());
   }
 </script>
 
@@ -149,22 +139,7 @@
     {/each}
   </div>
   <div class="edits" role="group" aria-label="Edit keys">
-    <button
-      class="btn btn-sm"
-      title="Undo (Ctrl+Z)"
-      disabled={!controller.canUndo}
-      onclick={() => controller.undo()}
-    >
-      Undo
-    </button>
-    <button
-      class="btn btn-sm"
-      title="Redo (Ctrl+Y)"
-      disabled={!controller.canRedo}
-      onclick={() => controller.redo()}
-    >
-      Redo
-    </button>
+    <UndoButtons of={controller} withoutKeys={capturing && selected !== null} />
     <button
       class="btn btn-sm"
       class:active={swapping}

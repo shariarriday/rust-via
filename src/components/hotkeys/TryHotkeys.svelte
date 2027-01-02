@@ -1,11 +1,10 @@
 <script lang="ts">
   import { onDestroy, untrack } from 'svelte';
   import { CARDS } from './OnThisTab.svelte';
-  import { unsavedKeys } from '$lib/profiles/hotkeys';
   import type { ProfilesStore } from '$lib/state/profiles.svelte';
   import { HotkeyTrial } from '$lib/state/trial.svelte';
 
-  // A box in which the saved hotkeys work, although this window is in front.
+  // A box in which the hotkeys work, although this window is in front.
   interface Props {
     store: ProfilesStore;
   }
@@ -14,9 +13,8 @@
   const trial = untrack(() => new HotkeyTrial((profile) => store.tryHotkeys(profile)));
   let chosen = $state('');
   let box = $state<HTMLTextAreaElement>();
-  const saved = $derived(store.savedProfiles);
-  const profile = $derived(saved.find(({ name }) => name === chosen) ?? saved[0]);
-  const unsaved = $derived(unsavedKeys(store.profiles, saved));
+  const working = $derived(store.working);
+  const profile = $derived(working.find(({ name }) => name === chosen) ?? working[0]);
   const paused = $derived(store.status?.paused ?? false);
 
   /** Goes into the box, to try the hotkeys of a profile. */
@@ -39,11 +37,11 @@
   </div>
   {#if store.status?.pinned}
     <p class="muted">You stay with {store.status.profile}, so its hotkeys work here, too.</p>
-  {:else if saved.length > 1}
+  {:else if working.length > 1}
     <label>
       With the hotkeys of
       <select value={profile?.name} onchange={(event) => (chosen = event.currentTarget.value)}>
-        {#each saved as option (option)}
+        {#each working as option, index (index)}
           <option value={option.name}>
             {option.name}{option.apps.length ? '' : ' (every app)'}
           </option>
@@ -72,12 +70,6 @@
       Hotkeys rest.
     {/if}
   </p>
-  {#if unsaved.length || store.unsaved.hotkeys}
-    <p class="muted">
-      Here they are as you last saved them.
-      {#if unsaved.length}Not saved yet: {unsaved.join(', ')}.{/if}
-    </p>
-  {/if}
 </section>
 
 <style>

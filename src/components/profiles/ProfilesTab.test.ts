@@ -6,19 +6,21 @@ import { BUILTIN_DEFINITIONS } from '$lib/definition/builtin';
 import { DefinitionRegistry } from '$lib/definition/registry';
 import type { Binding } from '$lib/profiles/model';
 import { shareProfile } from '$lib/profiles/share';
-import { ConfirmStore } from '$lib/state/confirm.svelte';
 import { KeyboardController } from '$lib/state/keyboard-controller.svelte';
 import { PluginsStore } from '$lib/state/plugins.svelte';
 import { ProfilesStore } from '$lib/state/profiles.svelte';
 import { ToastStore } from '$lib/state/toasts.svelte';
 import * as files from '$lib/utils/files';
 import { FakeNative, newProfile } from '../../test/fake-native';
+import { leave } from '../../test/leave';
+
+/** What the line about the profile in use says. Others say why something is not active. */
+const statusLine = () => screen.getAllByRole('status')[0]!;
 
 async function setup(prepare: (native: FakeNative) => void = () => {}, keyboard = true) {
   const native = new FakeNative();
   prepare(native);
   const toasts = new ToastStore();
-  const confirm = new ConfirmStore();
   const controller = new KeyboardController({
     registry: new DefinitionRegistry(null, BUILTIN_DEFINITIONS),
     notify: toasts.push,
@@ -29,32 +31,29 @@ async function setup(prepare: (native: FakeNative) => void = () => {}, keyboard 
   const plugins = new PluginsStore(native);
   await plugins.refresh();
   const [onhotkeys, onentry, onlivelights] = [vi.fn(), vi.fn(), vi.fn()];
-  const props = { controller, store, plugins, toasts, confirm, onhotkeys, onentry, onlivelights };
-  render(ProfilesTab, { props });
+  const props = { controller, store, plugins, toasts, onhotkeys, onentry, onlivelights };
+  const { unmount } = render(ProfilesTab, { props });
+  const open = () => render(ProfilesTab, { props });
   const toast = () => toasts.items.at(-1)?.message;
   await screen.findByRole('navigation', { name: 'Profiles' });
-  return { native, toast, confirm, onhotkeys, onlivelights };
+  return { native, store, toasts, toast, onhotkeys, onentry, onlivelights, unmount, open };
 }
-
-const saveButton = () => screen.getByRole('button', { name: 'Save changes' });
 
 describe('ProfilesTab', () => {
   it('shows the profile in use and follows changes', async () => {
     const { native } = await setup();
-    expect(screen.getByRole('status')).toHaveTextContent('Using Default for Code.exe.');
+    expect(statusLine()).toHaveTextContent('Using Default for Code.exe.');
     native.setStatus({
       app: 'firefox',
       profile: 'Browsing',
       problems: ['Profile lighting: nope', 'Key bindings are off: no access'],
     });
-    await waitFor(() =>
-      expect(screen.getByRole('status')).toHaveTextContent('Using Browsing for firefox.'),
-    );
+    await waitFor(() => expect(statusLine()).toHaveTextContent('Using Browsing for firefox.'));
     expect(screen.getByText('Profile lighting: nope')).toBeInTheDocument();
     expect(screen.getByText('Key bindings are off: no access')).toBeInTheDocument();
 
     native.setStatus({ resting: true });
-    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('Resting'));
+    await waitFor(() => expect(statusLine()).toHaveTextContent('Resting'));
   });
 
   it('keeps saying that profiles were set aside until the user has seen it', async () => {
@@ -68,31 +67,30 @@ describe('ProfilesTab', () => {
 
     native.setStatus({ notice });
     await fireEvent.input(await screen.findByLabelText('Name'), { target: { value: 'Mine' } });
+    await leave();
+    await waitFor(() => expect(native.profiles.profiles[0]?.name).toBe('Mine'));
+    // That saved itself, and so says nothing about having seen it.
     expect(screen.getByText(notice)).toBeInTheDocument();
-    await fireEvent.click(saveButton());
-    await waitFor(() => expect(native.status.notice).toBeNull());
   });
 
   it('says which scene is shown, and takes the lighting of one', async () => {
     const lighting = [{ command: [3, 1], value: [40] }];
-    const { native, toast } = await setup((native) => {
+    const { native } = await setup((native) => {
       native.profiles.scenes = [{ name: 'Calm', lighting }];
       native.status.scene = 'Calm';
     });
-    expect(screen.getByRole('status')).toHaveTextContent('with the scene Calm.');
+    expect(statusLine()).toHaveTextContent('with the scene Calm.');
     const scenes = screen.getByLabelText('Use a scene');
     await fireEvent.change(scenes, { target: { value: '0' } });
     expect(screen.getByText('brightness 16%')).toBeInTheDocument();
     expect(scenes).toHaveValue('');
-    await fireEvent.click(saveButton());
-    await waitFor(() => expect(toast()).toBe('Changes saved.'));
-    expect(native.profiles.profiles[0]?.lighting).toEqual(lighting);
+    await waitFor(() => expect(native.profiles.profiles[0]?.lighting).toEqual(lighting));
     expect(native.profiles.scenes).toHaveLength(1);
   });
 
   it('does not blame a keyboard that is not there', async () => {
     const lighting = [{ command: [3, 1], value: [40] }];
-    const { native, toast } = await setup((native) => {
+    const { native } = await setup((native) => {
       native.profiles.profiles = [
         newProfile('Default', { lighting }),
         newProfile('Film', { apps: ['vlc'], matchScreen: true }),
@@ -108,10 +106,8 @@ describe('ProfilesTab', () => {
     await fireEvent.click(screen.getByRole('button', { name: 'Clear lighting' }));
     await fireEvent.click(screen.getByRole('button', { name: /^Film/ }));
     await fireEvent.click(screen.getByLabelText("Match the screen's colour"));
-    await fireEvent.click(saveButton());
-    await waitFor(() => expect(toast()).toBe('Changes saved.'));
+    await waitFor(() => expect(native.profiles.profiles[1]?.matchScreen).toBe(false));
     expect(native.profiles.profiles[0]?.lighting).toEqual([]);
-    expect(native.profiles.profiles[1]?.matchScreen).toBe(false);
   });
 
   it('does not take the lights being off for a look', async () => {
@@ -125,7 +121,7 @@ describe('ProfilesTab', () => {
     const pause = screen.getByLabelText<HTMLInputElement>('Pause');
     await fireEvent.click(pause);
     await waitFor(() => expect(native.profiles.paused).toBe(true));
-    expect(screen.getByRole('status')).toHaveTextContent('Paused');
+    expect(statusLine()).toHaveTextContent('Paused');
 
     native.rejectSave = 'cannot write the settings file';
     await fireEvent.click(pause);
@@ -135,9 +131,9 @@ describe('ProfilesTab', () => {
     expect(native.profiles.paused).toBe(false);
   });
 
-  it('creates an app profile and saves it', async () => {
-    const { native, toast } = await setup();
-    expect(saveButton()).toBeDisabled();
+  it('creates an app profile, which is saved by itself', async () => {
+    const { native } = await setup();
+    expect(screen.getByText('Saved.')).toBeVisible();
 
     await fireEvent.click(screen.getByRole('button', { name: '+ firefox' }));
     expect(screen.getByLabelText('Name')).toHaveValue('firefox');
@@ -147,15 +143,13 @@ describe('ProfilesTab', () => {
     await fireEvent.click(screen.getByRole('button', { name: 'Add app' }));
     await fireEvent.click(screen.getByRole('button', { name: 'Remove firefox' }));
 
-    expect(screen.getByText('Unsaved changes')).toBeInTheDocument();
-    await fireEvent.click(saveButton());
-    await waitFor(() => expect(toast()).toBe('Changes saved.'));
-    expect(native.profiles.profiles[1]).toEqual(newProfile('firefox', { apps: ['Code.exe'] }));
-    expect(saveButton()).toBeDisabled();
+    const saved = newProfile('firefox', { apps: ['Code.exe'] });
+    await waitFor(() => expect(native.profiles.profiles[1]).toEqual(saved));
+    expect(screen.getByText('Saved.')).toBeVisible();
   });
 
   it('makes a profile for an app that is chosen by its name', async () => {
-    const { native, toast } = await setup();
+    const { native } = await setup();
     await fireEvent.click(screen.getByRole('button', { name: 'New profile' }));
     expect(native.appsRead).toBe(0);
     const field = screen.getByLabelText('App to add');
@@ -165,9 +159,7 @@ describe('ProfilesTab', () => {
     await fireEvent.submit(field.closest('form')!);
     expect(field).toHaveValue('');
     expect(screen.getByRole('button', { name: 'Remove WINWORD.EXE' })).toBeInTheDocument();
-    await fireEvent.click(saveButton());
-    await waitFor(() => expect(toast()).toBe('Changes saved.'));
-    expect(native.profiles.profiles[1]?.apps).toEqual(['WINWORD.EXE']);
+    await waitFor(() => expect(native.profiles.profiles[1]?.apps).toEqual(['WINWORD.EXE']));
     expect(native.appsRead).toBe(1);
   });
 
@@ -191,6 +183,90 @@ describe('ProfilesTab', () => {
     );
   });
 
+  /** Types into a field and goes on to another one. */
+  async function typeAndLeave(label: string, value: string) {
+    const field = screen.getByLabelText<HTMLInputElement>(label);
+    field.focus();
+    await fireEvent.input(field, { target: { value } });
+    screen.getByLabelText('Name').focus();
+  }
+
+  it('adds what was typed without the button, once its field is left', async () => {
+    const { native, store } = await setup((native) => {
+      native.profiles.profiles.push(newProfile('Work', { apps: ['code'] }));
+    });
+    await fireEvent.click(screen.getByRole('button', { name: /^Work/ }));
+    await store.apps.refresh();
+    await typeAndLeave('App to add', 'Word');
+    await typeAndLeave('Words in the title', 'Letter');
+    await waitFor(() =>
+      expect(native.profiles.profiles[1]).toMatchObject({
+        apps: ['code', 'WINWORD.EXE'],
+        titleWords: ['Letter'],
+      }),
+    );
+    expect(screen.getByLabelText('App to add')).toHaveValue('');
+    expect(screen.getByLabelText('Words in the title')).toHaveValue('');
+    expect(screen.getByText('Saved.')).toBeVisible();
+  });
+
+  it('keeps what may be half the name of an app, and says that it is not added', async () => {
+    const { native, unmount, open } = await setup((native) => {
+      native.profiles.profiles.push(newProfile('Work', { apps: ['code'] }));
+    });
+    const select = (name: RegExp) => fireEvent.click(screen.getByRole('button', { name }));
+    await select(/^Work/);
+    // Whoever only looks at another window is not done with the field.
+    const inFront = vi.spyOn(document, 'hasFocus').mockReturnValue(false);
+    await typeAndLeave('App to add', 'fire.exe');
+    expect(screen.getByLabelText('App to add')).toHaveValue('fire.exe');
+    inFront.mockRestore();
+    await typeAndLeave('App to add', 'fire');
+    const said = await screen.findByText(/“fire” is not added to “Work” yet\./);
+    expect(said).toHaveTextContent('Saved. “fire” is not added to “Work” yet.');
+    expect(native.profiles.profiles[1]?.apps).toEqual(['code']);
+    // It is neither for another profile nor gone on another tab.
+    await select(/^Default/);
+    expect(screen.getByLabelText('App to add')).toHaveValue('');
+    unmount();
+    open();
+    await select(/^Work/);
+    expect(screen.getByLabelText('App to add')).toHaveValue('fire');
+    await fireEvent.click(screen.getByRole('button', { name: 'Add app' }));
+    await waitFor(() => expect(native.profiles.profiles[1]?.apps).toEqual(['code', 'fire']));
+    expect(screen.queryByText(/is not added/)).not.toBeInTheDocument();
+  });
+
+  it('says whose an app is instead of stopping the whole profile', async () => {
+    const { native } = await setup((native) => {
+      native.profiles.profiles.push(
+        newProfile('Code', { apps: ['code'] }),
+        newProfile('Vim', { apps: ['vim'] }),
+      );
+    });
+    await fireEvent.click(screen.getByRole('button', { name: /^Vim/ }));
+    await fireEvent.input(screen.getByLabelText('App to add'), { target: { value: 'code' } });
+    await fireEvent.click(screen.getByRole('button', { name: 'Add app' }));
+    const why = /^“code” is in the profile “Code” already\./;
+    expect(await screen.findByText(why)).toBeVisible();
+    expect(screen.getByLabelText('App to add')).toHaveValue('code');
+    await fireEvent.input(screen.getByLabelText('App to add'), { target: { value: 'codium' } });
+    expect(screen.queryByText(why)).not.toBeInTheDocument();
+    await fireEvent.click(screen.getByRole('button', { name: 'Add app' }));
+    await waitFor(() => expect(native.profiles.profiles[2]?.apps).toEqual(['vim', 'codium']));
+    expect(screen.queryByText(/^Not active/)).not.toBeInTheDocument();
+  });
+
+  it('has the focus on a deleted profile that is back', async () => {
+    const { toasts } = await setup((native) => {
+      native.profiles.profiles.push(newProfile('Code', { apps: ['code'] }));
+    });
+    await fireEvent.click(screen.getByRole('button', { name: /^Code/ }));
+    await fireEvent.click(screen.getByRole('button', { name: 'Delete profile' }));
+    toasts.items.at(-1)!.action!.run();
+    await waitFor(() => expect(screen.getByRole('button', { name: /^Code/ })).toHaveFocus());
+  });
+
   it('counts the hotkeys of a profile and leads to them', async () => {
     const { onhotkeys } = await setup((native) => {
       const hotkey = { action: 'run', value: 'calc', when: 'press' } as const;
@@ -209,7 +285,7 @@ describe('ProfilesTab', () => {
   });
 
   it('has a profile for one website', async () => {
-    const { native, toast } = await setup((native) => {
+    const { native } = await setup((native) => {
       native.profiles.profiles.push(newProfile('Web', { apps: ['firefox'] }));
     });
     expect(screen.queryByLabelText('Words in the title')).not.toBeInTheDocument();
@@ -226,34 +302,46 @@ describe('ProfilesTab', () => {
     const item = list.getByRole('button', { name: /^New profile firefox/ });
     expect(item).toHaveTextContent('firefox with “YouTube” or “Film” in the title');
     await fireEvent.click(screen.getByRole('button', { name: 'Remove Film' }));
-    await fireEvent.click(saveButton());
-    await waitFor(() => expect(toast()).toBe('Changes saved.'));
-    expect(native.profiles.profiles[2]).toMatchObject({
-      apps: ['firefox'],
-      titleWords: ['YouTube'],
-    });
+    await waitFor(() =>
+      expect(native.profiles.profiles[2]).toMatchObject({
+        apps: ['firefox'],
+        titleWords: ['YouTube'],
+      }),
+    );
     // The whole app is still without a profile when only some of its windows have one.
     await fireEvent.click(screen.getByRole('button', { name: /^Web/ }));
     await fireEvent.click(screen.getByRole('button', { name: 'Remove firefox' }));
     expect(list.getByRole('button', { name: '+ firefox' })).toBeInTheDocument();
   });
 
-  it('explains why profiles could not be saved and can revert', async () => {
-    const { native, toast } = await setup();
+  it('saves the others while one has no apps yet, and leads to that', async () => {
+    const { native } = await setup();
     await fireEvent.click(screen.getByRole('button', { name: 'New profile' }));
     expect(screen.getByText(/only one profile can have none/)).toBeInTheDocument();
-    native.rejectSave = 'profile "New profile": the command is empty';
-    await fireEvent.click(saveButton());
-    await waitFor(() =>
-      expect(toast()).toBe('Could not save: profile "New profile": the command is empty'),
-    );
+    const list = within(screen.getByRole('navigation', { name: 'Profiles' }));
+    expect(await list.findByRole('button', { name: 'New profile Not active' })).toBeVisible();
+    expect(screen.getByText('Not active: 1 profile.')).toBeVisible();
+    await fireEvent.click(list.getByRole('button', { name: /^Default/ }));
+    await fireEvent.click(screen.getByRole('button', { name: 'Use current lighting' }));
+    await waitFor(() => expect(native.profiles.profiles[0]?.lighting).not.toEqual([]));
+    expect(native.profiles.profiles[1]?.name).toBe('New profile');
 
-    await fireEvent.click(screen.getByRole('button', { name: 'Revert' }));
+    await fireEvent.click(screen.getByRole('button', { name: 'Show what is not active' }));
+    expect(screen.getByLabelText('Name')).toHaveValue('New profile');
+    await waitFor(() => expect(screen.getByLabelText('App to add')).toHaveFocus());
+  });
+
+  it('explains why profiles could not be saved, and can undo', async () => {
+    const { native } = await setup();
+    native.rejectSave = 'the disk is full';
+    await fireEvent.click(screen.getByRole('button', { name: 'New profile' }));
+    expect(await screen.findByText('Could not save: the disk is full')).toBeVisible();
+    await fireEvent.click(screen.getByRole('button', { name: 'Undo' }));
     expect(screen.getByLabelText('Name')).toHaveValue('Default');
     expect(
       within(screen.getByRole('navigation')).queryByText('New profile', { selector: '.name' }),
     ).toBeNull();
-    expect(saveButton()).toBeDisabled();
+    expect(await screen.findByText('Saved.')).toBeVisible();
   });
 
   it('stays with a profile until told otherwise', async () => {
@@ -262,9 +350,7 @@ describe('ProfilesTab', () => {
     });
     const use = screen.getByRole('combobox', { name: 'Use' });
     await fireEvent.change(use, { target: { value: 'Games' } });
-    await waitFor(() =>
-      expect(screen.getByRole('status')).toHaveTextContent('Staying with Games for Code.exe.'),
-    );
+    await waitFor(() => expect(statusLine()).toHaveTextContent('Staying with Games for Code.exe.'));
     await fireEvent.change(use, { target: { value: '' } });
     await waitFor(() => expect(native.status.pinned).toBe(false));
     native.rejectSave = 'busy';
@@ -280,13 +366,12 @@ describe('ProfilesTab', () => {
     expect(screen.getByText(/text shortcuts work here, too/)).toBeInTheDocument();
     await fireEvent.click(box()!);
     expect(screen.getByText(/lighting still applies, and automations go on/)).toBeInTheDocument();
-    await fireEvent.click(saveButton());
     await waitFor(() => expect(native.profiles.profiles[1]?.onlyOwnHotkeys).toBe(true));
     expect(native.profiles.profiles[0]?.onlyOwnHotkeys).toBe(false);
 
     native.setStatus({ profile: 'Code', onlyOwnHotkeys: true });
     await waitFor(() =>
-      expect(screen.getByRole('status')).toHaveTextContent(
+      expect(statusLine()).toHaveTextContent(
         'Using Code for Code.exe. Only its own hotkeys work now.',
       ),
     );
@@ -302,7 +387,6 @@ describe('ProfilesTab', () => {
     });
     await fireEvent.click(screen.getByLabelText('Light the keys that have hotkeys'));
     await fireEvent.click(screen.getByLabelText('Keep the others dark'));
-    await fireEvent.click(saveButton());
     await waitFor(() =>
       expect(native.profiles.profiles[0]?.hotkeyLight).toEqual({ color: '#ffffff', only: false }),
     );
@@ -316,7 +400,7 @@ describe('ProfilesTab', () => {
       native.profiles.macros = [{ name: 'Back', text: '{do profile Default on}' }];
     });
     await fireEvent.input(screen.getByLabelText('Name'), { target: { value: 'Everywhere' } });
-    await fireEvent.click(saveButton());
+    await leave();
     await waitFor(() => expect(native.profiles.profiles[0]?.bindings[0]?.value).toBe('Everywhere'));
     expect(native.profiles.macros[0]?.text).toBe('{do profile Everywhere on}');
   });
@@ -330,16 +414,14 @@ describe('ProfilesTab', () => {
   });
 
   it('makes a profile follow the screen, as set up under Live lights', async () => {
-    const { native, toast, onlivelights } = await setup();
+    const { native, onlivelights } = await setup();
     expect(screen.queryByRole('button', { name: 'Open Live lights' })).not.toBeInTheDocument();
     await fireEvent.click(screen.getByLabelText("Match the screen's colour"));
     expect(screen.getByText(/The Screen light in the Live lights tab says how/)).toBeVisible();
     await fireEvent.click(screen.getByRole('button', { name: 'Open Live lights' }));
     expect(onlivelights).toHaveBeenCalledOnce();
 
-    await fireEvent.click(saveButton());
-    await waitFor(() => expect(toast()).toBe('Changes saved.'));
-    expect(native.profiles.profiles[0]?.matchScreen).toBe(true);
+    await waitFor(() => expect(native.profiles.profiles[0]?.matchScreen).toBe(true));
     expect(native.profiles.screen).toEqual({
       color: [3, 4],
       brightness: [3, 1],
@@ -348,9 +430,7 @@ describe('ProfilesTab', () => {
 
     native.setStatus({ screen: true });
     await waitFor(() =>
-      expect(screen.getByRole('status')).toHaveTextContent(
-        'Using Default for Code.exe, following the screen.',
-      ),
+      expect(statusLine()).toHaveTextContent('Using Default for Code.exe, following the screen.'),
     );
   });
 
@@ -482,7 +562,7 @@ describe('ProfilesTab', () => {
         'Mine',
         theirs.macros[0]!.text,
       ]);
-      expect(saveButton()).toBeDisabled();
+      expect(screen.getByText('Saved.')).toBeVisible();
     });
 
     it("says when it has the user's own hotkeys rest, and lets them keep those", async () => {
@@ -602,7 +682,7 @@ describe('ProfilesTab', () => {
       await choose(' '.repeat(200_001));
       await waitFor(() => expect(toast()).toMatch(/too large/));
       expect(native.profiles).toEqual(before);
-      expect(saveButton()).toBeDisabled();
+      expect(screen.getByText('Saved.')).toBeVisible();
     });
 
     it('writes one with what it uses', async () => {
@@ -625,12 +705,18 @@ describe('ProfilesTab', () => {
     });
   });
 
-  it('deletes a profile after asking', async () => {
-    const { confirm } = await setup();
+  it('deletes a profile, and offers to have it back', async () => {
+    const { native, toasts } = await setup();
+    const names = () => native.profiles.profiles.map(({ name }) => name);
     await fireEvent.click(screen.getByRole('button', { name: '+ Code.exe' }));
+    await waitFor(() => expect(names()).toEqual(['Default', 'Code']));
     await fireEvent.click(screen.getByRole('button', { name: 'Delete profile' }));
-    expect(confirm.current?.title).toBe('Delete "Code"?');
-    confirm.answer(true);
-    await waitFor(() => expect(screen.getByLabelText('Name')).toHaveValue('Default'));
+    expect(screen.getByLabelText('Name')).toHaveValue('Default');
+    await waitFor(() => expect(names()).toEqual(['Default']));
+    const [offer] = toasts.items;
+    expect(offer).toMatchObject({ message: 'Deleted the profile “Code”.' });
+    offer!.action!.run();
+    await waitFor(() => expect(screen.getByLabelText('Name')).toHaveValue('Code'));
+    await waitFor(() => expect(names()).toEqual(['Default', 'Code']));
   });
 });

@@ -3,7 +3,7 @@
   import { startersLeft, type Starter } from '$lib/profiles/starters';
   import type { ProfilesStore } from '$lib/state/profiles.svelte';
 
-  // Ready-made hotkeys, for as long as none was saved.
+  // Ready-made hotkeys, for whoever has none yet.
   interface Props {
     store: ProfilesStore;
     /** What the keys write on this computer, if that is known. */

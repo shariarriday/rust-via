@@ -117,7 +117,7 @@ fn engine(app: &AppHandle) -> Arc<Mutex<Engine>> {
 
 fn uses(app: &AppHandle) -> Uses {
     let host = app.state::<Arc<Host>>();
-    let config = app.state::<Arc<Background>>().config();
+    let config = app.state::<Arc<Background>>().works();
     Uses::of(&config, |id| host.is_on(id))
 }
 

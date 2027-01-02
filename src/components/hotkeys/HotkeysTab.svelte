@@ -1,9 +1,9 @@
 <script lang="ts">
-  import { onMount, tick, untrack } from 'svelte';
+  import { onDestroy, onMount, tick, untrack } from 'svelte';
   import { SvelteSet } from 'svelte/reactivity';
   import Icon from '../common/Icon.svelte';
   import Problems from '../profiles/Problems.svelte';
-  import SaveBar from '../profiles/SaveBar.svelte';
+  import SavedLine from '../profiles/SavedLine.svelte';
   import FirstHotkeys from './FirstHotkeys.svelte';
   import HotkeyList from './HotkeyList.svelte';
   import HotkeySettings from './HotkeySettings.svelte';
@@ -16,14 +16,14 @@
   import WorthALook from './WorthALook.svelte';
   import { describeBinding } from '$lib/profiles/actions';
   import { tellAlone } from '$lib/profiles/check';
-  import { aloneIn, isOn, type Hotkey } from '$lib/profiles/hotkeys';
+  import { aloneIn, isOn, sameKeys, type Hotkey } from '$lib/profiles/hotkeys';
   import type { Binding, Macro, Profile, Rule, Snippet } from '$lib/profiles/model';
   import type { Starter } from '$lib/profiles/starters';
   import type { AppStore } from '$lib/state/app.svelte';
-  import type { ConfirmStore } from '$lib/state/confirm.svelte';
   import { Folds } from '$lib/state/folds.svelte';
   import type { KeyboardController } from '$lib/state/keyboard-controller.svelte';
   import type { Entry } from '$lib/state/matters.svelte';
+  import { occasions } from '$lib/state/occasions';
   import type { PluginsStore } from '$lib/state/plugins.svelte';
   import type { ProfilesStore } from '$lib/state/profiles.svelte';
   import type { ToastStore } from '$lib/state/toasts.svelte';
@@ -32,7 +32,6 @@
     store: ProfilesStore;
     plugins: PluginsStore;
     toasts: ToastStore;
-    confirm: ConfirmStore;
     app?: AppStore | null;
     /** Tells which keys the connected keyboard has. */
     controller?: KeyboardController | null;
@@ -40,17 +39,19 @@
     only?: Profile | null;
     /** What to go to at first. */
     entry?: Entry | null;
+    /** Shows a profile in the Profiles tab. */
+    onprofile: (profile: Profile) => void;
   }
 
   let {
     store,
     plugins,
     toasts,
-    confirm,
     app = null,
     controller = null,
     only = $bindable(null),
     entry = null,
+    onprofile,
   }: Props = $props();
   let filter = $state('');
   /** Keys that were pressed to find their hotkeys. */
@@ -59,10 +60,15 @@
   let trying = $state<TryHotkeys>();
   let target = $state(untrack(() => Math.max(only ? store.profiles.indexOf(only) : 0, 0)));
   const hotkeys = $derived(store.hotkeys);
-  /** It may be gone, as after a revert. */
+  /** It may be gone, as after undoing something. */
   const shownOnly = $derived(only && store.profiles.includes(only) ? only : null);
   const references = $derived(store.references(plugins.plugins));
-  const alone = $derived(aloneIn(store.profiles));
+  const alone = $derived(aloneIn(store.working));
+  /** Whoever had nothing when the tab opened may want more than one of the offers. */
+  let begins = $state(false);
+  $effect.pre(() => {
+    if (store.loaded) begins = untrack(() => store.isNew);
+  });
 
   onMount(() => {
     void store.loadComputer();
@@ -142,125 +148,147 @@
     else await show(first);
   }
 
-  /** What the user was at last is what they want to try. */
-  function tryThem() {
-    const last = folds.hotkeys.stop;
-    const profile = store.profiles.find(({ bindings }) => last && bindings.includes(last));
-    trying?.enter(profile?.name ?? '');
+  /** Tells what begins to work, by its keys, as that is the moment to try it. */
+  const known = new SvelteSet<string>();
+  let began = false;
+  /** The message about the last one. */
+  let offer = 0;
+  onDestroy(() => toasts.dismiss(offer));
+  $effect(() => {
+    const { atWork } = store;
+    if (!atWork) return;
+    untrack(() => {
+      const all = atWork.map((one) =>
+        'typed' in one
+          ? { one, keys: one.typed, id: one.typed }
+          : { one, keys: one.trigger.trim(), id: `${sameKeys(one.trigger)} ${one.when}` },
+      );
+      const last = all.findLast(({ id }) => !known.has(id));
+      all.forEach(({ id }) => known.add(id));
+      if (began && last) offerToTry(last.keys, last.one);
+      began = true;
+    });
+  });
+
+  function offerToTry(keys: string, one: Binding | Snippet) {
+    const profile = store.profiles.find(({ bindings }) => bindings.includes(one as Binding));
+    const run = () => trying?.enter(profile?.name ?? '');
+    toasts.dismiss(offer);
+    offer = toasts.offer('success', `${keys} works now.`, { label: 'Try it', run });
   }
-  const canTry = $derived(
-    [...store.bindings, ...store.snippets].some(
-      (entry) => entry.enabled && !store.matters.of(entry),
-    ),
-  );
 </script>
 
 {#if store.loaded}
-  {#if !store.isNew}<OnThisTab {store} />{/if}
-  <section class="card" aria-label="Hotkeys">
-    <div class="card-head">
-      <h2 id={CARDS.hotkeys} tabindex="-1" bind:this={heading}><Icon name="hotkeys" /> Hotkeys</h2>
-      {#if hotkeys.length}
-        <KeyFinder
-          bind:words={filter}
-          bind:keys
-          {hotkeys}
-          profiles={store.profiles}
-          onfound={() => visible[0] && void folds.hotkeys.enter(visible[0].binding)}
-        />
+  <div {@attach occasions(store)}>
+    {#if !begins}<OnThisTab {store} />{/if}
+    <section class="card" aria-label="Hotkeys">
+      <div class="card-head">
+        <h2 id={CARDS.hotkeys} tabindex="-1" bind:this={heading}>
+          <Icon name="hotkeys" /> Hotkeys
+        </h2>
+        {#if hotkeys.length}
+          <KeyFinder
+            bind:words={filter}
+            bind:keys
+            {hotkeys}
+            profiles={store.profiles}
+            onfound={() => visible[0] && void folds.hotkeys.enter(visible[0].binding)}
+          />
+        {/if}
+        <p>
+          They work in the background, and rest while this window is in front. On Windows they work
+          on any keyboard, on Linux on the VIA keyboard while it is on its cable.
+          {#if alone.length}Those for every app also rest in {tellAlone(alone)}.{/if}
+        </p>
+      </div>
+      <Problems {store} />
+      {#if begins}
+        <FirstHotkeys {store} legends={app?.legends.layout ?? null} onadd={begin} />
       {/if}
-      <p>
-        They work in the background, and rest while this window is in front. On Windows they work on
-        any keyboard, on Linux on the VIA keyboard while it is on its cable.
-        {#if alone.length}Those for every app also rest in {tellAlone(alone)}.{/if}
-      </p>
-    </div>
-    <Problems {store} />
-    {#if store.isNew}
-      <FirstHotkeys {store} legends={app?.legends.layout ?? null} onadd={begin} />
-    {/if}
-    <WorthALook
-      {hotkeys}
-      {references}
-      {controller}
-      lacks={store.matters.lacks}
-      onshow={({ binding }) => void show(binding)}
-    />
-    {#if shownOnly}
-      <p>
-        These are the hotkeys of <strong>{shownOnly.name || 'Unnamed'}</strong>.
-        <button class="btn btn-sm" onclick={showAll}>Show those of every profile</button>
-      </p>
-    {/if}
-
-    <div class="add">
-      <button
-        class="btn btn-sm"
-        {@attach folds.hotkeys.endAt}
-        onclick={() => void addTo(store.profiles[target] ?? store.profiles[0])}
-      >
-        Add hotkey
-      </button>
-      {#if store.profiles.length > 1}
-        <label>
-          for
-          <select aria-label="Profile of the new hotkey" bind:value={target}>
-            {#each store.profiles as profile, index (index)}
-              <option value={index}>
-                {profile.name || 'Unnamed'}{profile.apps.length ? '' : ' (every app)'}
-              </option>
-            {/each}
-          </select>
-        </label>
-      {/if}
-    </div>
-
-    {#if visible.length}
-      <HotkeyList
-        {store}
-        hotkeys={visible}
-        folds={folds.hotkeys}
+      <WorthALook
+        {hotkeys}
         {references}
-        onedit={(binding) => kept.add(binding)}
+        {controller}
+        matter={store.matters.of}
+        onshow={({ binding }) => void show(binding)}
       />
-    {:else if (shownOnly?.bindings ?? hotkeys).length}
-      <p class="muted">Nothing matches.</p>
-    {:else}
-      <p class="muted">No hotkeys yet.</p>
-    {/if}
+      {#if shownOnly}
+        <p>
+          These are the hotkeys of <strong>{shownOnly.name || 'Unnamed'}</strong>.
+          <button class="btn btn-sm" onclick={showAll}>Show those of every profile</button>
+        </p>
+      {/if}
 
-    <HotkeySettings {store} {app} />
-  </section>
+      <div class="add">
+        <button
+          class="btn btn-sm"
+          {@attach folds.hotkeys.endAt}
+          onclick={() => void addTo(store.profiles[target] ?? store.profiles[0])}
+        >
+          Add hotkey
+        </button>
+        {#if store.profiles.length > 1}
+          <label>
+            for
+            <select aria-label="Profile of the new hotkey" bind:value={target}>
+              {#each store.profiles as profile, index (index)}
+                <option value={index}>
+                  {profile.name || 'Unnamed'}{profile.apps.length ? '' : ' (every app)'}
+                </option>
+              {/each}
+            </select>
+          </label>
+        {/if}
+      </div>
 
-  <TryHotkeys {store} bind:this={trying} />
+      {#if visible.length}
+        <HotkeyList
+          {store}
+          {toasts}
+          hotkeys={visible}
+          folds={folds.hotkeys}
+          {references}
+          onedit={(binding) => kept.add(binding)}
+        />
+      {:else if (shownOnly?.bindings ?? hotkeys).length}
+        <p class="muted">Nothing matches.</p>
+      {:else}
+        <p class="muted">No hotkeys yet.</p>
+      {/if}
 
-  <RulesCard {store} {references} folds={folds.rules} />
+      <HotkeySettings {store} {app} />
+    </section>
 
-  <section class="card" aria-label="Computer macros">
-    <div class="card-head">
-      <h2 id={CARDS.macros} tabindex="-1"><Icon name="macros" /> Computer macros</h2>
-      <p>
-        The app plays these on this computer, while it runs: as long and as many as you like.
-        Besides typing they can do what hotkeys do, step by step. Keyboard macros, on a tab of their
-        own, are in the keyboard and also work on other computers.
-      </p>
-    </div>
-    <MacroLibrary {store} {references} {confirm} folds={folds.macros} />
-  </section>
+    <TryHotkeys {store} bind:this={trying} />
 
-  <section class="card" aria-label="Text shortcuts">
-    <div class="card-head">
-      <h2 id={CARDS.snippets} tabindex="-1"><Icon name="macros" /> Text shortcuts</h2>
-      <p>
-        Type a few characters in any app, and something longer takes their place. To notice them,
-        the last 32 characters are remembered while there are shortcuts, in memory only.
-        {#if alone.length}They rest in {tellAlone(alone)}.{/if}
-      </p>
-    </div>
-    <SnippetList {store} folds={folds.snippets} />
-  </section>
+    <RulesCard {store} {references} {toasts} folds={folds.rules} />
 
-  <SaveBar {store} {toasts} onshow={show} ontry={canTry ? tryThem : undefined} />
+    <section class="card" aria-label="Computer macros" data-starts-itself>
+      <div class="card-head">
+        <h2 id={CARDS.macros} tabindex="-1"><Icon name="macros" /> Computer macros</h2>
+        <p>
+          The app plays these on this computer, while it runs: as long and as many as you like.
+          Besides typing they can do what hotkeys do, step by step. Keyboard macros, on a tab of
+          their own, are in the keyboard and also work on other computers.
+        </p>
+      </div>
+      <MacroLibrary {store} {references} {toasts} folds={folds.macros} />
+    </section>
+
+    <section class="card" aria-label="Text shortcuts" data-starts-itself>
+      <div class="card-head">
+        <h2 id={CARDS.snippets} tabindex="-1"><Icon name="macros" /> Text shortcuts</h2>
+        <p>
+          Type a few characters in any app, and something longer takes their place. To notice them,
+          the last 32 characters are remembered while there are shortcuts, in memory only.
+          {#if alone.length}They rest in {tellAlone(alone)}.{/if}
+        </p>
+      </div>
+      <SnippetList {store} {toasts} folds={folds.snippets} />
+    </section>
+
+    <SavedLine {store} {toasts} tab="hotkeys" onentry={show} {onprofile} />
+  </div>
 {:else}
   <p class="muted">Loading hotkeys…</p>
 {/if}

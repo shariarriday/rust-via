@@ -11,7 +11,7 @@ const WELCOMED = 'rust-via.welcomed';
 
 interface Deps {
   readonly native: AppBackend;
-  readonly profiles: Pick<ProfilesStore, 'dirty'>;
+  readonly profiles: Pick<ProfilesStore, 'dirty' | 'done' | 'problem'>;
   readonly legends: LegendsStore;
   readonly controller: Pick<KeyboardController, 'flushPendingWrites' | 'macroDraft'>;
   readonly toasts: ToastStore;
@@ -31,13 +31,15 @@ export class AppStore {
 
   /** Follows what the tray changes and asks. Resolves to a function that stops it. */
   async load(): Promise<() => void> {
-    const { native, storage } = this.deps;
+    const { native, storage, profiles } = this.deps;
     const stops = [
       await native.onStartAtLogin((on) => (this.startsAtLogin = on)),
       await native.onQuitAsked(() => {
         void native.quitHeard();
         void this.quit();
       }),
+      // Whoever does that is done with what they were typing.
+      await native.onWindowClosed(() => void profiles.done()),
     ];
     const about = await native.about();
     this.version = about.version;
@@ -80,20 +82,32 @@ export class AppStore {
     return this.deps.native.problemReport();
   }
 
-  /** Whether quitting would lose edits. */
+  /** Whether `quit` has something to do first. */
   get unsaved(): boolean {
     return this.deps.profiles.dirty || this.deps.controller.macroDraft !== null;
   }
 
-  /** Quits, but asks first when that would lose edits. */
+  /** What quitting would lose, as it does not save itself or could not be saved. */
+  private get losses(): string[] {
+    const { profiles, controller } = this.deps;
+    return [
+      ...(profiles.problem
+        ? [`Your last changes to hotkeys and profiles could not be saved: ${profiles.problem}`]
+        : []),
+      ...(controller.macroDraft ? ['The Keyboard macros tab has changes you did not save.'] : []),
+    ];
+  }
+
+  /** Saves what can be saved and quits, but asks first when that would lose edits. */
   async quit(): Promise<void> {
-    const { native, controller, confirm } = this.deps;
+    const { native, controller, confirm, profiles } = this.deps;
+    await profiles.done();
+    const { losses } = this;
     const sure =
-      !this.unsaved ||
+      !losses.length ||
       (await confirm.ask({
         title: 'Quit without saving?',
-        message:
-          'What you changed in the tabs with a dot is not saved yet. Quitting now loses those changes.',
+        message: `${losses.join(' ')} Quitting now loses that.`,
         confirmLabel: 'Quit without saving',
         danger: true,
       }));

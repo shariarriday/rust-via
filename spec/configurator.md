@@ -100,9 +100,9 @@ asks _Was your keymap reset?_ and says what the copy has that the keyboard no lo
   - The app picks the first of the twelve that is on no layer, not even with a modifier, in none of the
     keyboard's macros, and in no hotkey of any profile, saved or not, not even held for another key.
   - Both are saved at once, the hotkey first: when the core refuses it, nothing changes on the
-    keyboard. When the keyboard refuses the key or was unplugged, a new hotkey is taken away again. Unsaved edits in the
-    Hotkeys and Profiles tabs stay as they are.
-  - Such a key shows what it does instead of "F13". Undo puts the old key back and leaves the hotkey.
+    keyboard. When the keyboard refuses the key or was unplugged, a new hotkey is taken away again.
+  - Such a key shows what it does instead of "F13". Undo puts the old key back and leaves the hotkey, which is a step
+    to undo [in the Hotkeys tab](profiles.md#saving-and-undoing).
   - These keys do nothing while the app is not running, while profiles are paused, while the app's own window is in
     front, or in a profile where [only its own hotkeys](profiles.md#only-this-profiles-hotkeys) work. The card
     names those.
@@ -260,8 +260,8 @@ What people come for goes first, so that nobody has to scroll past USB ids to fi
   - **_Start at login_,** which is the same as in the tray;
   - **_Say on the screen what a hotkey did_,** the switch for [labels](profiles.md#labels), which the Hotkeys tab has, too;
   - **whether keys are drawn** with the [computer's layout](#legends);
-  - **_Quit_,** which asks first when hotkeys, profiles or keyboard macros were edited and not saved. Changes still on their way
-    to the keyboard are written before.
+  - **_Quit_,** which asks first when keyboard macros were edited and not saved, or when the last edits of hotkeys and
+    profiles [could not be](profiles.md#saving-and-undoing). Changes still on their way to the keyboard are written before.
 - **Backup:** exports a JSON file and restores it. The file holds:
   - layers as QMK keycode names, so it moves between firmware versions;
   - keyboard macros as text;
@@ -289,7 +289,8 @@ What people come for goes first, so that nobody has to scroll past USB ids to fi
 
 - **Restore points** (desktop app only), in the same card: dated copies of the setup, to go back to after a mistake.
   - One is kept before a keymap reset, a factory reset and any restore, and once a day when something
-    changed. If none can be kept, the app asks before going on without.
+    changed. If none can be kept, the app asks before going on without. Edits that save themselves make no more
+    copies than that, and the one before a restore has the last of them.
   - The last 20 are kept, the one that is being restored, and any that a
     [question about a reset](#after-a-firmware-update) is still open for. A copy that adds nothing to the last one is
     not kept.

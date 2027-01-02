@@ -278,6 +278,8 @@ fn main() {
             if let WindowEvent::CloseRequested { api, .. } = event {
                 api.prevent_close();
                 let _ = window.hide();
+                // The page would not know, and what is being typed there is meant by now.
+                let _ = window.emit("window-closed", ());
             }
         })
         .setup(move |app| {
@@ -290,7 +292,7 @@ fn main() {
             {
                 // As with Quit in the tray, so the keyboard's own lighting is put back.
                 let app = app.handle().clone();
-                if let Err(error) = platform::on_ending(move || app.exit(0)) {
+                if let Err(error) = platform::on_ending(move || commands::quit_soon(&app)) {
                     eprintln!("{error:#}");
                 }
             }

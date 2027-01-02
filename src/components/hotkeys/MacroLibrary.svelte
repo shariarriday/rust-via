@@ -5,19 +5,20 @@
   import type { References } from '$lib/profiles/actions';
   import { short } from '$lib/profiles/check';
   import type { Macro } from '$lib/profiles/model';
-  import type { ConfirmStore } from '$lib/state/confirm.svelte';
+  import { deleteAndOffer } from '$lib/state/delete';
   import { goThroughLines, type Folds } from '$lib/state/folds.svelte';
   import type { ProfilesStore } from '$lib/state/profiles.svelte';
+  import type { ToastStore } from '$lib/state/toasts.svelte';
 
   interface Props {
     store: ProfilesStore;
     folds: Folds<Macro>;
     /** What actions in a macro can refer to. */
     references: References;
-    confirm: ConfirmStore;
+    toasts: ToastStore;
   }
 
-  let { store, folds, references, confirm }: Props = $props();
+  let { store, folds, references, toasts }: Props = $props();
   let recording = $state.raw<Macro | null>(null);
   const boxes = $state<(HTMLTextAreaElement | undefined)[]>([]);
 
@@ -43,17 +44,18 @@
     return by.length ? `Played by ${by.join(' and ')}` : 'No hotkey plays it';
   }
 
-  async function remove(macro: Macro, index: number) {
+  function remove(macro: Macro, index: number) {
     const { hotkeys, rules } = store.playing(macro);
-    const ok =
-      hotkeys.length + rules.length === 0 ||
-      (await confirm.ask({
-        title: `Delete "${macro.name}"?`,
-        message: `${uses(macro)}. What plays it stays, but does nothing until it gets something else to do.`,
-        confirmLabel: 'Delete macro',
-        danger: true,
-      }));
-    if (ok) await folds.remove(macro, () => store.macros.splice(index, 1));
+    const players = [...count(hotkeys, 'hotkey'), ...count(rules, 'automation')].join(' and ');
+    const verb = hotkeys.length + rules.length === 1 ? 'does' : 'do';
+    const so = players && ` ${players} that played it ${verb} nothing now.`;
+    void folds.remove(macro, () =>
+      deleteAndOffer(store, toasts, {
+        said: `Deleted the macro “${macro.name}”.${so}`,
+        change: () => store.macros.splice(index, 1),
+        show: () => folds.goTo(store.macros[index]),
+      }),
+    );
   }
 </script>
 
@@ -64,7 +66,6 @@
         type="text"
         aria-label="Macro name"
         value={macro.name}
-        onfocus={store.beginNaming}
         oninput={(event) => store.renameMacro(macro, event.currentTarget.value)}
       />
       <button

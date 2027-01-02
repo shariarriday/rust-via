@@ -25,6 +25,9 @@ if (typeof HTMLDialogElement !== 'undefined' && !HTMLDialogElement.prototype.sho
   };
 }
 
+// There it is only so while an element has the focus; in a window it is as long as that has it.
+if (typeof document !== 'undefined') document.hasFocus = () => true;
+
 if (typeof Element !== 'undefined') Element.prototype.scrollIntoView ??= () => {};
 
 // Keep tests independent: user definitions are persisted in localStorage.

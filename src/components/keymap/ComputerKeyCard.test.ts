@@ -162,10 +162,11 @@ describe('ComputerKeyCard', () => {
     const save = native.saveProfiles.bind(native);
     native.saveProfiles = async (config) => {
       native.saveProfiles = save;
-      await save(config);
+      const inactive = await save(config);
       // The app shows its other page then.
       unmount();
       await controller.disconnect();
+      return inactive;
     };
     await fireEvent.click(screen.getByTestId('key-0-1'));
     await fireEvent.click(begin());

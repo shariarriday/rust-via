@@ -22,8 +22,8 @@ definition. It is not affiliated with the VIA project.
 - Text shortcuts: type a few letters in any app, and your address takes their place.
 - Change the text you selected, such as to upper case, or type the last word again in the right keyboard layout:
   `ghbdtn` becomes `привет`.
-- Ready-made hotkeys to start with, a box to try them in, and a list that points out clashes. What you have not
-  finished is kept and never stops you from saving.
+- Ready-made hotkeys to start with, a box to try them in, and a list that points out clashes. What is
+  unfinished or wrong is kept, with the reason, and never stops the rest.
 
 **Profiles and automations**
 
@@ -115,7 +115,9 @@ and `{clipboard}` type what they are at that moment.
 
 The **Hotkeys** tab has the hotkeys of every profile, one line each; click one to change it. It offers a few
 ready-made ones to start with, points out clashes, and has the _Computer macros_ that you can record and use in
-several profiles. What is not finished yet is kept, and never stops you from saving the rest.
+several profiles. There is no button to save: what you typed is saved when you leave its line,
+and _Undo_ takes back the last 100 steps. What is unfinished or wrong is kept with the reason beside it, and
+never stops the rest.
 
 **Text shortcuts,** in the same tab, work while you type: `,,mail` turns into your address, or `,,now`
 into the date and time. Begin them with a symbol, so that no normal word sets one off. To notice them,

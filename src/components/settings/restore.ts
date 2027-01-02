@@ -33,6 +33,8 @@ export async function askAndRestore(
   });
   if (!ok) return;
 
+  // So that the copy of how it was has the last edits, and none of them comes after the backup.
+  await profiles?.done();
   const restore = async () => {
     // From the tray or with a hotkey, while the question was open.
     if (plan.keyboard && plugins?.lights.off) throw new Error('the lights were turned off.');
@@ -41,7 +43,7 @@ export async function askAndRestore(
       toasts.push('success', 'Backup restored.');
       for (const note of notes) toasts.push('info', note);
     } finally {
-      // Also after a problem halfway. A keyboard's backup leaves unsaved edits of profiles alone.
+      // Also after a problem halfway. A keyboard's backup has nothing to do with profiles.
       if (plan.desktop) await Promise.all([profiles?.reload(), plugins?.refresh()]);
     }
   };

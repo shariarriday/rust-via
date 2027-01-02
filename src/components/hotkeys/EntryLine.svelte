@@ -15,8 +15,6 @@
     matter: Matter | null;
     /** Something else to know about it. */
     note?: string | null;
-    /** Whether the note is about something that cannot stay so. */
-    clash?: boolean;
     /** Whether it is in use; leave it out for what cannot be turned off. */
     enabled?: boolean | undefined;
     line: Snippet;
@@ -29,7 +27,6 @@
     name,
     matter,
     note = null,
-    clash = false,
     enabled = $bindable(),
     line,
     form,
@@ -38,10 +35,10 @@
   const open = $derived(folds.isOpen(entry));
   const tabindex = $derived(folds.stop === entry ? 0 : -1);
   const lacks = $derived(
-    matter && `${matter.unfinished ? 'Not finished' : 'Cannot be saved'}: ${matter.text}.`,
+    matter && `${matter.unfinished ? 'Not finished' : 'Not active'}: ${matter.text}.`,
   );
   const about = $derived([lacks, note].filter(Boolean).join(' '));
-  const isWrong = $derived(matter ? !matter.unfinished : clash);
+  const isWrong = $derived(matter !== null && !matter.unfinished);
 </script>
 
 <li class:off={enabled === false} {@attach folds.line(entry)} onfocusin={() => folds.visit(entry)}>

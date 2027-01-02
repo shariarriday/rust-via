@@ -1384,8 +1384,9 @@ There is no button to save hotkeys, automations, macros, text shortcuts and prof
   Windows ends the app without that, and what is being typed is lost.
 - **The line below** (`SavedLine.svelte`) says _Saved_, that it will be when the entry is left, or why it could not be. It
   counts what is not active and on which tab, which screen readers read out, and _Show_ goes from one to the next. It
-  stays at the bottom of the
-  window. What gets the focus is scrolled to above it, and messages show above it. In a window lower than about
+  stays at the bottom of the window and is as high whatever it says: it changes while a button is pressed, as that
+  leaves a field, and must not cover the button before it is let go. What gets the focus is scrolled to above it, and
+  messages show above it. In a window lower than about
   450 pixels it stays at the end of the tab, as it would take too much room.
 - **Undo and redo** go through the last 100 steps of both tabs, with the buttons on that line or Ctrl+Z and Ctrl+Y, as in the
   [keymap](configurator.md#keymap) (`src/lib/state/edits.svelte.ts` for both). In a text the keys undo what was

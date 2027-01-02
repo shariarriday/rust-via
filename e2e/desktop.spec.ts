@@ -842,9 +842,14 @@ test('makes a profile for one website', async ({ page }) => {
   await page.getByRole('button', { name: 'New profile', exact: true }).click();
   await page.getByLabel('Name').fill('Videos');
   await page.getByLabel('App to add').fill('chrome.exe');
-  await page.getByRole('button', { name: 'Add app' }).click();
+  // As slow as a person. The line below says more meanwhile, and must not grow over the button.
+  const line = page.locator('.saved-line');
+  const height = () => line.evaluate((node) => node.clientHeight);
+  const before = await height();
+  await page.getByRole('button', { name: 'Add app' }).click({ delay: 150 });
   const words = page.getByLabel('Words in the title');
   await words.fill('YouTube');
+  expect(await height()).toBe(before);
   await words.press('Enter');
   await expect(words).toHaveValue('');
   await expect(page.getByRole('button', { name: 'Remove YouTube' })).toBeVisible();

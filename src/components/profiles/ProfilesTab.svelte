@@ -274,6 +274,7 @@
           {/if}
           <form
             class="row"
+            data-form
             onsubmit={submit(addApp)}
             onfocusout={leave(addApp, () => store.knowsApp(store.draft.app))}
             bind:this={appField}
@@ -304,7 +305,7 @@
                 title, such as YouTube.
               {/if}
             </p>
-            <form class="row" onsubmit={submit(addWords)} onfocusout={leave(addWords)}>
+            <form class="row" data-form onsubmit={submit(addWords)} onfocusout={leave(addWords)}>
               <input
                 type="text"
                 class="grow"

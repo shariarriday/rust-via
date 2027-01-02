@@ -24,7 +24,6 @@
     ...store.amiss.profiles.map((profile) => ({ of: profile, show: () => onprofile(profile) })),
   ]);
   let shown = $state.raw<object>();
-  /** It takes more rows in a narrow window. */
   let height = $state(0);
   $effect(() => {
     const { style } = document.documentElement;
@@ -59,7 +58,7 @@
 </script>
 
 <div class="saved-line" bind:offsetHeight={height}>
-  <span class="muted">
+  <span class="saved muted">
     {#if store.problem}
       <span class="error-text">Could not save: {store.problem}</span>
     {:else if store.waits}
@@ -71,7 +70,7 @@
       “{text}” is not added to “{name || 'Unnamed'}” yet.
     {/each}
   </span>
-  <span>
+  <span class="amiss">
     <!-- Read out when it changes. That something is saved is not worth it each time. -->
     <span role="status">{tellAmiss(store, tab)}</span>
     {#if amiss.length}
@@ -84,9 +83,10 @@
 </div>
 
 <style>
+  /* It is as high whatever it says. That changes while a button is pressed, as that leaves the
+     field, and a line that grew would cover the button before it is let go. */
   .saved-line {
     display: flex;
-    flex-wrap: wrap;
     align-items: center;
     gap: 0.2rem 1rem;
     margin-top: 1rem;
@@ -97,10 +97,42 @@
     font-size: 0.9rem;
   }
 
+  .saved,
+  .amiss > :first-child {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .amiss {
+    display: flex;
+    align-items: center;
+    min-width: 0;
+  }
+
+  .amiss > button,
+  .edits {
+    flex: none;
+  }
+
   .edits {
     display: flex;
     gap: 0.4rem;
     margin-left: auto;
+  }
+
+  @media (max-width: 56rem) {
+    .saved-line {
+      flex-wrap: wrap;
+    }
+
+    .saved {
+      flex: 0 0 100%;
+    }
+
+    .amiss {
+      flex: 1;
+    }
   }
 
   /* On a low window it would leave too little room for the rest. */

@@ -276,8 +276,17 @@ pub struct Lights {
 impl Lights {
     /// Starts showing what is wanted.
     pub fn start(path: PathBuf, keyboard: Arc<Connection>) -> Arc<Self> {
+        let this = Arc::new(Self::new(path));
+        let worker = this.clone();
+        thread::spawn(move || worker.work(&keyboard));
+        quiet::follow(this.clone());
+        this
+    }
+
+    /// Nothing is painted yet.
+    fn new(path: PathBuf) -> Self {
         let (saved, _) = store::load_or_default::<Saved>(&path);
-        let this = Arc::new(Self {
+        Self {
             painter: Mutex::new(Painter::new(path.with_file_name(NOTES_FILE))),
             wanted: Mutex::new(Wanted {
                 off: saved.off,
@@ -290,11 +299,7 @@ impl Lights {
             }),
             saved: Mutex::new(saved),
             path,
-        });
-        let worker = this.clone();
-        thread::spawn(move || worker.work(&keyboard));
-        quiet::follow(this.clone());
-        this
+        }
     }
 
     pub fn status(&self) -> Status {
@@ -679,19 +684,15 @@ mod tests {
     #[test]
     fn knows_when_nothing_can_be_seen() {
         let path = std::env::temp_dir().join("rust-via-unseen/lights.json");
-        let lights = Lights::start(path, Arc::default());
+        // Without the painter, which would notice that no keyboard is there.
+        let lights = Lights::new(path);
         assert!(!lights.visible(), "no keyboard");
-        // Before the painter looks again.
-        let connected = || {
-            lock(&lights.status).strip = StripState::Unsupported;
-            lights.visible()
-        };
-        assert!(connected());
+        lock(&lights.status).strip = StripState::Unsupported;
+        assert!(lights.visible());
         for (off, unseen) in [(true, false), (false, true)] {
             lights.change(|wanted| (wanted.off, wanted.unseen) = (off, unseen));
-            assert!(!connected());
+            assert!(!lights.visible());
         }
-        lights.stop(&Connection::default());
     }
 
     #[test]

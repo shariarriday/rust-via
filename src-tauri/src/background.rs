@@ -20,7 +20,7 @@ use crate::label::Told;
 use crate::lighting::{Lights, Look, Marks};
 use crate::listening::{Heard, Listening};
 use crate::lock;
-use crate::paste::{Lender, Writer};
+use crate::paste::{self, Lender, Writer};
 use crate::platform::{self, ANY_KEYBOARD, Foreground, Languages, Presence, Problem, Title};
 use crate::profiles::{Config, Matter, Parted, Place, Whole, app_id};
 use crate::profiles_file::ProfilesFile;
@@ -32,6 +32,8 @@ use crate::trial::{self, LEASE, Trial};
 use crate::worker::{Asker, Report, Task, Worker};
 
 const POLL: Duration = Duration::from_millis(250);
+/// The least time between two looks. Windows that fight for the front change many times a second.
+const BREATH: Duration = Duration::from_millis(10);
 /// How often to ask whether the computer is locked.
 const LOCK_POLL: Duration = Duration::from_secs(1);
 const RECENT_APPS: usize = 12;
@@ -61,6 +63,16 @@ pub struct Status {
     pub notice: Option<String>,
     /// What keeps profiles from working fully.
     pub problems: Vec<String>,
+}
+
+impl Status {
+    /// Takes over which profile and scene are in use.
+    fn note_profile(&mut self, engine: &Engine) {
+        self.profile = engine.profile_name().map(str::to_owned);
+        self.pinned = engine.pinned().is_some();
+        self.only_own_hotkeys = engine.only_own();
+        self.scene = engine.scene().map(str::to_owned);
+    }
 }
 
 /// What the desktop tells about the window in front, for the list of what works.
@@ -139,12 +151,13 @@ impl Background {
         let trial = writer.trial.clone();
         let typist = engine.clone();
         let perform = move |step: Step, report: Report| {
+            let by_key = report.is_by_key();
             let late = move |error: &Error| report.failed(error);
             lock(&typist).hear_of(&step);
             match step {
                 Step::Act(Act::Text(change)) => writer.change(change, late)?,
                 Step::Act(wanted) => {
-                    let rest = platform::act(wanted, late)?;
+                    let rest = platform::act(wanted, by_key, late)?;
                     rest.map_or(Ok(()), &act)?;
                 }
                 Step::Text(text) => writer.write(&text, late)?,
@@ -216,9 +229,9 @@ impl Background {
         self.save(all).map(drop)
     }
 
-    /// The last app in front other than this one.
+    /// The last app in front other than this one. The engine knows first.
     pub fn app_in_front(&self) -> Result<String> {
-        let app = self.status().app;
+        let app = paste::last_app(&self.engine, &self.trial).or_else(|| self.status().app);
         app.context("this computer does not tell which app is in front")
     }
 
@@ -242,7 +255,7 @@ impl Background {
             let profile = all.find(|profile| profile.name == name);
             trial::front_of(profile.with_context(|| format!("\"{name}\" is not active yet"))?)
         };
-        let status = self.status();
+        let status = self.status_now();
         if status.paused || !status.resting {
             return Ok(false);
         }
@@ -306,8 +319,26 @@ impl Background {
         edited.matters(&lock(&self.config))
     }
 
+    /// As of the last regular look.
     pub fn status(&self) -> Status {
         lock(&self.status).clone()
+    }
+
+    /// The same with what the keys do by now, which may be ahead of it: for whoever is asked
+    /// because a key was pressed.
+    pub fn status_now(&self) -> Status {
+        let mut status = self.status();
+        let engine = lock(&self.engine);
+        let tries = lock(&self.trial).is_on();
+        status.resting = engine.is_resting() || tries;
+        // While they rest, the last app and its profile stay.
+        if !engine.is_resting() {
+            status.note_profile(&engine);
+        }
+        if !status.resting {
+            status.app = engine.app_in_front().map(str::to_owned);
+        }
+        status
     }
 
     /// Saves edited profiles, and has all of them work that can. Pausing is left as it is: see
@@ -419,7 +450,9 @@ impl Background {
         let own = std::env::current_exe()
             .ok()
             .and_then(|exe| Some(app_id(&exe.file_name()?.to_string_lossy())));
-        let mut front = None;
+        let is_own = |app: &str| Some(app_id(app)) == own;
+        // The last one other than this one, and the words that the title of its window has.
+        let (mut front, mut words) = (None, None);
         let mut used = None;
         let mut titles = Titles::default();
         let mut senses = Senses {
@@ -431,7 +464,7 @@ impl Background {
         loop {
             let now = foreground.app();
             let resting = match &now {
-                Some(app) => Some(app_id(app)) == own,
+                Some(app) => is_own(app),
                 None => own_window_in_front(),
             };
             let tells_app = now.is_some();
@@ -439,7 +472,9 @@ impl Background {
                 self.stop_trying();
                 front = now;
                 let title = || foreground.title();
-                self.follow(front.as_deref(), &mut titles, title, Instant::now());
+                words = self.follow(front.as_deref(), &mut titles, title, Instant::now());
+            } else {
+                self.stay_with_last(front.as_deref(), words.clone());
             }
 
             if lock(&self.engine).follows_last_word() {
@@ -466,20 +501,14 @@ impl Background {
                 due.into_iter().for_each(|task| self.worker.send(task));
             }
 
-            let (profile, pinned, only_own, scene, (wanted, marks, screen)) = {
+            let (wanted, marks, screen) = {
                 let mut engine = lock(&self.engine);
                 engine.set_resting(resting && !lock(&self.trial).is_on());
-                (
-                    engine.profile_name().map(str::to_owned),
-                    engine.pinned().is_some(),
-                    engine.only_own(),
-                    engine.scene().map(str::to_owned),
-                    match resting {
-                        // The lights rest, even while hotkeys are tried out.
-                        true => Default::default(),
-                        false => (engine.lighting(), engine.hotkey_light(), engine.screen()),
-                    },
-                )
+                match resting {
+                    // The lights rest, even while hotkeys are tried out.
+                    true => Default::default(),
+                    false => (engine.lighting(), engine.hotkey_light(), engine.screen()),
+                }
             };
             // Nobody sees the colour without a keyboard, or while every light is out.
             let screen = screen.filter(|_| keyboard.info().is_some() && self.lights.visible());
@@ -527,41 +556,77 @@ impl Background {
             ];
             self.update_status(|status| {
                 status.resting = resting;
-                (status.profile, status.pinned) = (profile, pinned);
-                status.only_own_hotkeys = only_own;
-                status.scene = scene;
+                status.note_profile(&lock(&self.engine));
                 status.screen = follows_screen;
                 // Read here, so a notice dismissed meanwhile does not come back.
                 status.notice = lock(&self.file).notice.clone();
                 status.problems = problems.into_iter().flatten().collect();
             });
-            thread::sleep(POLL);
+            let next = Instant::now() + POLL;
+            while is_told_before(next, |longest| foreground.wait(longest)) {
+                let app = foreground.app();
+                let is_own = app.as_deref().is_some_and(is_own);
+                let title = || foreground.title();
+                self.glance(app.as_deref(), is_own, &mut titles, title, Instant::now());
+                thread::sleep(BREATH);
+            }
+        }
+    }
+
+    /// Another window came to the front, so its keys do what they do there from now on. All
+    /// else waits for the next regular look: lights, automations and the list of recent apps
+    /// would only flicker with windows that flash by, such as the one that Alt+Tab shows.
+    fn glance(
+        &self,
+        app: Option<&str>,
+        is_own: bool,
+        titles: &mut Titles,
+        title: impl FnOnce() -> Option<Title>,
+        now: Instant,
+    ) {
+        if is_own {
+            let mut engine = lock(&self.engine);
+            engine.set_resting(!lock(&self.trial).is_on());
+            return;
+        }
+        // Between two windows there is none for a moment. Where nobody can tell, the regular
+        // look says so.
+        if app.is_none() {
+            return;
+        }
+        self.stop_trying();
+        let words = titles.look(&self.engine, app, title, now);
+        let mut engine = lock(&self.engine);
+        engine.follow(app, words);
+        engine.set_resting(false);
+    }
+
+    /// While this app's own window is in front, the profile of the last one stays in use. What
+    /// flashed by on the way here is not that one.
+    fn stay_with_last(&self, app: Option<&str>, words: Option<String>) {
+        let mut engine = lock(&self.engine);
+        // Then it is told of another one.
+        if !lock(&self.trial).is_on() {
+            engine.follow(app, words);
         }
     }
 
     /// Applies the profile of the window in front. `title` tells its title, and is only
-    /// asked when that matters.
+    /// asked when that matters. Returns the words in it that count.
     fn follow(
         &self,
         app: Option<&str>,
         titles: &mut Titles,
         title: impl FnOnce() -> Option<Title>,
         now: Instant,
-    ) {
+    ) -> Option<String> {
         let words = titles.look(&self.engine, app, title, now);
-        let is_new = lock(&self.status).app.as_deref() != app;
-        {
-            // Both at once, so that no other profile shows in between.
-            let mut engine = lock(&self.engine);
-            if is_new {
-                engine.set_app(app.map(str::to_owned));
-            }
-            engine.set_words(words);
-        }
-        if !is_new {
-            return;
-        }
+        // Both at once, so that no other profile shows in between.
+        lock(&self.engine).follow(app, words.clone());
         self.update_status(|status| {
+            if status.app.as_deref() == app {
+                return;
+            }
             status.app = app.map(str::to_owned);
             if let Some(name) = status.app.clone() {
                 status.recent_apps.retain(|seen| *seen != name);
@@ -569,7 +634,15 @@ impl Background {
                 status.recent_apps.truncate(RECENT_APPS);
             }
         });
+        words
     }
+}
+
+/// Waits until `wait` tells of something, which gets the time there is, but not beyond `next`.
+/// Tells whether it did.
+fn is_told_before(next: Instant, wait: impl FnOnce(Duration) -> bool) -> bool {
+    let left = next.saturating_duration_since(Instant::now());
+    !left.is_zero() && wait(left)
 }
 
 /// An action and its value, as words on a command line.
@@ -645,6 +718,7 @@ mod tests {
     use super::*;
     use crate::actions::Turn;
     use crate::commands::{screen_light, unite_screen_light};
+    use crate::device::Bell;
     use crate::platform::Microphone;
     use crate::plugins::{self, Context, Host, SCREEN_LIGHT};
     use crate::screen::ScreenLight;
@@ -697,9 +771,8 @@ mod tests {
         (background, dir, typed)
     }
 
-    #[test]
-    fn tries_hotkeys_out_in_its_own_window() {
-        let (background, dir, _) = begin("trial", |_| {});
+    /// Adds a profile for the windows of Code that show notes, with a hotkey on F5.
+    fn add_code(background: &Background) {
         let mut config = background.config();
         config.profiles.extend(
             serde_json::from_str::<Vec<crate::profiles::Profile>>(
@@ -709,15 +782,116 @@ mod tests {
             .unwrap(),
         );
         background.save(config).unwrap();
+    }
+
+    /// Presses F5. Tells whether it did what that hotkey does.
+    fn f5_works(background: &Background) -> bool {
+        let f5 = crate::keys::Key::parse("F5").unwrap();
+        let mut engine = lock(&background.engine);
+        let steps = engine.on_key(f5, true, Instant::now());
+        engine.on_key(f5, false, Instant::now());
+        steps.is_some()
+    }
+
+    #[test]
+    fn the_next_key_belongs_to_the_app_that_came_to_the_front() {
+        let (background, dir, _) = begin("front", |_| {});
+        add_code(&background);
+        let title = |text: &str| {
+            let text = text.into();
+            Some(Title { window: 1, text })
+        };
+        let now = Instant::now();
+        let (bell, mut titles) = (Bell::default(), Titles::default());
+        background.follow(Some("firefox"), &mut titles, || None, now);
+        // The next regular look is far away.
+        let next = now + Duration::from_secs(60);
+        let mut switch = |app, text| {
+            bell.ring();
+            assert!(is_told_before(next, |longest| bell.wait(longest)));
+            background.glance(Some(app), false, &mut titles, || title(text), now);
+        };
+
+        assert!(!f5_works(&background));
+        switch("Code.exe", "Notes");
+        assert!(f5_works(&background));
+        assert_eq!(background.app_in_front().unwrap(), "Code.exe", "its volume");
+        assert_eq!(background.status().app.as_deref(), Some("firefox"));
+        // For the picture of its hotkeys.
+        let Status { app, profile, .. } = background.status_now();
+        assert_eq!([app.unwrap(), profile.unwrap()], ["Code.exe", "Code"]);
+        background.stay_with(Some("Default".into()));
+        let Status {
+            profile, pinned, ..
+        } = background.status_now();
+        assert!(profile.unwrap() == "Default" && pinned);
+        background.stay_with(None);
+        switch("firefox", "Notes");
+        assert!(!f5_works(&background));
+        switch("Code.exe", "Letter");
+        assert!(!f5_works(&background), "another window of it");
+        assert!(Instant::now() < next);
+
+        // News that never end do not keep the regular look from its turn.
+        assert!(!is_told_before(now, |_| true));
+        drop(background);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_window_that_flashes_by_leaves_no_trace() {
+        let told = Arc::new(Mutex::new(0));
+        let count = told.clone();
+        let (background, dir, _) = begin("flash", move |_| *lock(&count) += 1);
+        add_code(&background);
+        let (now, mut titles) = (Instant::now(), Titles::default());
+        let notes = || {
+            let text = "Notes".into();
+            Some(Title { window: 1, text })
+        };
+        let words = background.follow(Some("Code.exe"), &mut titles, notes, now);
+        let profile = || lock(&background.engine).profile_name().map(str::to_owned);
+        assert_eq!(profile().as_deref(), Some("Code"));
+        let before = *lock(&told);
+
+        // Alt+Tab to this app, whose own window comes after that of Alt+Tab.
+        background.glance(Some("explorer.exe"), false, &mut titles, || None, now);
+        assert_eq!(profile().as_deref(), Some("Default"));
+        background.glance(None, false, &mut titles, || None, now);
+        background.glance(Some("rust-via.exe"), true, &mut titles, || None, now);
+        assert!(!f5_works(&background), "rests at once");
+        background.stay_with_last(Some("Code.exe"), words.clone());
+        assert_eq!(profile().as_deref(), Some("Code"));
+        assert_eq!(background.app_in_front().unwrap(), "Code.exe");
+        assert_eq!(background.status().recent_apps, ["Code.exe"]);
+        assert_eq!(*lock(&told), before);
+
+        // While hotkeys are tried out, they work in this window, and only there.
+        assert!(background.try_hotkeys("Code", true).unwrap());
+        let Status { app, resting, .. } = background.status_now();
+        assert!(resting && app.unwrap() == "Code.exe");
+        background.glance(Some("rust-via.exe"), true, &mut titles, || None, now);
+        background.stay_with_last(Some("firefox"), None);
+        assert!(f5_works(&background));
+        background.glance(Some("firefox"), false, &mut titles, || None, now);
+        assert!(!f5_works(&background) && !lock(&background.trial).is_on());
+        // The page may not know yet.
+        assert!(!background.try_hotkeys("Code", true).unwrap());
+
+        // Nobody told of the way back.
+        let words = background.follow(Some("Code.exe"), &mut titles, notes, now);
+        assert!(words.is_some() && f5_works(&background));
+        drop(background);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn tries_hotkeys_out_in_its_own_window() {
+        let (background, dir, _) = begin("trial", |_| {});
+        add_code(&background);
         let now = Instant::now();
         background.follow(Some("firefox"), &mut Titles::default(), || None, now);
-        let f5 = crate::keys::Key::parse("F5").unwrap();
-        let works = || {
-            let mut engine = lock(&background.engine);
-            let steps = engine.on_key(f5, true, Instant::now());
-            engine.on_key(f5, false, Instant::now());
-            steps.is_some()
-        };
+        let works = || f5_works(&background);
         let front = |own: bool| {
             lock(&background.engine).set_resting(own);
             background.update_status(|status| status.resting = own);

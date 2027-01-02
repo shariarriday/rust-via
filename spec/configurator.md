@@ -113,6 +113,18 @@ asks _Was your keymap reset?_ and says what the copy has that the keyboard no lo
   or another keyboard starts afresh.
 - **Swap:** select a key, choose _Swap_, then click the key it should trade places with.
 - **Copy layer to…** makes another layer the same as this one, and shows it. It is one step to undo.
+- **Print…** prints the keyboard once for each layer that has anything on a key that is drawn, with the layer's name
+  and what the tab shows on the keys, and nothing else of the app.
+  - It is black on white, also in dark mode, and made of lines, so nothing is lost without colours and background
+    graphics.
+  - Keys are 16 mm apart on a page on its side, or less where the keyboard would not fit on A4 or Letter. On an upright
+    page the web view scales it all down to fit. No keyboard is cut in two (`break-inside`).
+  - Paper has no tooltips, so hotkeys whose name is too long for their key are listed in full under their layer. Such a
+    key then has its own name as well, such as `F13`. What is too long is found by laying out the page just before it is
+    printed.
+  - The page (`PrintLayers.svelte`) stands beside the app in the document, and only shows in print. `window.print()`
+    opens the preview of WebView2 or the dialog of WebKitGTK, which can also save a PDF or leave out pages. The app
+    itself writes nothing.
 - **Encoding:** QMK keycodes are encoded for the keyboard's protocol: the legacy layout below
   protocol 12, the QMK 0.19 layout from 12. Unknown values are shown in hex and kept as they are.
 

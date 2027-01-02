@@ -1,5 +1,5 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { connectedDemo } from '../../test/controller';
 import KeymapTab from './KeymapTab.svelte';
 
@@ -130,6 +130,28 @@ describe('KeymapTab', () => {
     await fireEvent.click(await within(list).findByText('Layer 0 has no Backspace key.'));
     expect(screen.getByRole('button', { name: 'Layer 0' })).toHaveAttribute('aria-pressed', 'true');
     expect(screen.queryByRole('button', { pressed: true, name: /^KC_/ })).not.toBeInTheDocument();
+  });
+
+  it('prints each layer that has something on it', async () => {
+    let titles: (string | null)[] = [];
+    const print = vi.fn(() => {
+      const printed = screen.getAllByRole('heading', { name: /^Layer/, hidden: true });
+      titles = printed.map((title) => title.textContent);
+    });
+    vi.stubGlobal('print', print);
+    const { controller } = await setup();
+    const button = screen.getByRole('button', { name: 'Print…' });
+    await fireEvent.click(button);
+    await waitFor(() => expect(print).toHaveBeenCalledOnce());
+    expect(titles).toEqual(['Layer 0 · Windows', 'Layer 1 · Windows Fn']);
+
+    await controller.setKeycode(3, 2, 1, controller.codec!.parse('KC_F13'));
+    await fireEvent.click(button);
+    await waitFor(() => expect(print).toHaveBeenCalledTimes(2));
+    expect(titles[2]).toBe('Layer 3 · Mac Fn');
+    const keyboard = screen.getByRole('group', { name: 'Layer 3 · Mac Fn', hidden: true });
+    expect(keyboard).toHaveTextContent('F13');
+    vi.unstubAllGlobals();
   });
 
   it('lists hidden matrix positions so they stay editable', async () => {

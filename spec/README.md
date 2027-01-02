@@ -104,15 +104,17 @@ The status table below is the source of truth for what is done.
 | 74  | Hotkeys in the app's own window, and labels without the focus, on Windows     | Done. See [profiles.md](profiles.md#labels). Written by the documentation; not tried on Windows yet.                                                                                                                         |
 | 75  | Tests of the core that run on Windows                                         | Done. See [packaging.md](packaging.md#tests-on-windows). They have not run yet.                                                                                                                                              |
 | 76  | Hotkeys and profiles that save themselves, with undo and redo                 | Done. See [profiles.md](profiles.md#saving-and-undoing).                                                                                                                                                                     |
+| 77  | Hotkeys that belong to the new app as soon as its window is in front          | Done. See [profiles.md](profiles.md#choosing-the-profile). Not tried on Windows yet; the regular look on GNOME and wlroots.                                                                                                  |
+| 78  | Printed layers                                                                | Done. See [configurator.md](configurator.md#keymap). Not tried in WebView2 yet.                                                                                                                                              |
 
 ### Verified so far
 
 All of this runs in Docker and on CI:
 
-- 924 UI unit and component tests, at about 95% statement coverage;
-- 47 Playwright end-to-end tests;
+- 926 UI unit and component tests, at about 95% statement coverage;
+- 49 Playwright end-to-end tests;
 - a standalone C test for the optional firmware extension;
-- 530 Rust unit tests;
+- 534 Rust unit tests;
 - clippy with warnings as errors for Linux and Windows;
 - Linux deb and rpm packages build.
 

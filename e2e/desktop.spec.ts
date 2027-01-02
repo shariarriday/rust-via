@@ -42,6 +42,85 @@ test('has a key on the Fn layer open an app', async ({ page }) => {
   });
 });
 
+test('prints the layers, and nothing else', async ({ page }) => {
+  await page.addInitScript(() => {
+    window.print = () => document.body.setAttribute('data-printed', '');
+  });
+  await withCore(page);
+  await page.emulateMedia({ colorScheme: 'dark' });
+  await page.goto('/');
+  // Layer 1 has nothing yet. The core has a hotkey on F13.
+  await page.getByRole('button', { name: 'Layer 1', exact: true }).click();
+  await page.getByTestId('key-0-14').click();
+  await page.getByRole('button', { name: 'Advanced' }).click();
+  await page.getByLabel('Keycode expression').fill('KC_F13');
+  await page.getByLabel('Keycode expression').press('Enter');
+  await expect(page.getByTestId('key-0-14')).toContainText('Volume +5%');
+
+  const title = page.getByRole('heading', { name: 'Layer 0 · Windows' });
+  await page.getByRole('button', { name: 'Print…' }).click();
+  await expect(page.locator('body[data-printed]')).toBeVisible();
+  await expect(title).toBeHidden();
+  await expect(page.getByRole('tab', { name: 'Keymap' })).toBeVisible();
+
+  await page.emulateMedia({ media: 'print', colorScheme: 'dark' });
+  await expect(title).toBeVisible();
+  await expect(page.getByRole('tab')).toHaveCount(0);
+  await expect(page.getByRole('button')).toHaveCount(0);
+  const layers = page.getByRole('group', { name: /^Layer/ });
+  await expect(layers).toHaveCount(2);
+  await expect(layers.last()).toContainText('Volume +5%');
+  await expect(page.locator('body')).toHaveCSS('background-color', 'rgb(255, 255, 255)');
+  await expect(title).toHaveCSS('color', 'rgb(0, 0, 0)');
+  // Seen without shades and colours, which printers leave out.
+  const key = layers.first().getByRole('img', { name: 'A', exact: true });
+  await expect(key).toHaveCSS('color', 'rgb(0, 0, 0)');
+  await expect(key.locator('.cap')).toHaveCSS('border-top-color', 'rgb(0, 0, 0)');
+
+  // Two keyboards fit on a page on its side, and all of them stay whole when it is upright.
+  const pages = async (landscape: boolean) => {
+    const pdf = await page.pdf({ format: 'A4', landscape });
+    return pdf.toString('latin1').match(/\/Type \/Page$/gm)?.length;
+  };
+  expect([await pages(true), await pages(false)]).toEqual([1, 1]);
+  await expect(page.locator('section', { has: title })).toHaveCSS('break-inside', 'avoid');
+});
+
+test('lists the names of hotkeys that printed keys have no room for', async ({ page }) => {
+  await page.addInitScript(() => {
+    window.print = () => document.body.setAttribute('data-printed', '');
+  });
+  const open = { trigger: 'F13', action: 'open', value: 'Microsoft Visual Studio Code Insiders' };
+  const held = { trigger: 'F15', action: 'open', value: 'Control Panel' };
+  const bindings = [
+    { ...open, when: 'press', enabled: true },
+    { trigger: 'F14', action: 'open', value: 'Word', when: 'press', enabled: true },
+    { ...held, when: 'tap', enabled: true },
+    { ...held, value: 'Calculator', when: 'hold', enabled: true },
+    { ...held, value: 'Spotify', when: 'double', enabled: true },
+  ];
+  const { get_profiles } = ANSWERS;
+  await withCore(page, {
+    get_profiles: { ...get_profiles, profiles: [{ ...get_profiles.profiles[0]!, bindings }] },
+    // F13 to F15, on keys of the first layer.
+    changed_keys: { 0: 0x68, 1: 0x69, 2: 0x6a },
+  });
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Print…' }).click();
+  await expect(page.locator('body[data-printed]')).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Layer 0 · Windows' })).toBeHidden();
+
+  await page.emulateMedia({ media: 'print' });
+  await expect(page.getByRole('listitem')).toHaveText([
+    'F13 Open Microsoft Visual Studio Code Insiders',
+    'F15 Open Control Panel Hold: Open Calculator 2×: Open Spotify',
+  ]);
+  // The key says where in the list to look.
+  const keyboard = page.getByRole('group', { name: 'Layer 0 · Windows' });
+  await expect(keyboard.getByText('F13')).toBeVisible();
+  await expect(keyboard.getByText('F14')).toHaveCount(0);
+});
+
 test('draws the layer whose key is held', async ({ page }) => {
   await withCore(page, { overlay_view: { show: 'layer', layer: 1, below: [0] } });
   await page.setViewportSize({ width: 1080, height: 560 });

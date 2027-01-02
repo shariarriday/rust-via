@@ -1,4 +1,5 @@
-//! Wakes the thread that looks for keyboards when there may be something new.
+//! Wakes a thread that looks at something when there may be something new: a keyboard, or
+//! another window in front.
 
 use std::mem;
 use std::sync::{Condvar, Mutex};
@@ -28,11 +29,17 @@ impl Bell {
         let waited = self
             .heard
             .wait_timeout_while(lock(&self.rung), longest, quiet);
-        let rung = *waited.unwrap_or_else(|poisoned| poisoned.into_inner()).0;
+        mem::take(&mut *waited.unwrap_or_else(|poisoned| poisoned.into_inner()).0)
+    }
+
+    /// The same, with all that rings right after it.
+    pub fn wait_for_all(&self, longest: Duration) -> bool {
+        let rung = self.wait(longest);
         if rung {
             thread::sleep(GATHER);
+            *lock(&self.rung) = false;
         }
-        mem::take(&mut *lock(&self.rung)) || rung
+        rung
     }
 }
 
@@ -65,5 +72,20 @@ mod tests {
         (0..3).for_each(|_| bell.ring());
         assert!(bell.wait(LONG));
         assert!(!bell.wait(SHORT));
+    }
+
+    #[test]
+    fn waits_for_what_comes_right_after() {
+        let bell = Arc::new(Bell::default());
+        assert!(!bell.wait_for_all(SHORT), "nobody rang");
+        bell.ring();
+        let more = bell.clone();
+        let ringing = thread::spawn(move || {
+            thread::sleep(GATHER / 10);
+            more.ring();
+        });
+        assert!(bell.wait_for_all(LONG));
+        ringing.join().unwrap();
+        assert!(!bell.wait(SHORT), "that belongs to it");
     }
 }

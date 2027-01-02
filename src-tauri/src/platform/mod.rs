@@ -5,7 +5,8 @@
 //!   and the `Clipboard`, with all its `Contents`, and whether it is `clipboard_in_reach`;
 //! - windows: `Foreground`, `app_in_front`, `raise`, and `can_raise` where that does
 //!   anything; `start`, `place_window` and `keep_on_top`; `show_overlay` and
-//!   `hide_overlay` for one of this app;
+//!   `hide_overlay` for one of this app. `raise`, `start` and `launch` are told whether
+//!   somebody has pressed a key for it, which only Windows wants to know;
 //! - apps: `listed_apps`, and `launch`, which takes their `Start`;
 //! - the screen: `monitors`, `Capture`, and for its brightness `display_in_front` and
 //!   `panel_of`;
@@ -346,13 +347,19 @@ fn dispatch(steps: Vec<Step>, output: &mut Output, later: &Sender<Task>) {
     }
 }
 
-/// Does something to the computer. Returns acts that are about this app. `report`
-/// hears about what turns out later not to work: a command, or a display.
-pub fn act(act: Act, report: impl FnOnce(&Error) + Send + 'static) -> Result<Option<Act>> {
+/// Does something to the computer. Returns acts that are about this app. `by_key` tells
+/// whether somebody has pressed a key for it. `report` hears about what turns out later not to
+/// work: a command, or a display.
+pub fn act(
+    act: Act,
+    by_key: bool,
+    report: impl FnOnce(&Error) + Send + 'static,
+) -> Result<Option<Act>> {
+    let opener = |goes_on| Opener { goes_on, by_key };
     match act {
         Act::Run(command) => run(command, report)?,
-        Act::Open(app) => opening::open(&app, &Opener { by_key: false })?,
-        Act::OpenNext(app) => opening::open(&app, &Opener { by_key: true })?,
+        Act::Open(app) => opening::open(&app, &opener(false))?,
+        Act::OpenNext(app) => opening::open(&app, &opener(true))?,
         Act::Volume(volume) => set_volume(volume)?,
         Act::Brightness(change) => change_brightness(change, report),
         Act::Output(name) => switch_sound_output(&name)?,
@@ -397,6 +404,8 @@ fn switch_sound_output(wanted: &str) -> Result<()> {
 struct Opener {
     /// A key goes on to the next window with each press. Nobody looks at what others do, so
     /// they bring up the one used last.
+    goes_on: bool,
+    /// Somebody is there, and wants it in front of all others.
     by_key: bool,
 }
 
@@ -411,18 +420,18 @@ impl Computer for Opener {
 
     fn bring(&self, program: &Program) -> Result<bool> {
         static ROUND: Mutex<Round> = Mutex::new(Round::new());
-        raise(program, |windows| match self.by_key {
+        raise(program, self.by_key, |windows| match self.goes_on {
             true => lock(&ROUND).press(windows),
             false => windows.last_used(),
         })
     }
 
     fn start(&self, wanted: &str) -> Result<()> {
-        start(wanted)
+        start(wanted, self.by_key)
     }
 
     fn launch(&self, app: &App) -> Result<()> {
-        launch(app)
+        launch(app, self.by_key)
     }
 }
 

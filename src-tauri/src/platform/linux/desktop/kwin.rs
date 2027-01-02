@@ -4,7 +4,8 @@
 use std::fs;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
+use std::thread;
 use std::time::Duration;
 
 use anyhow::{Context, Result, bail, ensure};
@@ -332,6 +333,21 @@ impl Desktop for KWin {
             window: self.front.count,
             text: self.front.title.clone(),
         })
+    }
+
+    /// The script tells by itself.
+    fn wait(&mut self, longest: Duration) -> bool {
+        match self.follow.answers.recv_timeout(longest) {
+            Ok(front) => {
+                self.front = Front::read(front);
+                true
+            }
+            Err(RecvTimeoutError::Timeout) => false,
+            Err(RecvTimeoutError::Disconnected) => {
+                thread::sleep(longest);
+                false
+            }
+        }
     }
 
     fn forget_titles(&mut self) {

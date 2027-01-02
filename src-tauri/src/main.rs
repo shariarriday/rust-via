@@ -149,7 +149,7 @@ fn start(app: &AppHandle, connection: Arc<Connection>) -> anyhow::Result<()> {
         path("layers.json")?,
         for_layers,
         // Wayland does not always tell which app is in front, but the window knows.
-        move || front.status().resting || main_window_in_front(&window),
+        move || front.status_now().resting || main_window_in_front(&window),
         move |layer| overlay::show_layer(&screen, layer),
     ));
     app.manage(TypingStats::start(

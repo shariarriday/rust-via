@@ -6,6 +6,7 @@
   import KeycodePicker from './KeycodePicker.svelte';
   import KeymapCheck from './KeymapCheck.svelte';
   import LayerOverlayCard from './LayerOverlayCard.svelte';
+  import PrintLayers from './PrintLayers.svelte';
   import { gridLayout, resolveLayout } from '$lib/definition/layout';
   import type { LayoutKey } from '$lib/definition/types';
   import { keycodeNameForCode } from '$lib/keycodes/browser';
@@ -159,6 +160,7 @@
       {/each}
     </select>
   </div>
+  <PrintLayers {controller} {codec} {layout} {legendOf} />
   <label class="capture" title="Assign keys by pressing them on your computer's keyboard">
     <input type="checkbox" bind:checked={capturing} />
     Assign by pressing keys

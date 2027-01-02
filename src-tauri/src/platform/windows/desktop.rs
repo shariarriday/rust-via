@@ -20,18 +20,19 @@ use windows_sys::Win32::UI::Shell::{
     SEE_MASK_FLAG_NO_UI, SEE_MASK_NOASYNC, SHELLEXECUTEINFOW, ShellExecuteExW,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    EnumWindows, FindWindowExW, GA_ROOTOWNER, GW_OWNER, GWL_EXSTYLE, GetAncestor, GetClassNameW,
-    GetForegroundWindow, GetShellWindow, GetWindow, GetWindowLongW, GetWindowRect,
-    GetWindowTextLengthW, GetWindowTextW, GetWindowThreadProcessId, HWND_NOTOPMOST, HWND_TOPMOST,
-    IsHungAppWindow, IsIconic, IsWindowVisible, IsZoomed, SHOW_WINDOW_CMD, SW_MAXIMIZE,
-    SW_MINIMIZE, SW_RESTORE, SW_SHOWNORMAL, SWP_ASYNCWINDOWPOS, SWP_NOACTIVATE, SWP_NOMOVE,
-    SWP_NOSIZE, SWP_NOZORDER, SetForegroundWindow, SetWindowPos, ShowWindow, ShowWindowAsync,
-    WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
+    ASFW_ANY, AllowSetForegroundWindow, EnumWindows, FindWindowExW, GA_ROOTOWNER, GW_OWNER,
+    GWL_EXSTYLE, GetAncestor, GetClassNameW, GetForegroundWindow, GetShellWindow, GetWindow,
+    GetWindowLongW, GetWindowRect, GetWindowTextLengthW, GetWindowTextW, GetWindowThreadProcessId,
+    HWND_NOTOPMOST, HWND_TOPMOST, IsHungAppWindow, IsIconic, IsWindowVisible, IsZoomed,
+    SHOW_WINDOW_CMD, SW_MAXIMIZE, SW_MINIMIZE, SW_RESTORE, SW_SHOWNORMAL, SWP_ASYNCWINDOWPOS,
+    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SetForegroundWindow, SetWindowPos,
+    ShowWindow, ShowWindowAsync, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
 };
 use windows_sys::w;
 
 use super::answering::{answers, ensure_answers};
 use super::apps::in_shell;
+use super::hook::FRONT;
 use super::{Output, screens};
 use crate::actions::{Move, Turn};
 use crate::platform::apps::{Program, file_name};
@@ -62,6 +63,12 @@ impl Foreground {
             window: window as usize as u64,
             text: title(window),
         })
+    }
+
+    /// Waits until another window comes to the front, but no longer than this. Tells whether
+    /// one did.
+    pub fn wait(&mut self, longest: Duration) -> bool {
+        FRONT.wait(longest)
     }
 
     /// None is kept.
@@ -211,7 +218,11 @@ pub fn can_raise() -> bool {
 
 /// Has `choose` pick one of a program's windows, and shows or minimises it. `false` when
 /// there is none.
-pub fn raise(app: &Program, choose: impl FnOnce(&Windows) -> Option<Go>) -> Result<bool> {
+pub fn raise(
+    app: &Program,
+    by_key: bool,
+    choose: impl FnOnce(&Windows) -> Option<Go>,
+) -> Result<bool> {
     let ours = |&window: &HWND| program_file(window).is_some_and(|file| app.is(&file));
     let number = |window: HWND| window as usize as u64;
     let all: Vec<u64> = windows().into_iter().filter(ours).map(number).collect();
@@ -226,14 +237,22 @@ pub fn raise(app: &Program, choose: impl FnOnce(&Windows) -> Option<Go>) -> Resu
             // SAFETY: a plain call; it does nothing to a window that is gone.
             unsafe { ShowWindow(window, SW_MINIMIZE) };
         }
-        Some(Go::Show(window)) => show(window as usize as HWND, &app.id)?,
+        Some(Go::Show(window)) => show(window as usize as HWND, &app.id, by_key)?,
     }
     Ok(true)
 }
 
-fn show(window: HWND, app: &str) -> Result<()> {
-    // Windows only lets the program that had the last input choose the window in front.
+/// Has Windows take this program for the one that had the last input, which may choose the window
+/// in front. Windows also takes it for somebody at the computer: lights and screen come back on.
+/// So it is only for what somebody has pressed a key for.
+fn have_last_input() {
     Output.mask();
+}
+
+fn show(window: HWND, app: &str, by_key: bool) -> Result<()> {
+    if by_key {
+        have_last_input();
+    }
     // SAFETY: plain calls; they do nothing to a window that is gone.
     let raised = unsafe {
         if IsIconic(window) != 0 {
@@ -242,7 +261,11 @@ fn show(window: HWND, app: &str) -> Result<()> {
         }
         SetForegroundWindow(window) != 0
     };
-    ensure!(raised, "Windows did not let \"{app}\" come to the front");
+    // Otherwise its button on the taskbar flashes, and nobody waits for it.
+    ensure!(
+        raised || !by_key,
+        "Windows did not let \"{app}\" come to the front"
+    );
     Ok(())
 }
 
@@ -275,8 +298,23 @@ fn windows() -> Vec<HWND> {
 }
 
 /// Starts a program by its name or path, or opens a link.
-pub fn start(program: &str) -> Result<()> {
+pub fn start(program: &str, by_key: bool) -> Result<()> {
+    if by_key {
+        allow_in_front();
+    }
     in_shell(|| execute(program))?
+}
+
+/// Lets what is about to start come to the front. Otherwise Windows allows that only to the
+/// program in front and what it started itself. It ends with the next key or click that goes
+/// to another program. Where Windows refuses, the app opens all the same.
+fn allow_in_front() {
+    // Nobody else may allow it.
+    have_last_input();
+    // Everybody, as it need not be the program started: many only tell one that runs already,
+    // and Windows itself starts those of the Store.
+    // SAFETY: a plain call.
+    unsafe { AllowSetForegroundWindow(ASFW_ANY) };
 }
 
 fn execute(program: &str) -> Result<()> {
@@ -445,6 +483,8 @@ fn bounds(window: HWND) -> (Area, Area) {
 /// What is open now. Nothing tells which programs or titles those are.
 #[cfg(test)]
 mod tests {
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetLastInputInfo, LASTINPUTINFO};
+
     use super::*;
 
     #[test]
@@ -481,7 +521,30 @@ mod tests {
     #[test]
     #[ignore = "asks Windows to start a program that does not exist; run it by hand with --ignored"]
     fn says_when_there_is_no_such_program() {
-        let error = start(r"C:\no\such\app.exe").unwrap_err();
+        let error = start(r"C:\no\such\app.exe", false).unwrap_err();
         assert!(error.is::<std::io::Error>(), "{error:#}");
+    }
+
+    #[test]
+    #[ignore = "taps a key that no app knows; run it by hand with --ignored, hands off the keyboard and the mouse"]
+    fn only_a_key_counts_as_somebody_at_the_computer() {
+        let last_input = || {
+            let mut last = LASTINPUTINFO {
+                cbSize: size_of::<LASTINPUTINFO>() as u32,
+                dwTime: 0,
+            };
+            // SAFETY: a plain query; `last` says how large it is.
+            assert!(unsafe { GetLastInputInfo(&mut last) } != 0);
+            last.dwTime
+        };
+        // Long enough for Windows' clock to go on, and to have taken the key in.
+        let wait = || std::thread::sleep(Duration::from_millis(200));
+        let before = last_input();
+        for (by_key, counts) in [(false, false), (true, true)] {
+            wait();
+            assert!(start(r"C:\no\such\app.exe", by_key).is_err());
+            wait();
+            assert_eq!(last_input() != before, counts, "by a key: {by_key}");
+        }
     }
 }

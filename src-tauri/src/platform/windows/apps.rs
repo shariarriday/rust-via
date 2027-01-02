@@ -45,8 +45,8 @@ pub fn listed_apps() -> Result<Vec<App>> {
     })?
 }
 
-pub fn launch(app: &App) -> Result<()> {
-    start(&app.start)
+pub fn launch(app: &App, by_key: bool) -> Result<()> {
+    start(&app.start, by_key)
 }
 
 /// Does something in a thread of its own, set up as the shell's objects ask for.

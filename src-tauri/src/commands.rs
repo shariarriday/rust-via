@@ -119,7 +119,7 @@ pub fn check_profiles(background: State<Arc<Background>>, config: Whole) -> Vec<
 
 #[tauri::command]
 pub fn profiles_status(background: State<Arc<Background>>) -> Status {
-    background.status()
+    background.status_now()
 }
 
 #[tauri::command]
@@ -443,9 +443,11 @@ pub enum Page {
 
 #[tauri::command(async)]
 pub fn open_page(page: Page) -> Answer<()> {
-    answer(platform::start(match page {
+    let page = match page {
         Page::Definitions => "https://github.com/the-via/keyboards/tree/master/v3",
-    }))
+    };
+    // Asked for in the window in front, which may start what it likes there.
+    answer(platform::start(page, false))
 }
 
 /// How long the computer may have to wait for what the UI is still to save.

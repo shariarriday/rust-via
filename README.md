@@ -9,7 +9,7 @@ definition. It is not affiliated with the VIA project.
 - Change the keymap, layers, macros and lighting over USB, offline. The keymap shows what each key writes in your
   computer's layout.
 - See every light as it really looks: the Lighting tab uses the firmware's own arithmetic.
-- Hold Fn to see on the screen what every key does there, if you turn that on.
+- Hold Fn to see on the screen what every key does there, if you turn that on. Or print your layers.
 - Test keys, and find those that fire twice. The app can ignore the second press until you have cleaned the switch.
 
 **Hotkeys**
@@ -63,7 +63,7 @@ Download the file for your system from the [Releases](../../releases) page.
 | Other Linux distributions | `rust-via_<version>_amd64.AppImage` (needs the udev rule below) |
 
 **Windows:** the installer is not code-signed yet, so SmartScreen may warn about it. Choose
-_More info_, then _Run anyway_.
+_More info_, then _Run anyway_. Where Smart App Control is on, Windows blocks it without that choice.
 
 **Linux:** the deb and rpm packages install a udev rule that lets the logged-in user reach the
 keyboard and `/dev/uinput`. Replug the keyboard after installing. `/dev/uinput` lets rust-via type

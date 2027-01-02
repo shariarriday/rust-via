@@ -18,7 +18,7 @@ use anyhow::{Context, Result, anyhow, bail};
 use hidapi::{HidApi, HidDevice, HidError};
 use serde::{Deserialize, Serialize};
 
-use bell::Bell;
+pub use bell::Bell;
 pub use driver::{Backlight, KeyLights, Strip, driver_for, probe, qmk_hue};
 pub use nut65::MAX_COLORS;
 
@@ -335,7 +335,7 @@ pub fn watch(connection: Arc<Connection>, on_change: impl Fn(Seen) + Send + 'sta
                 now.into_iter().for_each(&on_change);
             }
             let is_settled = refused.is_none() && Instant::now() > settled;
-            if connection.bell.wait(pause(told, is_settled)) {
+            if connection.bell.wait_for_all(pause(told, is_settled)) {
                 settled = Instant::now() + SETTLING;
             }
         }

@@ -52,7 +52,7 @@ fn listed_in(folders: &[PathBuf], here: &Here) -> Vec<App> {
     apps
 }
 
-pub fn launch(app: &App) -> Result<()> {
+pub fn launch(app: &App, _by_key: bool) -> Result<()> {
     let Start { words, folder } = &app.start;
     let (program, arguments) = words.split_first().context("it tells no program")?;
     let mut command = background_command(program);

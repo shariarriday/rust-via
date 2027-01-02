@@ -350,7 +350,7 @@ pub struct Writer {
 
 /// The app in front as far as the engine knows. While hotkeys are tried out it is told of
 /// another one, which does not get the keys.
-fn last_app(engine: &Mutex<Engine>, trial: &Mutex<Trial>) -> Option<String> {
+pub fn last_app(engine: &Mutex<Engine>, trial: &Mutex<Trial>) -> Option<String> {
     let engine = lock(engine);
     let app = engine.app_in_front().filter(|_| !lock(trial).is_on());
     app.map(str::to_owned)

@@ -53,9 +53,9 @@ installed for it. To run them on a Windows computer:
 - **`rust-via-tests.exe`** runs the default tests, which disturb nobody. With `--nocapture` they say what they
   found.
 - **`rust-via-tests.exe --ignored --list`** lists the others, and **`--ignored --exact <name>`** runs one of them.
-- **Never a bare `--ignored`:** it runs all of those at once. They watch the keys for an instant, show a tiny
-  window, start programs, use the clipboard, change the brightness, ask the sound devices and listen on the
-  computer's own network.
+- **Never a bare `--ignored`:** it runs all of those at once. They watch the keys for an instant, tap one that no
+  app knows, show a tiny window, start programs, use the clipboard, change the brightness, ask the sound devices
+  and listen on the computer's own network.
 
 What the default tests do on the computer they run on:
 

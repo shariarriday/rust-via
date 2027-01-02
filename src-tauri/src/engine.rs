@@ -103,6 +103,15 @@ impl Engine {
         self.forget_typed();
     }
 
+    /// Sets what is known of the window in front: its app, and the words that its title has.
+    /// What was typed is only forgotten when it is another app.
+    pub fn follow(&mut self, app: Option<&str>, words: Option<String>) {
+        if self.front.app.as_deref() != app {
+            self.set_app(app.map(str::to_owned));
+        }
+        self.set_words(words);
+    }
+
     /// The app in front, unless it is this one or nobody can tell.
     pub fn app_in_front(&self) -> Option<&str> {
         self.front.app.as_deref().filter(|_| !self.resting)
@@ -114,6 +123,11 @@ impl Engine {
             self.goes_on.end();
         }
         self.front.words = words;
+    }
+
+    /// Whether this app's own window is in front, and no hotkey is tried out there.
+    pub fn is_resting(&self) -> bool {
+        self.resting
     }
 
     pub fn set_resting(&mut self, resting: bool) {

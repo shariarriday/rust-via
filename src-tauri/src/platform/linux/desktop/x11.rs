@@ -1,11 +1,16 @@
 //! X11, through the hints every window manager follows (EWMH).
 
-use std::time::Duration;
-use std::{iter, process};
+use std::os::fd::AsRawFd;
+use std::time::{Duration, Instant};
+use std::{iter, process, thread};
 
 use anyhow::{Context, Result, ensure};
 use x11rb::connection::Connection as _;
-use x11rb::protocol::xproto::{AtomEnum, ClientMessageEvent, ConnectionExt, EventMask, Window};
+use x11rb::errors::ConnectionError;
+use x11rb::protocol::Event;
+use x11rb::protocol::xproto::{
+    AtomEnum, ChangeWindowAttributesAux, ClientMessageEvent, ConnectionExt, EventMask, Window,
+};
 use x11rb::rust_connection::RustConnection;
 
 use super::{Desktop, Output, file_of};
@@ -46,6 +51,8 @@ pub struct X11 {
     connection: RustConnection,
     root: Window,
     atoms: Atoms,
+    /// Whether X11 was asked to tell about the window in front.
+    listens: bool,
 }
 
 impl X11 {
@@ -57,6 +64,7 @@ impl X11 {
             connection,
             root,
             atoms,
+            listens: false,
         })
     }
 
@@ -80,6 +88,38 @@ impl X11 {
             .ok()?;
         let value = asked.reply().ok()?.value;
         (!value.is_empty()).then(|| String::from_utf8_lossy(&value).into_owned())
+    }
+
+    /// Has X11 tell what changes about the desktop, such as the window in front.
+    fn listen(&mut self) -> Result<(), ConnectionError> {
+        if !self.listens {
+            let news = ChangeWindowAttributesAux::new().event_mask(EventMask::PROPERTY_CHANGE);
+            self.connection.change_window_attributes(self.root, &news)?;
+            self.connection.flush()?;
+            self.listens = true;
+        }
+        Ok(())
+    }
+
+    /// Whether X11 has told of another window in front. Takes in all it told.
+    fn has_other_front(&self) -> Result<bool, ConnectionError> {
+        let front = self.atoms._NET_ACTIVE_WINDOW;
+        let mut other = false;
+        while let Some(event) = self.connection.poll_for_event()? {
+            other |= matches!(event, Event::PropertyNotify(news) if news.atom == front);
+        }
+        Ok(other)
+    }
+
+    /// Waits for news of any kind, but not for longer than this.
+    fn wait_for_news(&self, longest: Duration) {
+        let mut poll = libc::pollfd {
+            fd: self.connection.stream().as_raw_fd(),
+            events: libc::POLLIN,
+            revents: 0,
+        };
+        // SAFETY: `poll` points at one valid pollfd for the duration of the call.
+        unsafe { libc::poll(&mut poll, 1, longest.as_millis() as i32 + 1) };
     }
 
     fn active(&self) -> Option<Window> {
@@ -210,6 +250,23 @@ impl Desktop for X11 {
         Some(Title {
             window: window.into(),
             text: text.unwrap_or_default(),
+        })
+    }
+
+    fn wait(&mut self, longest: Duration) -> bool {
+        let until = Instant::now() + longest;
+        let left = || until.saturating_duration_since(Instant::now());
+        let mut told = self.listen().and_then(|()| self.has_other_front());
+        while let Ok(false) = told
+            && !left().is_zero()
+        {
+            self.wait_for_news(left());
+            told = self.has_other_front();
+        }
+        told.unwrap_or_else(|_| {
+            // X11 is gone, and every window with it.
+            thread::sleep(left());
+            false
         })
     }
 
@@ -354,5 +411,47 @@ impl Movable for Front<'_> {
             self.x11.atoms._NET_MOVERESIZE_WINDOW,
             [how, x, y, width, height],
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use x11rb::protocol::xproto::PropMode;
+    use x11rb::wrapper::ConnectionExt as _;
+
+    use super::*;
+
+    /// Stands in for the window manager, so there must be none.
+    #[test]
+    #[ignore = "needs X11 without a window manager; run it by hand with --ignored"]
+    fn hears_of_another_window_in_front() {
+        const LONG: Duration = Duration::from_secs(10);
+        const SHORT: Duration = Duration::from_millis(50);
+        let (mut x11, manager) = (X11::connect().unwrap(), X11::connect().unwrap());
+        let set = |name, to: u32| {
+            let (root, kind) = (manager.root, AtomEnum::WINDOW);
+            let connection = &manager.connection;
+            let set = connection.change_property32(PropMode::REPLACE, root, name, kind, &[to]);
+            set.unwrap().check().unwrap();
+        };
+        let (front, list) = (
+            manager.atoms._NET_ACTIVE_WINDOW,
+            manager.atoms._NET_CLIENT_LIST_STACKING,
+        );
+        let begun = Instant::now();
+        assert!(!x11.wait(SHORT) && begun.elapsed() >= SHORT);
+        thread::scope(|scope| {
+            scope.spawn(|| {
+                thread::sleep(SHORT);
+                set(front, 7);
+            });
+            assert!(x11.wait(LONG) && begun.elapsed() < LONG / 2);
+        });
+        // While somebody was still looking, and asked other things.
+        (8..11).for_each(|window| set(front, window));
+        assert_eq!(x11.active(), Some(10));
+        assert!(x11.wait(LONG));
+        set(list, 7);
+        assert!(!x11.wait(SHORT), "other news");
     }
 }

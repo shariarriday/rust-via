@@ -311,6 +311,11 @@ impl<F: FnMut(Step, Report) -> Result<()>> Hands<F> {
 pub struct Report(Arc<News>, Asker);
 
 impl Report {
+    /// Whether somebody has pressed a key for it, and so is at the computer.
+    pub fn is_by_key(&self) -> bool {
+        self.1 == Asker::Key
+    }
+
     pub fn failed(self, error: &Error) {
         self.0.failed(&self.1, error);
     }
@@ -387,6 +392,16 @@ mod tests {
                 Told::Failed(why) => why,
             };
             self.told.try_iter().map(text).collect()
+        }
+    }
+
+    #[test]
+    fn only_keys_tell_of_somebody_at_the_computer() {
+        let desk = Desk::new();
+        // All the same macro.
+        for (asker, is_by_key) in [(Asker::Key, true), (Asker::Script, false), (rule(), false)] {
+            desk.run(asker, &["late"]);
+            assert_eq!(desk.late.recv().unwrap().is_by_key(), is_by_key);
         }
     }
 

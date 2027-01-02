@@ -3,13 +3,13 @@
 
 use std::cell::{Cell, RefCell};
 use std::sync::mpsc::Sender;
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, LazyLock, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 use std::{mem, ptr, thread};
 
 use anyhow::Result;
 use windows::Win32::Foundation::HWND;
-use windows::Win32::UI::Accessibility::{HWINEVENTHOOK, SetWinEventHook};
+use windows::Win32::UI::Accessibility::{HWINEVENTHOOK, SetWinEventHook, WINEVENTPROC};
 use windows_sys::Win32::Foundation::{LPARAM, LRESULT, WPARAM};
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::System::StationsAndDesktops::{
@@ -24,16 +24,16 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     VK_MBUTTON, VK_MENU, VK_RBUTTON, VK_RMENU, VK_RWIN, VK_SHIFT,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    CallNextHookEx, EVENT_SYSTEM_DESKTOPSWITCH, GetMessageW, HC_ACTION, HHOOK, KBDLLHOOKSTRUCT,
-    KillTimer, LLKHF_EXTENDED, LLKHF_INJECTED, MSG, PostThreadMessageW, SetTimer,
-    SetWindowsHookExW, UnhookWindowsHookEx, WH_KEYBOARD_LL, WINEVENT_OUTOFCONTEXT, WM_APP,
-    WM_KEYDOWN, WM_SYSKEYDOWN, WM_TIMER,
+    CallNextHookEx, EVENT_SYSTEM_DESKTOPSWITCH, EVENT_SYSTEM_FOREGROUND, GetMessageW, HC_ACTION,
+    HHOOK, KBDLLHOOKSTRUCT, KillTimer, LLKHF_EXTENDED, LLKHF_INJECTED, MSG, PostThreadMessageW,
+    SetTimer, SetWindowsHookExW, UnhookWindowsHookEx, WH_KEYBOARD_LL, WINEVENT_OUTOFCONTEXT,
+    WM_APP, WM_KEYDOWN, WM_SYSKEYDOWN, WM_TIMER,
 };
 use windows_sys::core::BOOL;
 
 use super::desktop::front_is_out_of_reach;
 use super::{OURS, Output};
-use crate::device::Connection;
+use crate::device::{Bell, Connection};
 use crate::engine::{Engine, Press, Step};
 use crate::keys::Key;
 use crate::lock;
@@ -61,6 +61,8 @@ struct Hook {
 }
 
 static HOOK: OnceLock<Hook> = OnceLock::new();
+/// Rings when another window comes to the front.
+pub(super) static FRONT: LazyLock<Bell> = LazyLock::new(Bell::default);
 
 thread_local! {
     /// Wakes the hook's thread when a key is due, once it was needed.
@@ -121,15 +123,13 @@ fn install() -> Option<HHOOK> {
 }
 
 fn watch(mut hook: HHOOK) {
-    // SAFETY: the usual message loop. The timer and the event hook belong to this
-    // thread, and both procedures have the required signature.
+    // SAFETY: the usual message loop. The timer belongs to this thread.
     unsafe {
         let mut tries = 0;
         let renewal = SetTimer(ptr::null_mut(), 0, RENEW, None);
         RENEWAL.set(renewal);
-        let switch = EVENT_SYSTEM_DESKTOPSWITCH;
-        let proc = Some(on_desktop_switch as _);
-        SetWinEventHook(switch, switch, None, proc, 0, 0, WINEVENT_OUTOFCONTEXT);
+        listen(EVENT_SYSTEM_DESKTOPSWITCH, Some(on_desktop_switch));
+        listen(EVENT_SYSTEM_FOREGROUND, Some(on_other_window));
         let mut msg: MSG = mem::zeroed();
         while GetMessageW(&mut msg, ptr::null_mut(), 0, 0) > 0 {
             match msg.message {
@@ -147,6 +147,14 @@ fn watch(mut hook: HHOOK) {
             }
         }
     }
+}
+
+/// Has Windows tell this thread about an event, while it waits for messages. Unlike the hook
+/// for keys this one stays, as nobody waits for it: Windows queues what it has to tell.
+fn listen(event: u32, tell: WINEVENTPROC) -> HWINEVENTHOOK {
+    // SAFETY: a plain call. The procedure is part of this program, as it has to be out of
+    // context, and its type is the required one.
+    unsafe { SetWinEventHook(event, event, None, tell, 0, 0, WINEVENT_OUTOFCONTEXT) }
 }
 
 /// Windows drops a hook that took too long, without a word. So a new one takes its place now
@@ -235,6 +243,20 @@ unsafe extern "system" fn on_desktop_switch(
     if is_on_screen() {
         let_go_of_all();
     }
+}
+
+/// Another window came to the front. Which one is for others to find out: every key waits for
+/// this thread, and this may be one of many.
+unsafe extern "system" fn on_other_window(
+    _: HWINEVENTHOOK,
+    _: u32,
+    _: HWND,
+    _: i32,
+    _: i32,
+    _: u32,
+    _: u32,
+) {
+    FRONT.ring();
 }
 
 fn let_go_of_all() {
@@ -397,7 +419,16 @@ unsafe extern "system" fn on_key(code: i32, wparam: WPARAM, lparam: LPARAM) -> L
 
 #[cfg(test)]
 mod tests {
+    use windows::Win32::UI::Accessibility::UnhookWinEvent;
+
     use super::*;
+
+    #[test]
+    fn windows_takes_the_wish_to_hear_of_another_window_in_front() {
+        let hook = listen(EVENT_SYSTEM_FOREGROUND, Some(on_other_window));
+        // SAFETY: it belongs to this thread and is used nowhere else.
+        assert!(!hook.is_invalid() && unsafe { UnhookWinEvent(hook) }.as_bool());
+    }
 
     /// What `renew` goes by to tell a hook that was dropped.
     #[test]

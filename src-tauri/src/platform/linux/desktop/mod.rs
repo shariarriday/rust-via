@@ -9,8 +9,9 @@ mod kwin;
 mod wlr;
 mod x11;
 
-use std::env;
 use std::path::Path;
+use std::time::Duration;
+use std::{env, thread};
 
 use anyhow::{Context, Result, bail};
 
@@ -27,6 +28,12 @@ trait Desktop {
     fn app(&mut self) -> Option<String>;
     /// The title of its window; `None` where the desktop does not tell.
     fn title(&mut self) -> Option<Title>;
+    /// Waits until another window may be in front, but no longer than this. Tells whether one
+    /// may be. Not every desktop tells.
+    fn wait(&mut self, longest: Duration) -> bool {
+        thread::sleep(longest);
+        false
+    }
     /// Listens for titles no longer, on desktops that tell them by themselves.
     fn forget_titles(&mut self) {}
     /// The windows of a program; none where the desktop does not say.
@@ -123,6 +130,18 @@ impl Foreground {
         self.0.as_mut().ok()?.title()
     }
 
+    /// Waits until another window may be in front, but no longer than this. Tells whether one
+    /// may be.
+    pub fn wait(&mut self, longest: Duration) -> bool {
+        match &mut self.0 {
+            Ok(desktop) => desktop.wait(longest),
+            Err(_) => {
+                thread::sleep(longest);
+                false
+            }
+        }
+    }
+
     /// No title is wanted any more.
     pub fn forget_titles(&mut self) {
         if let Ok(desktop) = &mut self.0 {
@@ -159,7 +178,11 @@ pub fn can_raise() -> bool {
 
 /// Has `choose` pick one of a program's windows, and shows or minimises it. `false` when
 /// there is none.
-pub fn raise(app: &Program, choose: impl FnOnce(&Windows) -> Option<Go>) -> Result<bool> {
+pub fn raise(
+    app: &Program,
+    _by_key: bool,
+    choose: impl FnOnce(&Windows) -> Option<Go>,
+) -> Result<bool> {
     let Ok(mut desktop) = connect() else {
         return Ok(false);
     };
@@ -184,7 +207,7 @@ pub fn keep_on_top(turn: Turn) -> Result<bool> {
 }
 
 /// Starts a program by its name or path, or opens a link.
-pub fn start(program: &str) -> Result<()> {
+pub fn start(program: &str, _by_key: bool) -> Result<()> {
     if !program.contains("://") && spawn(background_command(program)).is_ok() {
         return Ok(());
     }
@@ -205,7 +228,7 @@ mod tests {
     #[test]
     fn says_when_there_is_no_such_program() {
         for name in ["No such app", "/no/such/app"] {
-            let error = start(name).unwrap_err().to_string();
+            let error = start(name, true).unwrap_err().to_string();
             assert_eq!(error, "there is no such program");
         }
     }

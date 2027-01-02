@@ -239,7 +239,18 @@ half of it would be done.
     and `/proc/<pid>/exe`, and its title through `_NET_WM_NAME`;
   - on Wayland, whatever the desktop offers; see [Wayland](#wayland).
 
-  It is checked every 250 ms.
+  It is checked every 250 ms, and where the system tells that another window came to the front, at once:
+
+  - **who tells:** Windows (`EVENT_SYSTEM_FOREGROUND`), X11 (when `_NET_ACTIVE_WINDOW` changes) and the script in KDE
+    Plasma. On wlroots' desktops and GNOME it takes the regular look;
+  - **at once** only keys belong to the new app or window, or rest in the app's own. So a hotkey right after Alt+Tab does
+    what it does there, and `volume` with `app` means that app;
+  - **with the next regular look** comes all else: lights, automations, the status and the list of recent apps. They
+    would flicker with windows that flash by, such as the one that Alt+Tab shows, and that one would count as the last
+    app on the way to rust-via;
+  - **whoever asks for the status** is told the app and the profile that the keys have by then (`status_now`), so the
+    [overlay](#overlay) never shows the hotkeys of the app before;
+  - **between two windows,** when none is in front, keys stay with the one before until the regular look.
 
 - **Which profiles apply:** the default profile (the one without apps) always applies. The profile
   listing the app in front adds to it:
@@ -540,6 +551,15 @@ program is `winword.exe`. A program's name or path and a link work as well:
 - **When there is nothing of that name** or in that place (`platform/opening.rs`), the list is read again, once: for
   an app that is new, whose shortcut was moved, or that is only known by its program, such as `CalculatorApp.exe`.
   Any other failure is told as it is. Whoever says no to Windows' question about an administrator is not asked twice.
+- **In front of the others:** Windows lets a program come to the front only when the one in front allows it, started it,
+  or nobody has typed for a while. So rust-via allows it to all before it starts something
+  (`AllowSetForegroundWindow`), which it may as the one who typed last: it taps a key that no app knows, as when it
+  brings a window to the front. That ends with the next key or click that goes to another program, so an app that takes
+  long to start may still open behind a window the user types in. `run` allows nothing.
+- **Only for somebody who has just pressed a key,** also for a macro: Windows takes that tap for somebody at the
+  computer, so lights that are [out while nobody is there](architecture.md#lights) would come back on. What
+  automations, `rust-via --do` and their macros open or bring up may therefore stay behind other windows on Windows.
+  That is no failure: nobody is told.
 - **A program's own name always means that program,** as it did before there was a list. So no app in the list has the
   name of another one's program: with both Outlooks there, `outlook` is `OUTLOOK.EXE`, and the new one is called
   `Outlook (olk.exe)`. One whose program is not known is left out then.
@@ -592,7 +612,7 @@ the next press brings it back.
 - **What counts as a window:** what the taskbar shows, also when minimised. A dialogue in front stands for the
   window it belongs to.
 - **Only for hotkeys.** Macros, automations and `rust-via --do` bring the app to the front and leave it there, as
-  nobody looks.
+  nobody looks. On Windows it [may stay behind others](#opening-apps) unless a key was pressed for it.
 - **Where:** Windows, X11, KDE Plasma, and wlroots' desktops, which list windows by age and decide themselves
   whether one can be minimised: Sway cannot. On GNOME with Wayland programs may do neither, so there
   `open` starts the app each time, as ever. The core tells for each app of the list whether its key goes on

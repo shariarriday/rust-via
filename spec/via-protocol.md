@@ -32,11 +32,11 @@ client is `src/lib/via/`, the Rust transport is in `src-tauri/src/device/`, and 
 | `0x03` | set keyboard value         | Layout options; device indication (`0x05`, blinks the lighting)            |
 | `0x04` | dynamic keymap get keycode | Single keys                                                                |
 | `0x05` | dynamic keymap set keycode | Assigning a key                                                            |
-| `0x06` | dynamic keymap reset       | Settings → Reset keymap                                                    |
+| `0x06` | dynamic keymap reset       | Settings → This keyboard → Reset keymap                                    |
 | `0x07` | custom set value           | Lighting and other menu values; profile lighting                           |
 | `0x08` | custom get value           | Reading menu values; remembering values before profile lighting            |
 | `0x09` | custom save                | Saving a channel to EEPROM after the user's own edits                      |
-| `0x0A` | EEPROM reset               | Settings → Factory reset                                                   |
+| `0x0A` | EEPROM reset               | Settings → This keyboard → Factory reset                                   |
 | `0x0C` | macro get count            | Number of macro slots                                                      |
 | `0x0D` | macro get buffer size      | Macro memory size                                                          |
 | `0x0E` | macro get buffer           | Reading macros, 28 bytes at a time                                         |

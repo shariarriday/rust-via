@@ -90,6 +90,32 @@ test('tells how it starts and quits', async ({ page }) => {
   await expect(welcome).toHaveCount(0);
 });
 
+test('has the app first in Settings, and the keyboard folded away', async ({ page }) => {
+  await withCore(page);
+  // As large as the window is to begin with.
+  await page.setViewportSize({ width: 1280, height: 860 });
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Got it' }).click();
+  await page.getByRole('tab', { name: 'Settings' }).click();
+  for (const name of ['Start at login', 'Say on the screen what a hotkey did']) {
+    await expect(page.getByRole('switch', { name })).toBeInViewport({ ratio: 1 });
+  }
+  await expect(page.getByRole('button', { name: 'Export backup' })).toBeInViewport({ ratio: 1 });
+  await expect(page.getByRole('region', { name: 'Restore points' })).toBeInViewport();
+
+  const keyboard = page.getByRole('group', { name: 'This keyboard' });
+  await expect(keyboard).toContainText('NUT65: details, VIA definitions and resets');
+  const reset = keyboard.getByRole('button', { name: 'Factory reset' });
+  await expect(reset).toBeHidden();
+  await keyboard.getByRole('heading', { name: 'This keyboard' }).click();
+  await expect(reset).toBeVisible();
+  await expect(keyboard.getByText('0x342D / 0xE51A')).toBeVisible();
+  await expect(keyboard.getByText('Load VIA definition…')).toBeVisible();
+  await page.setViewportSize({ width: 340, height: 860 });
+  const width = await page.evaluate(() => document.documentElement.scrollWidth);
+  expect(width).toBeLessThanOrEqual(340);
+});
+
 test('says which parts work here, and what to do about the others', async ({ page, context }) => {
   await context.grantPermissions(['clipboard-read', 'clipboard-write']);
   const line = (name: string, state: string, text: string, help: object | null = null) => ({
@@ -291,6 +317,47 @@ test('says how to let the app open a keyboard on Linux', async ({ page }) => {
   // The long lines scroll by themselves, and not the page.
   const wide = await page.evaluate(() => document.body.scrollWidth > window.innerWidth);
   expect(wide).toBe(false);
+});
+
+test('sends a window to a third, or on with each press', async ({ page }) => {
+  await withCore(page);
+  await page.goto('/');
+  await page.getByRole('tab', { name: 'Hotkeys' }).click();
+  const hotkeys = page.getByRole('region', { name: 'Hotkeys', exact: true });
+  const add = async (key: string, place: string) => {
+    await hotkeys.getByRole('button', { name: 'Add hotkey' }).click();
+    await hotkeys.getByLabel('Key or shortcut').last().fill(key);
+    await hotkeys.getByLabel('Action', { exact: true }).last().selectOption('window');
+    await hotkeys.getByLabel('Action value').last().selectOption(place);
+  };
+  await add('F14', 'Middle third');
+  const value = hotkeys.getByLabel('Action value').last();
+  await expect(value).toHaveValue('middle-third');
+  await expect(value.getByRole('option', { name: 'Left third', exact: true })).toHaveCount(1);
+  await expect(value.locator('optgroup[label="Thirds"] > option')).toHaveCount(5);
+  await add('F15', 'Left: half, third, two thirds');
+  await add('F16', 'Middle, at its own size');
+
+  // Nobody sees which place would be the next when it happens by itself.
+  const automations = page.getByRole('region', { name: 'Automations' });
+  await automations.getByRole('button', { name: 'New automation' }).click();
+  await automations.getByLabel('Action', { exact: true }).selectOption('window');
+  const places = automations.getByLabel('Action value').getByRole('option');
+  await expect(places.filter({ hasText: 'Left two thirds' })).toHaveCount(1);
+  await expect(places.filter({ hasText: 'half, third' })).toHaveCount(0);
+  await automations.getByRole('button', { name: /^Remove/ }).click();
+
+  await page.getByRole('button', { name: 'Save changes' }).click();
+  await expect(page.getByText('Changes saved.')).toBeVisible();
+  const saved = await savedLast(page);
+  const values = saved.profiles[0]?.bindings.slice(-3).map(({ value }) => value);
+  expect(values).toEqual(['middle-third', 'left-cycle', 'middle']);
+
+  const overlay = await page.context().newPage();
+  await withCore(overlay, { get_profiles: saved });
+  await overlay.goto('/overlay.html');
+  const shortcuts = overlay.getByRole('list', { name: 'Shortcuts' });
+  await expect(shortcuts).toContainText('F15 Left: half, third, two thirds');
 });
 
 test('makes an automation that plays a macro with actions', async ({ page }) => {

@@ -7,7 +7,7 @@ use std::time::{Duration, Instant, SystemTime};
 use anyhow::{Context as _, Result, ensure};
 use serde::{Deserialize, Serialize};
 
-use crate::actions::{Act, Action, Power};
+use crate::actions::{Act, Action, Move, Power};
 use crate::engine::Step;
 use crate::platform::{self, Clock};
 use crate::profiles::app_id;
@@ -244,6 +244,10 @@ fn check(trigger: &Trigger, steps: &[Step]) -> Result<()> {
         ensure!(
             !matches!(act, Act::Language(name) if name == "next"),
             "choose a keyboard layout: nobody looks which one would be the next"
+        );
+        ensure!(
+            !matches!(act, Act::Window(Move::Cycle(_))),
+            "choose one place for the window: nobody looks which one would be the next"
         );
         let leaves = matches!(act, Act::System(Power::Lock | Power::Sleep));
         ensure!(
@@ -889,6 +893,8 @@ mod tests {
         let code = |text: &str| rule(Trigger::AppFront { app: "code".into() }, text);
         assert!(error(code("{do language next}")).contains("nobody looks which one"));
         assert!(compile(&[code("{do language English (US)}")]).is_ok());
+        assert!(error(code("{do window left-cycle}")).contains("choose one place"));
+        assert!(compile(&[code("{do window left-third}")]).is_ok());
         assert!(error(code("{do text retype}")).contains("only a hotkey"));
 
         // Nobody could use the computer any more.

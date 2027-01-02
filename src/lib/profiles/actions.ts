@@ -6,6 +6,8 @@ import type { Action, Binding, Macro, Profile, Scene, When } from './model';
 export interface Choice {
   readonly value: string;
   readonly label: string;
+  /** What it is listed under, where there are many. */
+  readonly group?: string;
 }
 
 /** What the values of hotkeys can refer to. */
@@ -99,28 +101,55 @@ export const WHENS: readonly { readonly value: When; readonly label: string }[] 
   { value: 'double', label: 'Double-tapped' },
 ];
 
+const under = (group: string, choices: readonly Choice[]): readonly Choice[] =>
+  choices.map((choice) => ({ ...choice, group }));
+
 /** Where a window can go, as in src-tauri/src/actions.rs. */
 const PLACES: readonly Choice[] = [
-  { value: 'left', label: 'Left half' },
-  { value: 'right', label: 'Right half' },
-  { value: 'top', label: 'Top half' },
-  { value: 'bottom', label: 'Bottom half' },
-  { value: 'top-left', label: 'Top left quarter' },
-  { value: 'top-right', label: 'Top right quarter' },
-  { value: 'bottom-left', label: 'Bottom left quarter' },
-  { value: 'bottom-right', label: 'Bottom right quarter' },
-  { value: 'maximize', label: 'Maximise, or back' },
-  { value: 'maximize on', label: 'Maximise' },
-  { value: 'maximize off', label: 'Back from maximised' },
-  { value: 'minimize', label: 'Minimise' },
-  { value: 'next-display', label: 'Next display' },
-  { value: 'on-top', label: 'Keep on top, or not' },
-  { value: 'on-top on', label: 'Keep on top' },
-  { value: 'on-top off', label: 'No longer on top' },
+  ...under('Halves and quarters', [
+    { value: 'left', label: 'Left half' },
+    { value: 'right', label: 'Right half' },
+    { value: 'top', label: 'Top half' },
+    { value: 'bottom', label: 'Bottom half' },
+    { value: 'top-left', label: 'Top left quarter' },
+    { value: 'top-right', label: 'Top right quarter' },
+    { value: 'bottom-left', label: 'Bottom left quarter' },
+    { value: 'bottom-right', label: 'Bottom right quarter' },
+  ]),
+  ...under('Thirds', [
+    { value: 'left-third', label: 'Left third' },
+    { value: 'middle-third', label: 'Middle third' },
+    { value: 'right-third', label: 'Right third' },
+    { value: 'left-two-thirds', label: 'Left two thirds' },
+    { value: 'right-two-thirds', label: 'Right two thirds' },
+  ]),
+  ...under('One key for several, press by press', [
+    { value: 'left-cycle', label: 'Left: half, third, two thirds' },
+    { value: 'right-cycle', label: 'Right: half, third, two thirds' },
+  ]),
+  ...under('The whole window', [
+    { value: 'middle', label: 'Middle, at its own size' },
+    { value: 'next-display', label: 'Next display' },
+    { value: 'maximize', label: 'Maximise, or back' },
+    { value: 'maximize on', label: 'Maximise' },
+    { value: 'maximize off', label: 'Back from maximised' },
+    { value: 'minimize', label: 'Minimise' },
+  ]),
+  ...under('On top', [
+    { value: 'on-top', label: 'Keep on top, or not' },
+    { value: 'on-top on', label: 'Keep on top' },
+    { value: 'on-top off', label: 'No longer on top' },
+  ]),
 ];
 
-/** Those that do the opposite when done again. */
-const FLIPS = ['maximize', 'on-top'];
+/** Choices by what they are listed under, in their order; '' for those under nothing. */
+export function inGroups(choices: readonly Choice[]): [string, readonly Choice[]][] {
+  const groups = new Set(choices.map(({ group = '' }) => group));
+  return [...groups].map((name) => [name, choices.filter(({ group = '' }) => group === name)]);
+}
+
+/** Those that do something else when done again. */
+const TAKE_TURNS = ['left-cycle', 'right-cycle', 'maximize', 'on-top'];
 
 const SYSTEM: readonly Choice[] = [
   { value: 'lock', label: 'Lock the computer' },
@@ -174,7 +203,7 @@ export function choicesOf(
     case 'language':
       return [...(explicit ? [] : [NEXT]), ...to.layouts.map((name) => byName({ name }))];
     case 'window':
-      return explicit ? PLACES.filter(({ value }) => !FLIPS.includes(value)) : PLACES;
+      return explicit ? PLACES.filter(({ value }) => !TAKE_TURNS.includes(value)) : PLACES;
     case 'system':
       return SYSTEM;
     case 'text':

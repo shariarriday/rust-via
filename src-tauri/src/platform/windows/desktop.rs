@@ -1,5 +1,6 @@
 //! Windows on the desktop: which is in front, bringing one there and moving it.
 
+use std::time::Duration;
 use std::{mem, ptr};
 
 use anyhow::{Result, bail, ensure};
@@ -21,19 +22,22 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     EnumWindows, FindWindowExW, GA_ROOTOWNER, GW_OWNER, GWL_EXSTYLE, GetAncestor, GetClassNameW,
     GetForegroundWindow, GetShellWindow, GetWindow, GetWindowLongW, GetWindowRect,
     GetWindowTextLengthW, GetWindowTextW, GetWindowThreadProcessId, HWND_NOTOPMOST, HWND_TOPMOST,
-    IsIconic, IsWindowVisible, IsZoomed, SW_MAXIMIZE, SW_MINIMIZE, SW_RESTORE, SW_SHOWNORMAL,
-    SWP_ASYNCWINDOWPOS, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SetForegroundWindow,
-    SetWindowPos, ShowWindow, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
+    IsHungAppWindow, IsIconic, IsWindowVisible, IsZoomed, SHOW_WINDOW_CMD, SW_MAXIMIZE,
+    SW_MINIMIZE, SW_RESTORE, SW_SHOWNORMAL, SWP_ASYNCWINDOWPOS, SWP_NOACTIVATE, SWP_NOMOVE,
+    SWP_NOSIZE, SWP_NOZORDER, SetForegroundWindow, SetWindowPos, ShowWindow, ShowWindowAsync,
+    WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
 };
 use windows_sys::w;
 
+use super::answering::{answers, ensure_answers};
 use super::{Output, screens};
 use crate::actions::{Move, Turn};
 use crate::platform::apps::{Program, file_name};
+use crate::platform::places::{self, Movable};
 use crate::platform::round::{Go, Windows};
 use crate::platform::start_menu::started;
 use crate::platform::store_apps::{self, Owned};
-use crate::platform::{Area, NO_WINDOW, NOT_OWN_WINDOW, Title, destination};
+use crate::platform::{Area, NO_WINDOW, NOT_OWN_WINDOW, Title};
 
 pub struct Foreground;
 
@@ -284,32 +288,96 @@ pub fn start(program: &str) -> Result<()> {
 
 /// Moves the window in front.
 pub fn place_window(to: Move) -> Result<()> {
-    // SAFETY: plain calls; they do nothing to a window that is gone.
-    unsafe {
-        let window = GetForegroundWindow();
-        ensure!(!window.is_null(), NO_WINDOW);
-        let maximized = IsZoomed(window) != 0;
-        match to {
-            Move::Minimize => _ = ShowWindow(window, SW_MINIMIZE),
-            Move::Maximize(turn) if turn.after(maximized) => _ = ShowWindow(window, SW_MAXIMIZE),
-            Move::Maximize(_) => _ = ShowWindow(window, SW_RESTORE),
-            _ => {
-                if maximized {
-                    ShowWindow(window, SW_RESTORE);
-                }
-                move_window(window, to)?;
-                if maximized && to == Move::NextDisplay {
-                    ShowWindow(window, SW_MAXIMIZE);
-                }
-            }
+    // SAFETY: a plain query.
+    let mut window = Front(unsafe { GetForegroundWindow() });
+    ensure!(!window.0.is_null(), NO_WINDOW);
+    match to {
+        Move::Minimize => window.show(SW_MINIMIZE),
+        Move::Maximize(turn) => window.maximize(turn.after(window.is_zoomed())),
+        _ => {
+            let usable: Vec<Area> = screens()?.iter().map(|screen| screen.usable).collect();
+            let before = bounds(window.0);
+            let placed = places::place(&mut window, &usable, to);
+            // Windows does not always tell when it does nothing.
+            let moved = bounds(window.0) != before;
+            ensure!(moved || !front_is_out_of_reach(), REFUSED);
+            placed
         }
     }
-    Ok(())
+}
+
+const REFUSED: &str = "Windows did not let this window move; does its app run as administrator?";
+
+/// The window to move. All is asked of it without waiting, as it may hang and would take
+/// every hotkey with it.
+struct Front(HWND);
+
+impl Front {
+    fn is_zoomed(&self) -> bool {
+        // SAFETY: a plain query.
+        unsafe { IsZoomed(self.0) != 0 }
+    }
+
+    fn show(&self, how: SHOW_WINDOW_CMD) -> Result<()> {
+        // SAFETY: a plain call; it fails for a window that is gone.
+        ensure!(unsafe { ShowWindowAsync(self.0, how) } != 0, REFUSED);
+        Ok(())
+    }
+}
+
+impl Movable for Front {
+    /// Since it last was busy.
+    const PATIENCE: Duration = Duration::from_millis(100);
+    /// Windows tells it the scale of the display it has come to (`WM_DPICHANGED`), and apps
+    /// then take the size that goes with it, whatever size they were given.
+    const RESCALES: bool = true;
+
+    fn id(&self) -> u64 {
+        self.0 as usize as u64
+    }
+
+    fn answers(&mut self) -> Result<bool> {
+        let answers = answers(self.0);
+        // After five seconds Windows itself no longer believes in it.
+        // SAFETY: a plain query.
+        let hangs = !answers && unsafe { IsHungAppWindow(self.0) } != 0;
+        ensure!(!hangs, "the app does not answer");
+        Ok(answers)
+    }
+
+    fn area(&mut self) -> Result<Area> {
+        Ok(bounds(self.0).1)
+    }
+
+    fn is_maximized(&self, _: Area) -> bool {
+        self.is_zoomed()
+    }
+
+    fn maximize(&mut self, on: bool) -> Result<()> {
+        self.show(if on { SW_MAXIMIZE } else { SW_RESTORE })
+    }
+
+    fn ask(&mut self, to: Area) -> Result<()> {
+        // Its borders have another width on each display.
+        let (outer, seen) = bounds(self.0);
+        let Area {
+            x,
+            y,
+            width,
+            height,
+        } = to.with_borders_of(outer, seen);
+        let flags = SWP_NOZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS;
+        // SAFETY: a plain call; it fails for a window that is gone.
+        let asked = unsafe { SetWindowPos(self.0, ptr::null_mut(), x, y, width, height, flags) };
+        ensure!(asked != 0, REFUSED);
+        Ok(())
+    }
 }
 
 /// Keeps the window in front above all others, or lets go of it. Tells which it is then.
 pub fn keep_on_top(turn: Turn) -> Result<bool> {
     let window = window_in_front()?;
+    ensure_answers(window)?;
     // SAFETY: a plain query.
     let is_on_top = || unsafe { GetWindowLongW(window, GWL_EXSTYLE) as u32 & WS_EX_TOPMOST != 0 };
     let on = turn.after(is_on_top());
@@ -358,24 +426,6 @@ fn window_in_front() -> Result<HWND> {
     };
     ensure!(!own, NOT_OWN_WINDOW);
     Ok(window)
-}
-
-fn move_window(window: HWND, to: Move) -> Result<()> {
-    let usable: Vec<Area> = screens()?.iter().map(|screen| screen.usable).collect();
-    let (outer, seen) = bounds(window);
-    let Some(goal) = destination(seen, &usable, to) else {
-        return Ok(());
-    };
-    // Windows have invisible borders, which may stick out.
-    let (x, y) = (goal.x + outer.x - seen.x, goal.y + outer.y - seen.y);
-    let width = goal.width + outer.width - seen.width;
-    let height = goal.height + outer.height - seen.height;
-    let flags = SWP_NOZORDER | SWP_NOACTIVATE;
-    // SAFETY: a plain call; it fails for a window that is gone.
-    if unsafe { SetWindowPos(window, ptr::null_mut(), x, y, width, height, flags) } == 0 {
-        bail!("Windows did not let this window move; does it run as administrator?");
-    }
-    Ok(())
 }
 
 /// Where a window is: with its invisible borders, and as it looks.

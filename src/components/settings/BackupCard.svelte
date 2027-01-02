@@ -1,8 +1,10 @@
 <script lang="ts">
   import FileButton from '../common/FileButton.svelte';
+  import RestorePoints from './RestorePoints.svelte';
   import { askAndRestore, type RestoreContext } from './restore';
   import type { Task } from './task.svelte';
   import { collectSetup } from '$lib/backup/setup';
+  import type { RestorePointsStore } from '$lib/state/restore-points.svelte';
   import { backupFilename, downloadJson, readJsonFile } from '$lib/utils/files';
 
   interface Props {
@@ -10,9 +12,10 @@
     task: Task;
     /** Every light is off, and the keyboard with it cannot tell its own lighting. */
     locked: boolean;
+    restorePoints: RestorePointsStore | null;
   }
 
-  let { context, task, locked }: Props = $props();
+  let { context, task, locked, restorePoints }: Props = $props();
   const { controller, native, toasts } = $derived(context);
 
   const save = () =>
@@ -59,6 +62,7 @@
       Restore backup…
     </FileButton>
   </div>
+  {#if restorePoints}<RestorePoints store={restorePoints} {context} {task} {locked} />{/if}
 </section>
 
 <style>

@@ -236,8 +236,8 @@ describe('SettingsTab', () => {
 
   it('backs up and restores what is on this computer without a keyboard', async () => {
     const { native, profiles, messages } = await desktop({ keyboard: false });
-    expect(screen.getByText(/No keyboard is connected/)).toBeInTheDocument();
-    for (const name of ['Keyboard', 'Danger zone']) {
+    expect(screen.getByText(/more once a keyboard is connected/)).toBeInTheDocument();
+    for (const name of ['This keyboard', 'Resets']) {
       expect(screen.queryByRole('heading', { name })).not.toBeInTheDocument();
     }
     await fireEvent.click(screen.getByRole('button', { name: 'Export backup' }));

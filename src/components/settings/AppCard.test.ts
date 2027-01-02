@@ -40,6 +40,30 @@ describe('the app itself', () => {
     expect(screen.queryByRole('button', { name: 'Got it' })).not.toBeInTheDocument();
   });
 
+  it('comes first in the settings, and the keyboard folded away last', async () => {
+    const native = new FakeNative();
+    render(App, { props: { native } });
+    await fireEvent.click(await screen.findByRole('tab', { name: 'Settings' }));
+    await screen.findByRole('region', { name: 'App' });
+    const titles = () =>
+      within(screen.getByRole('tabpanel'))
+        .getAllByRole('heading', { level: 2 })
+        .map((title) => title.textContent);
+    const others = ['App', 'Backup', 'Does everything work here?'];
+    expect(titles()).toEqual([...others, 'Keyboards']);
+    expect(screen.getByText(/more once a keyboard is connected/)).toBeVisible();
+
+    native.plug(createDemoKeyboard());
+    await waitFor(() => expect(titles()).toEqual([...others, 'This keyboard']));
+    const backup = screen.getByRole('region', { name: 'Backup' });
+    expect(within(backup).getByRole('region', { name: 'Restore points' })).toBeVisible();
+    const id = screen.getByText('0x342D / 0xE51A');
+    expect(id).not.toBeVisible();
+    await fireEvent.click(screen.getByText('This keyboard'));
+    expect(id).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Factory reset' })).toBeVisible();
+  });
+
   it('asks before quitting loses edits, also from the tray', async () => {
     const native = new FakeNative();
     render(App, { props: { native } });
@@ -130,11 +154,23 @@ describe('the app itself', () => {
     render(App, { props: { native } });
     await fireEvent.click(await screen.findByRole('tab', { name: 'Hotkeys' }));
     const label = 'Say on the screen what a hotkey did';
-    const box = await screen.findByRole('switch', { name: label });
+    let box = await screen.findByRole('switch', { name: label });
     expect(box).toBeChecked();
     expect(screen.getByText(/may take the keys away/)).toBeInTheDocument();
     await fireEvent.click(box);
     await waitFor(() => expect(native.labelStatus.on).toBe(false));
+
+    // The one in the settings of the app is the same.
+    await fireEvent.click(screen.getByRole('tab', { name: 'Settings' }));
+    const app = within(await screen.findByRole('region', { name: 'App' }));
+    expect(app.getByRole('switch', { name: label })).not.toBeChecked();
+    await fireEvent.click(app.getByRole('switch', { name: label }));
+    await waitFor(() => expect(native.labelStatus.on).toBe(true));
+    await fireEvent.click(screen.getByRole('tab', { name: 'Hotkeys' }));
+    box = await screen.findByRole('switch', { name: label });
+    expect(box).toBeChecked();
+    await fireEvent.click(box);
+    await waitFor(() => expect(box).not.toBeChecked());
     native.rejectSave = 'the disk is full';
     await fireEvent.click(box);
     expect(await screen.findByText(/the disk is full/)).toBeInTheDocument();

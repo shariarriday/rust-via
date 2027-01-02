@@ -391,28 +391,81 @@ pub fn pick<'a>(names: &[&'a str], wanted: &str, current: Option<&str>) -> Optio
         .copied()
 }
 
-/// Part of a display, in halves of it: left, top, width and height.
+/// Part of a display, in sixths of it: left, top, width and height.
 pub type Part = [i32; 4];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Move {
     To(Part),
+    /// The middle of the display, at the window's own size.
+    Middle,
+    /// A half at this side, and when asked again a third, two thirds and the half once more.
+    Cycle(Side),
     /// Fills the display, or goes back to how it was.
     Maximize(Turn),
     Minimize,
     NextDisplay,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Side {
+    Left,
+    Right,
+}
+
+/// How much of a display's width a window takes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Share {
+    Half,
+    Third,
+    TwoThirds,
+}
+
+impl Share {
+    pub const COUNT: usize = 3;
+
+    /// The one that comes after it in `Move::Cycle`.
+    pub fn next(self) -> Self {
+        match self {
+            Self::Half => Self::Third,
+            Self::Third => Self::TwoThirds,
+            Self::TwoThirds => Self::Half,
+        }
+    }
+}
+
+impl Side {
+    pub fn part(self, share: Share) -> Part {
+        let width = match share {
+            Share::Half => 3,
+            Share::Third => 2,
+            Share::TwoThirds => 4,
+        };
+        match self {
+            Self::Left => [0, 0, width, 6],
+            Self::Right => [6 - width, 0, width, 6],
+        }
+    }
+}
+
 /// Where a window can go, as the settings file names it.
-const PLACES: [(&str, Move); 13] = [
-    ("left", Move::To([0, 0, 1, 2])),
-    ("right", Move::To([1, 0, 1, 2])),
-    ("top", Move::To([0, 0, 2, 1])),
-    ("bottom", Move::To([0, 1, 2, 1])),
-    ("top-left", Move::To([0, 0, 1, 1])),
-    ("top-right", Move::To([1, 0, 1, 1])),
-    ("bottom-left", Move::To([0, 1, 1, 1])),
-    ("bottom-right", Move::To([1, 1, 1, 1])),
+const PLACES: [(&str, Move); 21] = [
+    ("left", Move::To([0, 0, 3, 6])),
+    ("right", Move::To([3, 0, 3, 6])),
+    ("top", Move::To([0, 0, 6, 3])),
+    ("bottom", Move::To([0, 3, 6, 3])),
+    ("top-left", Move::To([0, 0, 3, 3])),
+    ("top-right", Move::To([3, 0, 3, 3])),
+    ("bottom-left", Move::To([0, 3, 3, 3])),
+    ("bottom-right", Move::To([3, 3, 3, 3])),
+    ("left-third", Move::To([0, 0, 2, 6])),
+    ("middle-third", Move::To([2, 0, 2, 6])),
+    ("right-third", Move::To([4, 0, 2, 6])),
+    ("left-two-thirds", Move::To([0, 0, 4, 6])),
+    ("right-two-thirds", Move::To([2, 0, 4, 6])),
+    ("left-cycle", Move::Cycle(Side::Left)),
+    ("right-cycle", Move::Cycle(Side::Right)),
+    ("middle", Move::Middle),
     ("maximize", Move::Maximize(Turn::Flip)),
     ("maximize on", Move::Maximize(Turn::On)),
     ("maximize off", Move::Maximize(Turn::Off)),
@@ -533,7 +586,10 @@ mod tests {
         is("on-top", Act::OnTop(Turn::Flip));
         is("on-top on", Act::OnTop(Turn::On));
         is("on-top off", Act::OnTop(Turn::Off));
-        is("top", Act::Window(Move::To([0, 0, 2, 1])));
+        is("top", Act::Window(Move::To([0, 0, 6, 3])));
+        is("right-two-thirds", Act::Window(Move::To([2, 0, 4, 6])));
+        is("left-cycle", Act::Window(Move::Cycle(Side::Left)));
+        is("middle", Act::Window(Move::Middle));
         is("maximize off", Act::Window(Move::Maximize(Turn::Off)));
         assert!(parse("on").is_err() && parse("left on").is_err());
         // Another app comes to the front with some, but not with this.

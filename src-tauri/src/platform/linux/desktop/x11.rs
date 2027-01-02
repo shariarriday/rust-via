@@ -1,5 +1,6 @@
 //! X11, through the hints every window manager follows (EWMH).
 
+use std::time::Duration;
 use std::{iter, process};
 
 use anyhow::{Context, Result, ensure};
@@ -11,8 +12,9 @@ use super::{Desktop, Output, file_of};
 use crate::actions::{Move, Turn};
 use crate::platform::apps::{Program, file_name};
 use crate::platform::linux::screen::x11::monitors;
+use crate::platform::places::{self, Movable};
 use crate::platform::round::{Go, Windows};
-use crate::platform::{Area, NO_WINDOW, NOT_OWN_WINDOW, Title, destination, soon};
+use crate::platform::{Area, NO_WINDOW, NOT_OWN_WINDOW, Title, soon};
 
 x11rb::atom_manager! {
     Atoms: AtomsCookie {
@@ -286,47 +288,71 @@ impl Desktop for X11 {
     fn place(&mut self, to: Move) -> Result<()> {
         let window = self.active().context(NO_WINDOW)?;
         match to {
-            Move::Minimize => return self.minimize(window),
+            Move::Minimize => self.minimize(window),
             Move::Maximize(turn) => {
                 let how = match turn {
                     Turn::Off => 0,
                     Turn::On => 1,
                     Turn::Flip => 2,
                 };
-                return self.maximize(window, how);
+                self.maximize(window, how)
             }
-            _ => {}
+            _ => places::place(&mut Front { x11: self, window }, &self.usable()?, to),
         }
-        let state = self.numbers(window, self.atoms._NET_WM_STATE);
-        let maximized = state.contains(&self.atoms._NET_WM_STATE_MAXIMIZED_HORZ);
-        if maximized {
-            self.maximize(window, 0)?;
-        }
-        let displays = self.usable()?;
-        ensure!(!displays.is_empty(), "there is no display to move it to");
-        if let Some(goal) = destination(self.area(window)?, &displays, to) {
-            // The frame's corner, and the size inside the frame.
-            let shadow = self.extents(window, self.atoms._GTK_FRAME_EXTENTS);
-            let [left, right, top, bottom] = self.border(window);
-            const CORNER_AND_SIZE: u32 = 0xF << 8;
-            const TOP_LEFT: u32 = 1;
-            let how = TOP_LEFT | CORNER_AND_SIZE | FROM_USER << 12;
-            let place = [
-                goal.x - shadow[0],
-                goal.y - shadow[2],
-                goal.width - left - right,
-                goal.height - top - bottom,
-            ];
-            let [x, y, width, height] = place.map(|n| n as u32);
-            self.ask(
-                window,
-                self.atoms._NET_MOVERESIZE_WINDOW,
-                [how, x, y, width, height],
-            )?;
-        }
-        if maximized && to == Move::NextDisplay {
-            self.maximize(window, 1)?;
-        }
-        Ok(())
+    }
+}
+
+/// The window to move.
+struct Front<'a> {
+    x11: &'a X11,
+    window: Window,
+}
+
+impl Movable for Front<'_> {
+    /// The window manager does it, which does not say when.
+    const PATIENCE: Duration = Duration::from_secs(1);
+    /// X11 has one scale for all displays, or leaves it to each program, which goes by what
+    /// it was given.
+    const RESCALES: bool = false;
+
+    fn id(&self) -> u64 {
+        self.window.into()
+    }
+
+    fn area(&mut self) -> Result<Area> {
+        self.x11.area(self.window)
+    }
+
+    fn is_maximized(&self, _: Area) -> bool {
+        let atoms = &self.x11.atoms;
+        let state = self.x11.numbers(self.window, atoms._NET_WM_STATE);
+        state.contains(&atoms._NET_WM_STATE_MAXIMIZED_HORZ)
+    }
+
+    fn maximize(&mut self, on: bool) -> Result<()> {
+        self.x11.maximize(self.window, on.into())
+    }
+
+    fn ask(&mut self, to: Area) -> Result<()> {
+        // The frame's corner, and the size inside the frame.
+        let shadow = self
+            .x11
+            .extents(self.window, self.x11.atoms._GTK_FRAME_EXTENTS);
+        let [left, right, top, bottom] = self.x11.border(self.window);
+        const CORNER_AND_SIZE: u32 = 0xF << 8;
+        const TOP_LEFT: u32 = 1;
+        let how = TOP_LEFT | CORNER_AND_SIZE | FROM_USER << 12;
+        let place = [
+            to.x - shadow[0],
+            to.y - shadow[2],
+            to.width - left - right,
+            to.height - top - bottom,
+        ];
+        let [x, y, width, height] = place.map(|n| n as u32);
+        self.x11.ask(
+            self.window,
+            self.x11.atoms._NET_MOVERESIZE_WINDOW,
+            [how, x, y, width, height],
+        )
     }
 }

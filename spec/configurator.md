@@ -21,7 +21,7 @@ keyboard's VIA definition, so another VIA keyboard needs only its definition. Co
 - **Definitions:** a known keyboard uses its built-in definition. For an unknown one the screen asks
   for its VIA definition JSON. It says where to find one, on the maker's download page or in
   [VIA's collection](https://github.com/the-via/keyboards/tree/master/v3), which a button opens in the browser, and
-  shows the vendor and product id to look for, ready to copy. Once added there or in Settings, the definition is kept in local storage.
+  shows the vendor and product id to look for, ready to copy. Once added there or in the last card of Settings, the definition is kept in local storage.
   One for another keyboard is refused on the connect screen, and not kept.
 - **Demo:** a simulated NUT65-like keyboard lets anyone try every tab without hardware. In a plain
   browser, where there is no Rust core, only the demo works.
@@ -254,13 +254,14 @@ Only in the desktop app. See [profiles.md](profiles.md#hotkeys-tab).
 
 ### Settings
 
-- **Keyboard:** name, definition source, VIA protocol, firmware version, vendor and product id,
-  and the USB device.
-- **App** (desktop app only): the version, _Start at login_, which is the same as in the tray, whether keys are
-  drawn with the [computer's layout](#legends), and:
-  - **Quit,** which asks first when hotkeys, profiles or keyboard macros were edited and not saved. Changes still on their way
+What people come for goes first, so that nobody has to scroll past USB ids to find it:
+
+- **App** (desktop app only): the version and
+  - **_Start at login_,** which is the same as in the tray;
+  - **_Say on the screen what a hotkey did_,** the switch for [labels](profiles.md#labels), which the Hotkeys tab has, too;
+  - **whether keys are drawn** with the [computer's layout](#legends);
+  - **_Quit_,** which asks first when hotkeys, profiles or keyboard macros were edited and not saved. Changes still on their way
     to the keyboard are written before.
-- **Does everything work here?** (desktop app only): see [below](#does-everything-work-here).
 - **Backup:** exports a JSON file and restores it. The file holds:
   - layers as QMK keycode names, so it moves between firmware versions;
   - keyboard macros as text;
@@ -286,7 +287,7 @@ Only in the desktop app. See [profiles.md](profiles.md#hotkeys-tab).
   can happen on desktops that do not tell which window is in front, the lighting is left out of the
   backup, and the app says so.
 
-- **Restore points** (desktop app only): dated copies of the setup, to go back to after a mistake.
+- **Restore points** (desktop app only), in the same card: dated copies of the setup, to go back to after a mistake.
   - One is kept before a keymap reset, a factory reset and any restore, and once a day when something
     changed. If none can be kept, the app asks before going on without.
   - The last 20 are kept, the one that is being restored, and any that a
@@ -302,12 +303,18 @@ Only in the desktop app. See [profiles.md](profiles.md#hotkeys-tab).
   - They stay on this computer, in [`history`](packaging.md#files-on-the-users-machine), and contain
     your text shortcuts as you wrote them. The files are backup files: _Restore backup_ reads them, too.
 
-- **Layout options:** for keyboards with physical variants, written to the keyboard.
-- **Keyboard definitions:** add a VIA definition JSON, for a new keyboard or a firmware variant,
-  or remove one you added. Built-in definitions cannot be removed. A keyboard that waits for the one
-  added is connected at once.
-- **Danger zone:** _Reset keymap_, which restores the firmware's default keymap, and _Factory
-  reset_, VIA's EEPROM reset. Both ask first.
+- **Does everything work here?** (desktop app only): see [below](#does-everything-work-here).
+- **This keyboard,** folded away, as few need it often:
+  - **Details:** name, USB device, vendor and product id, VIA protocol, firmware version, and where its definition
+    is from.
+  - **Layout options:** for keyboards with physical variants, written to the keyboard.
+  - **VIA definitions:** add a VIA definition JSON, for a new keyboard or a firmware variant,
+    or remove one you added. Built-in definitions cannot be removed. A keyboard that waits for the one
+    added is connected at once.
+  - **Resets:** _Reset keymap_, which restores the firmware's default keymap, and _Factory
+    reset_, VIA's EEPROM reset. Both ask first.
+
+  Without a keyboard it is called _Keyboards_ and has the definitions only.
 
 ### Does everything work here?
 

@@ -14,8 +14,9 @@ use super::{Desktop, Output, file_of, program};
 use crate::actions::{Move, Turn};
 use crate::lock;
 use crate::platform::apps::{Program, file_name};
+use crate::platform::places::{self, Movable};
 use crate::platform::round::{Go, Windows};
-use crate::platform::{NO_WINDOW, NOT_OWN_WINDOW, Title};
+use crate::platform::{Area, NO_WINDOW, NOT_OWN_WINDOW, Title};
 
 const KWIN: &str = "org.kde.KWin";
 const PATH: &str = "/io/github/rustvia";
@@ -76,6 +77,13 @@ else {
   w.keepAbove = WANTED;
   answer(String(w.keepAbove), 0);
 }
+";
+
+/// Tells where a window is, and the usable part of its display.
+const WHERE: &str = "
+const w = WINDOW;
+const told = (a) => [a.x, a.y, a.width, a.height].map(Math.round).join(' ');
+answer(w ? [number(w), told(usable(w)), told(w.frameGeometry)].join('\\n') : '', 0);
 ";
 
 /// Receives what scripts answer: a text and a number.
@@ -224,6 +232,90 @@ impl Listed {
     }
 }
 
+/// Finds a window by its number.
+fn find(window: u64) -> String {
+    format!("windows().find((w) => number(w) === '{window:016x}')")
+}
+
+/// Does something to a window `w`, if it is still there.
+fn change(window: u64, script: &str) -> Result<()> {
+    let window = find(window);
+    Script::run(&format!(
+        "const w = {window}; if (w) {{ {script} }} answer('', 0);"
+    ))?
+    .answer()?;
+    Ok(())
+}
+
+/// The number of a window, the usable part of its display, and where it is.
+fn look(window: &str) -> Result<(u64, Area, Area)> {
+    let script = WHERE.replace("WINDOW", window);
+    let (told, _) = Script::run(&script)?.answer()?;
+    read_place(&told).context(NO_WINDOW)
+}
+
+fn read_place(told: &str) -> Option<(u64, Area, Area)> {
+    let mut lines = told.lines();
+    let number = u64::from_str_radix(lines.next()?, 16).ok()?;
+    let mut area = || {
+        let numbers = lines.next()?.split(' ').map(|number| number.parse().ok());
+        let numbers: Option<Vec<i32>> = numbers.collect();
+        let &[x, y, width, height] = numbers?.as_slice() else {
+            return None;
+        };
+        Some(Area {
+            x,
+            y,
+            width,
+            height,
+        })
+    };
+    Some((number, area()?, area()?))
+}
+
+/// A window on its way to a place on its display.
+struct Moving {
+    window: u64,
+    usable: Area,
+}
+
+impl Movable for Moving {
+    /// On Wayland its program first has to draw it in the new size.
+    const PATIENCE: Duration = Duration::from_secs(1);
+    /// Places and sizes are the same at every scale.
+    const RESCALES: bool = false;
+
+    fn id(&self) -> u64 {
+        self.window
+    }
+
+    fn area(&mut self) -> Result<Area> {
+        Ok(look(&find(self.window))?.2)
+    }
+
+    /// Scripts are not told, so what fills the display counts as such.
+    fn is_maximized(&self, at: Area) -> bool {
+        at.width >= self.usable.width && at.height >= self.usable.height
+    }
+
+    fn maximize(&mut self, on: bool) -> Result<()> {
+        change(self.window, &format!("w.setMaximize({on}, {on});"))
+    }
+
+    fn ask(&mut self, to: Area) -> Result<()> {
+        let Area {
+            x,
+            y,
+            width,
+            height,
+        } = to;
+        change(
+            self.window,
+            &format!("w.setMaximize(false, false); move(w, {x}, {y}, {width}, {height});"),
+        )
+    }
+}
+
 impl Desktop for KWin {
     fn app(&mut self) -> Option<String> {
         if let Some(front) = self.follow.answers.try_iter().last() {
@@ -276,13 +368,7 @@ impl Desktop for KWin {
                 "w.minimized = false; workspace.activeWindow = w; workspace.activeClient = w;",
             ),
         };
-        let script = format!(
-            "const w = windows().find((w) => number(w) === '{window:016x}');
-            if (w) {{ {script} }}
-            answer('', 0);"
-        );
-        Script::run(&script)?.answer()?;
-        Ok(())
+        change(window, script)
     }
 
     fn output(&mut self) -> Option<Output> {
@@ -314,12 +400,11 @@ impl Desktop for KWin {
                     w.setMaximize(full, full);"
                 )
             }
-            Move::To([x, y, width, height]) => format!(
-                "const a = usable(w), [h, v] = [a.width / 2, a.height / 2];
-                w.setMaximize(false, false);
-                move(w, a.x + {x} * h, a.y + {y} * v, {width} * h, {height} * v);"
-            ),
             Move::NextDisplay => "workspace.slotWindowToNextScreen();".into(),
+            _ => {
+                let (window, usable, _) = look("front()")?;
+                return places::place(&mut Moving { window, usable }, &[usable], to);
+            }
         };
         let script =
             format!("const w = front(); if (w) {{ {script} }} answer(w ? 'done' : '', 0);");
@@ -365,5 +450,24 @@ mod tests {
         assert!(listed.in_front);
         assert_eq!(listed.app.as_deref(), Some("kate"));
         assert!(Listed::read((String::new(), 0)).is_none(), "the end");
+    }
+
+    #[test]
+    fn reads_where_a_window_is() {
+        let told = "6b4e2c8e00a14f7d\n-1920 30 1920 1050\n-1920 30 960 1050";
+        let (number, usable, at) = read_place(told).unwrap();
+        assert_eq!(
+            find(number),
+            "windows().find((w) => number(w) === '6b4e2c8e00a14f7d')"
+        );
+        assert_eq!((usable.x, usable.width, at.width), (-1920, 1920, 960));
+        for wrong in [
+            "",
+            "6b\n1 2 3 4",
+            "6b\n1 2 3 4\n1 2 3",
+            "6b\n1 2 3 4\n1 2 3 NaN",
+        ] {
+            assert!(read_place(wrong).is_none(), "{wrong:?}");
+        }
     }
 }

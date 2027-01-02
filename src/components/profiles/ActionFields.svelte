@@ -6,10 +6,12 @@
     ACTIONS,
     choicesOf,
     firstValue,
+    inGroups,
     splitTurn,
     splitVolume,
     TURNS,
     turns,
+    type Choice,
     type References,
   } from '$lib/profiles/actions';
   import { goesOn } from '$lib/profiles/apps';
@@ -69,6 +71,10 @@
   }
 </script>
 
+{#snippet options(some: readonly Choice[])}
+  {#each some as { value, label }, index (index)}<option {value}>{label}</option>{/each}
+{/snippet}
+
 <select
   aria-label="Action"
   value={action}
@@ -84,8 +90,12 @@
     value={name}
     onchange={(event) => setName(event.currentTarget.value)}
   >
-    {#each choices as choice, index (index)}
-      <option value={choice.value}>{choice.label}</option>
+    {#each inGroups(choices) as [group, some] (group)}
+      {#if group}
+        <optgroup label={group}>{@render options(some)}</optgroup>
+      {:else}
+        {@render options(some)}
+      {/if}
     {/each}
     {#if isGone}
       <option value={name}>{name ? `${name} (missing)` : 'Nothing to choose yet'}</option>

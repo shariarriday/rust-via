@@ -220,7 +220,7 @@ mod tests {
                 Step::Text("Hi".into()),
                 Step::Act(Act::Open("zoom".into())),
                 Step::Wait(Duration::from_millis(800)),
-                Step::Act(Act::Window(Move::To([0, 0, 1, 2]))),
+                Step::Act(Act::Window(Move::To([0, 0, 3, 6]))),
                 Step::Act(Act::Scene(red)),
                 Step::Act(Act::Profile(Wish::Nothing)),
                 Step::Text("!".into()),

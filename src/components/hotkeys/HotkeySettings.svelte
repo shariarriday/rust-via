@@ -1,6 +1,6 @@
 <script lang="ts">
+  import LabelsToggle from '../common/LabelsToggle.svelte';
   import RangeField from '../common/RangeField.svelte';
-  import Toggle from '../common/Toggle.svelte';
   import type { AppStore } from '$lib/state/app.svelte';
   import type { ProfilesStore } from '$lib/state/profiles.svelte';
 
@@ -33,23 +33,7 @@
     Any key can also be held for another one, such as CAPS+T or SPACE+J. To record that, hold the
     first key while you press the second. By itself such a key types once you let go of it.
   </p>
-  {#if app?.labels}
-    <div class="labels">
-      <Toggle
-        label="Say on the screen what a hotkey did"
-        on={app.labels.on}
-        onturn={app.turnLabels}
-      />
-      <p class="muted small">
-        For a moment, where nothing else shows it: “Sound: Headset”, “Volume 40%”, or why it did not
-        work.
-        {#if app.labels.takesFocus}
-          Your desktop may take the keys away from the app you are using meanwhile, so this is off
-          unless you want it.
-        {/if}
-      </p>
-    </div>
-  {/if}
+  {#if app}<div class="labels"><LabelsToggle {app} /></div>{/if}
 </details>
 
 <style>
@@ -73,9 +57,5 @@
 
   .labels {
     margin-top: 1rem;
-  }
-
-  .labels .small {
-    margin: 0.2rem 0 0;
   }
 </style>

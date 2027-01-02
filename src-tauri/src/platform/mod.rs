@@ -29,7 +29,7 @@ use std::time::{Duration, Instant};
 use anyhow::{Context as _, Error, Result, anyhow, ensure};
 use serde::Serialize;
 
-use crate::actions::{self, Act, Move, Part, Turn};
+use crate::actions::{self, Act, Turn};
 use crate::engine::Step;
 use crate::lock;
 use crate::macros::Fill;
@@ -68,6 +68,8 @@ mod hardware_monitor;
 mod line;
 mod opening;
 use opening::Computer;
+mod places;
+pub use places::{Placed, placed};
 mod round;
 #[cfg(any(windows, test))]
 mod start_menu;
@@ -263,17 +265,6 @@ impl Area {
         }
     }
 
-    fn part(self, [left, top, width, height]: Part) -> Self {
-        let x = |halves| self.x + self.width * halves / 2;
-        let y = |halves| self.y + self.height * halves / 2;
-        Self {
-            x: x(left),
-            y: y(top),
-            width: x(left + width) - x(left),
-            height: y(top + height) - y(top),
-        }
-    }
-
     #[cfg(target_os = "linux")]
     fn within(self, other: Self) -> Self {
         let (x, y) = (self.x.max(other.x), self.y.max(other.y));
@@ -285,35 +276,12 @@ impl Area {
         }
     }
 
-    /// The same place on another display, and the same share of it.
-    fn carried(self, from: Self, to: Self) -> Self {
-        Self {
-            x: to.x + (self.x - from.x) * to.width / from.width,
-            y: to.y + (self.y - from.y) * to.height / from.height,
-            width: self.width * to.width / from.width,
-            height: self.height * to.height / from.height,
-        }
-    }
-
     fn overlap(self, other: Self) -> i64 {
         let shared = |a: i32, a_size: i32, b: i32, b_size: i32| {
             i64::from(((a + a_size).min(b + b_size) - a.max(b)).max(0))
         };
         shared(self.x, self.width, other.x, other.width)
             * shared(self.y, self.height, other.y, other.height)
-    }
-}
-
-/// Where a window goes, given the usable part of each display.
-fn destination(window: Area, displays: &[Area], to: Move) -> Option<Area> {
-    let on = (0..displays.len()).max_by_key(|&i| displays[i].overlap(window))?;
-    match to {
-        Move::To(part) => Some(displays[on].part(part)),
-        Move::NextDisplay => {
-            let next = displays[(on + 1) % displays.len()];
-            Some(window.carried(displays[on], next))
-        }
-        Move::Maximize(_) | Move::Minimize => None,
     }
 }
 
@@ -608,32 +576,5 @@ mod tests {
         clipboard.put_back(&before).unwrap();
         let after = clipboard.keep().unwrap();
         assert!(before.iter().all(|form| after.contains(form)));
-    }
-
-    #[test]
-    fn places_windows() {
-        let area = |x, y, width, height| Area {
-            x,
-            y,
-            width,
-            height,
-        };
-        let displays = [area(0, 0, 1921, 1040), area(1921, 0, 1000, 520)];
-        let window = area(100, 104, 960, 520);
-        let to = |to| destination(window, &displays, to);
-        let left = to(Move::To([0, 0, 1, 2])).unwrap();
-        let right = to(Move::To([1, 0, 1, 2])).unwrap();
-        assert_eq!(left, area(0, 0, 960, 1040));
-        assert_eq!(right, area(960, 0, 961, 1040), "no gap between halves");
-        assert_eq!(
-            to(Move::NextDisplay),
-            Some(area(1921 + 52, 52, 499, 260)),
-            "as large a part of the smaller display"
-        );
-        let there = area(2000, 0, 100, 100);
-        let back = destination(there, &displays, Move::NextDisplay).unwrap();
-        assert!(back.x < 1921);
-        assert_eq!(to(Move::Maximize(Turn::Flip)), None);
-        assert_eq!(destination(window, &[], Move::NextDisplay), None);
     }
 }

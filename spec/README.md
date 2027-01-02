@@ -99,15 +99,17 @@ The status table below is the source of truth for what is done.
 | 69  | The brightness of a display                                                   | Done. See [profiles.md](profiles.md#the-brightness-of-a-display). Not tried with a real display.                                                                                                                             |
 | 70  | Live lights that are easy to find, and show at once the first time            | Done. See [plugins.md](plugins.md#the-first-time). Not tried with a real keyboard.                                                                                                                                           |
 | 71  | One screen light instead of two                                               | Done. See [screen-colour.md](screen-colour.md#two-that-became-one). Not tried with a real keyboard.                                                                                                                          |
+| 72  | Windows in thirds, and the right size on a display of another scale           | Done. See [profiles.md](profiles.md#moving-a-window). Not tried on real displays.                                                                                                                                            |
+| 73  | Settings that begin with the app                                              | Done. See [configurator.md](configurator.md#settings).                                                                                                                                                                       |
 
 ### Verified so far
 
 All of this runs in Docker and on CI:
 
-- 871 UI unit and component tests, at about 95% statement coverage;
-- 40 Playwright end-to-end tests;
+- 876 UI unit and component tests, at about 95% statement coverage;
+- 42 Playwright end-to-end tests;
 - a standalone C test for the optional firmware extension;
-- 498 Rust unit tests;
+- 510 Rust unit tests;
 - clippy with warnings as errors for Linux and Windows;
 - Linux deb and rpm packages build.
 

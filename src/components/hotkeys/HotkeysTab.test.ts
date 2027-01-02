@@ -464,8 +464,11 @@ describe('HotkeysTab', () => {
     const kinds = within(second!.getByLabelText('Action value')).getAllByRole('option');
     expect(kinds.map(({ textContent }) => textContent)).not.toContain('Mute, or not');
     await fireEvent.change(action, { target: { value: 'window' } });
-    const places = within(second!.getByLabelText('Action value')).getAllByRole('option');
-    expect(places.map(({ textContent }) => textContent)).not.toContain('Maximise, or back');
+    const places = within(second!.getByLabelText('Action value'));
+    const offered = places.getAllByRole('option').map(({ textContent }) => textContent);
+    expect(offered).not.toContain('Maximise, or back');
+    const thirds = within(places.getByRole('group', { name: 'Thirds' }));
+    expect(thirds.getByRole('option', { name: 'Middle third' })).toBeInTheDocument();
     await fireEvent.change(action, { target: { value: 'toggle' } });
     const ways = within(second!.getByLabelText('Which way')).getAllByRole('option');
     expect(ways.map(({ textContent }) => textContent)).toEqual(['On', 'Off']);

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import LabelsToggle from '../common/LabelsToggle.svelte';
   import Toggle from '../common/Toggle.svelte';
   import type { Task } from './task.svelte';
   import type { AppStore } from '$lib/state/app.svelte';
@@ -21,7 +22,8 @@
     </p>
   </div>
   <Toggle label="Start at login" on={app.startsAtLogin} onturn={app.startAtLogin} />
-  <div class="legends">
+  <div class="option"><LabelsToggle {app} /></div>
+  <div class="option">
     {#if app.legends.layout}
       <Toggle
         label="Draw the keys with your computer's layout"
@@ -47,11 +49,11 @@
     margin-top: 0.9rem;
   }
 
-  .legends {
+  .option {
     margin-top: 0.6rem;
   }
 
-  .legends p {
+  .option p {
     margin: 0.2rem 0 0;
     font-size: 0.85rem;
   }

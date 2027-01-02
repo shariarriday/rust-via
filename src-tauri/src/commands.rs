@@ -13,7 +13,7 @@ use serde_json::Value;
 use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_autostart::ManagerExt;
 
-use crate::actions::{Act, Switch, Turn};
+use crate::actions::{Act, Move, Switch, Turn};
 use crate::background::{Background, Status};
 use crate::check::{Checks, Line};
 use crate::device::{Connection, DeviceInfo, Model, Refusal, keymap};
@@ -603,6 +603,8 @@ pub fn came_of(app: &AppHandle, act: &Act) -> anyhow::Result<Option<Now>> {
             plugin.map(|plugin| Now::Plugin(plugin.manifest.name, plugin.enabled))
         }
         Act::OnTop(_) => platform::kept_on_top().map(Now::OnTop),
+        // Which one is next nobody can tell beforehand.
+        Act::Window(Move::Cycle(_)) => platform::placed().map(Now::Placed),
         Act::Scene(_) => Some(Now::Scene(lock(&engine()).scene().map(str::to_owned))),
         Act::Profile(_) => Some(Now::Profile(lock(&engine()).pinned().map(str::to_owned))),
         Act::Language(_) => layout_in_use()?,

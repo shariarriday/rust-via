@@ -13,7 +13,7 @@ use anyhow::Result;
 use serde::Serialize;
 
 use crate::actions::Act;
-use crate::platform::{Loudness, Shine};
+use crate::platform::{Loudness, Placed, Shine};
 use crate::{lock, store};
 
 /// Long enough for a few words.
@@ -48,6 +48,8 @@ pub enum Now {
     Awake(bool),
     /// The window in front stays above the others.
     OnTop(bool),
+    /// Which of several places a window has now.
+    Placed(Placed),
     /// A plugin, by its name.
     Plugin(String, bool),
     Scene(Option<String>),
@@ -80,6 +82,7 @@ impl fmt::Display for Now {
             Self::Awake(false) => write!(f, "May go to sleep again"),
             Self::OnTop(true) => write!(f, "Stays on top"),
             Self::OnTop(false) => write!(f, "No longer on top"),
+            Self::Placed(now) => write!(f, "{now}"),
             Self::Plugin(name, on) => write!(f, "Live lights: {name} {}", word(on)),
             Self::Scene(Some(name)) => write!(f, "Scene: {name}"),
             Self::Scene(None) => write!(f, "No scene"),
@@ -219,7 +222,7 @@ mod tests {
     use std::fs;
 
     use super::*;
-    use crate::actions::Volume;
+    use crate::actions::{Share, Side, Volume};
 
     /// Labels in a file of their own, and what they put on the screen.
     fn labels(name: &str, takes_focus: bool) -> (Arc<Labels>, Receiver<Option<Label>>) {
@@ -256,6 +259,10 @@ mod tests {
             let (display, percent) = (display.map(str::to_owned), 40);
             Now::Brightness(Shine { display, percent })
         };
+        let placed = |fits| {
+            let (side, share) = (Side::Right, Share::TwoThirds);
+            Now::Placed(Placed { side, share, fits })
+        };
         for (now, words) in [
             (bright(None), "Brightness 40%"),
             (bright(Some("LG HDR 4K")), "LG HDR 4K: brightness 40%"),
@@ -270,6 +277,11 @@ mod tests {
             (Now::Awake(true), "Staying awake"),
             (Now::OnTop(true), "Stays on top"),
             (Now::OnTop(false), "No longer on top"),
+            (placed(true), "Right two thirds"),
+            (
+                placed(false),
+                "Right two thirds, as far as this window allows",
+            ),
             (Now::Plugin("Volume".into(), true), "Live lights: Volume on"),
             (Now::Scene(Some("Film night".into())), "Scene: Film night"),
             (Now::Profile(Some("Work".into())), "Profile: Work"),

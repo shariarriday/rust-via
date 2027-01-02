@@ -22,8 +22,8 @@
     );
 </script>
 
-<section class="card" aria-label="Restore points">
-  <h2>Restore points</h2>
+<section aria-label="Restore points">
+  <h3>Restore points</h3>
   <p class="muted">
     Copies of your setup, to go back to after a mistake. One is kept before every reset and restore,
     and once a day when something changed. The last 20 stay on this computer, with your text
@@ -58,10 +58,18 @@
 </section>
 
 <style>
+  section {
+    margin-top: 1.4rem;
+  }
+
+  h3 {
+    margin: 0 0 0.3rem;
+  }
+
   ul {
     display: grid;
     gap: 0.4rem;
-    max-height: 22rem;
+    max-height: 11rem;
     margin: 0;
     padding: 0;
     overflow-y: auto;

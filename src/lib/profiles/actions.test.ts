@@ -4,6 +4,7 @@ import {
   choicesOf,
   describeBinding,
   firstValue,
+  inGroups,
   keyInWords,
   MACRO_ACTIONS,
   RULE_ACTIONS,
@@ -88,6 +89,8 @@ describe('hotkey actions', () => {
     expect(values('window')).toContain('maximize on');
     expect(values('window')).not.toContain('on-top');
     expect(values('window')).toContain('on-top off');
+    expect(values('window')).not.toContain('left-cycle');
+    expect(values('window')).toContain('left-two-thirds');
     const profiles = [{ ...newProfile('Games') }];
     expect(firstValue('profile', { ...to, profiles }, true)).toBe('Games on');
     expect(turns('scene', 'Film night')).toBe(true);
@@ -96,6 +99,19 @@ describe('hotkey actions', () => {
       false,
       false,
     ]);
+  });
+
+  it('lists places for a window in groups, and everything else in none', () => {
+    const names = (explicit: boolean) =>
+      inGroups(choicesOf('window', to, explicit)!).map(([name]) => name);
+    const several = 'One key for several, press by press';
+    const all = ['Halves and quarters', 'Thirds', several, 'The whole window', 'On top'];
+    expect(names(false)).toEqual(all);
+    expect(names(true)).toEqual(all.filter((name) => name !== several));
+    const listed = inGroups(choicesOf('window', to)!).flatMap(([, some]) => some);
+    expect(listed).toEqual(choicesOf('window', to));
+    const toggles = choicesOf('toggle', to)!;
+    expect(inGroups(toggles)).toEqual([['', toggles]]);
   });
 
   it('tells names from the way to turn them', () => {
@@ -141,6 +157,9 @@ describe('hotkey actions', () => {
     ['language', 'next', 'Next keyboard layout'],
     ['language', 'German', 'Keyboard layout German'],
     ['window', 'left', 'Left half'],
+    ['window', 'middle-third', 'Middle third'],
+    ['window', 'right-cycle', 'Right: half, third, two thirds'],
+    ['window', 'middle', 'Middle, at its own size'],
     ['window', 'maximize on', 'Maximise'],
     ['window', 'on-top', 'Keep on top, or not'],
     ['window', 'on-top off', 'No longer on top'],

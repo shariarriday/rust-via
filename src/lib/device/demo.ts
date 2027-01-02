@@ -70,6 +70,5 @@ export function createDemoKeyboard(definition: KeyboardDefinition = NUT65_DEFINI
       [BAR_COMMAND.join(',')]: encodeBar({ mode: 0, brightness: 4, music: false }),
     },
     allowEepromReset: true,
-    responseDelayMs: 1,
   });
 }

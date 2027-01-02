@@ -36,8 +36,6 @@ export interface SimulatedKeyboardOptions {
   readonly leds?: readonly Rgb[];
   /** Whether `id_eeprom_reset` is enabled (`VIA_EEPROM_ALLOW_RESET`). */
   readonly allowEepromReset?: boolean;
-  /** Delay before each response, to mimic USB latency. */
-  readonly responseDelayMs?: number;
 }
 
 /**
@@ -159,10 +157,9 @@ export class SimulatedKeyboard implements RawHidDevice {
     const request = Uint8Array.from(data);
     this.receivedReports.push(request);
     const response = this.handle(request);
-    const deliver = () => this.listeners.forEach((listener) => listener(response.slice()));
-    const delay = this.options.responseDelayMs ?? 0;
-    if (delay > 0) setTimeout(deliver, delay);
-    else queueMicrotask(deliver);
+    // Without a timer: a test that searches the page over and over would let only one go off after
+    // each search, and connecting takes many answers.
+    queueMicrotask(() => this.listeners.forEach((listener) => listener(response.slice())));
   }
 
   private handle(request: Uint8Array): Uint8Array {

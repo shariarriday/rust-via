@@ -34,6 +34,8 @@ describe('looksReset', () => {
     expect(looksReset(mine, keyboard([9, 9, 9, 9, 5, 6]), before)).toBe(false);
     // A reset leaves no macros.
     expect(looksReset(mine, keyboard(FIRMWARE, MACRO), before)).toBe(false);
+    // It also ends whatever was being written, so nobody has to wonder.
+    expect(looksReset(mine, { ...reset, macros: null }, before)).toBe(false);
     // Two keys may as well have been changed by hand.
     expect(looksReset(keyboard([9, 9, 3, 4, 5, 6]), reset, before)).toBe(false);
     expect(looksReset(reset, reset, before)).toBe(false);

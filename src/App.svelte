@@ -11,6 +11,7 @@
   import { BUILTIN_DEFINITIONS } from '$lib/definition/builtin';
   import { DefinitionRegistry } from '$lib/definition/registry';
   import {
+    isSameKeyboard,
     tauriNative,
     type KeyboardRefusal,
     type Native,
@@ -47,6 +48,7 @@
     registry,
     notify: toasts.push,
     legends: legends.shown,
+    storage: browserStorage(),
   });
   // Lives as long as the app, so that edits can be undone after switching tabs.
   const profiles = untrack(() => native && new ProfilesStore(native, toasts.push));
@@ -127,7 +129,7 @@
   async function onKeyboard(info: NativeKeyboardInfo | null) {
     const before = plugged;
     plugged = info;
-    if (info?.path === before?.path) return;
+    if (isSameKeyboard(info, before)) return;
     if (before) await controller.handleDeviceRemoved(before, { replaced: info !== null });
     if (info && !controller.isDemo) connect(info);
   }

@@ -1,8 +1,7 @@
-<script lang="ts" generics="T extends Entry">
+<script lang="ts" generics="T extends object">
   import type { Snippet } from 'svelte';
   import Icon from '../common/Icon.svelte';
   import type { Folds } from '$lib/state/folds.svelte';
-  import type { Entry } from '$lib/state/matters.svelte';
   import type { Matter } from '$lib/profiles/model';
 
   // An entry of a list, as one line that unfolds the form for it. The list around it has to
@@ -12,7 +11,9 @@
     folds: Folds<T>;
     /** Names it for screen readers, such as `hotkey F1`. */
     name: string;
-    matter: Matter | null;
+    matter: Pick<Matter, 'unfinished' | 'text'> | null;
+    /** What to say of one that is wrong. */
+    wrong?: string;
     /** Something else to know about it. */
     note?: string | null;
     /** Whether it is in use; leave it out for what cannot be turned off. */
@@ -26,6 +27,7 @@
     folds,
     name,
     matter,
+    wrong = 'Not active',
     note = null,
     enabled = $bindable(),
     line,
@@ -35,7 +37,7 @@
   const open = $derived(folds.isOpen(entry));
   const tabindex = $derived(folds.stop === entry ? 0 : -1);
   const lacks = $derived(
-    matter && `${matter.unfinished ? 'Not finished' : 'Not active'}: ${matter.text}.`,
+    matter && `${matter.unfinished ? 'Not finished' : wrong}: ${matter.text}.`,
   );
   const about = $derived([lacks, note].filter(Boolean).join(' '));
   const isWrong = $derived(matter !== null && !matter.unfinished);

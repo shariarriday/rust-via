@@ -58,6 +58,8 @@ export class SimulatedKeyboard implements RawHidDevice {
   /** Channels saved with `id_custom_save`. */
   readonly savedChannels: number[] = [];
   layoutOptions = 0;
+  /** How many bytes of the macro memory were written: as in QMK, only those that change. */
+  macroWear = 0;
 
   private isOpen = false;
   private keymapBytes: Uint8Array;
@@ -206,9 +208,9 @@ export class SimulatedKeyboard implements RawHidDevice {
       case Command.MacroGetBuffer:
         return this.readBuffer(res, this.macroBuffer);
       case Command.MacroSetBuffer:
-        return this.writeBuffer(res, this.macroBuffer);
+        return this.wear(() => this.writeBuffer(res, this.macroBuffer));
       case Command.MacroReset:
-        this.macroBuffer.fill(0);
+        this.wear(() => this.macroBuffer.fill(0));
         return res;
       case Command.CustomGetValue:
       case Command.CustomSetValue:
@@ -222,6 +224,13 @@ export class SimulatedKeyboard implements RawHidDevice {
       default:
         return this.unhandled(res);
     }
+  }
+
+  private wear<T>(write: () => T): T {
+    const before = this.macroBuffer.slice();
+    const result = write();
+    this.macroWear += before.filter((byte, i) => byte !== this.macroBuffer[i]).length;
+    return result;
   }
 
   private unhandled(res: Uint8Array): Uint8Array {

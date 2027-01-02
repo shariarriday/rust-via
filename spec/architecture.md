@@ -249,7 +249,7 @@ The UI reaches the core through Tauri commands (`src/lib/native/index.ts`):
 | `keyboard`, `keyboards`                                     | The keyboard in use (`path`, `vendorId`, `productId`, `name`) or `null`; all plugged in                                                                        |
 | `choose_keyboard`                                           | Uses another plugged-in model, and remembers it                                                                                                                |
 | `refused_keyboard`                                          | Why no keyboard is in use, if one was found that cannot be opened; else `null`                                                                                 |
-| `via_request`                                               | Sends one 32-byte VIA report and returns the 32-byte reply                                                                                                     |
+| `via_request`                                               | Sends one 32-byte VIA report to the keyboard it names and returns the 32-byte reply                                                                            |
 | `get_profiles`, `save_profiles`                             | The profiles settings (`Config`). Saving sets aside what cannot work and returns its places; with `finished` it fails with the reason when that is new         |
 | `check_profiles`                                            | What is [not active](profiles.md#unfinished-entries) in settings being edited, with the reasons (`list`, `profile`, `at`, `unfinished`, `text`). Saves nothing |
 | `profiles_status`, `pause_profiles`                         | The current `Status`; pauses or resumes profiles and plugins, also in the tray                                                                                 |
@@ -334,9 +334,9 @@ app's own resources and IPC.
   [next start](#the-users-own-lighting).
 - **Edits on their way:** hotkeys and profiles [save themselves](profiles.md#saving-and-undoing), but what is being typed
   is not saved yet, and only the UI knows of it: it tells the core whenever that changes, and the tray's _Quit_ then
-  brings the window to the front, which saves and quits. It asks first only for what it could not save, and for keyboard
-  macros that were edited and not saved. If the window hangs and does not say that it has heard, choosing _Quit_
-  once more quits. `SIGTERM` and `SIGHUP` have the window save in the same way, but wait for a second at most, whatever
+  brings the window to the front, which saves and quits. The same goes for
+  [keyboard macros](configurator.md#keyboard-macros). It asks first only for what it could not save. If the window
+  hangs and does not say that it has heard, choosing _Quit_ once more quits. `SIGTERM` and `SIGHUP` have the window save in the same way, but wait for a second at most, whatever
   it asks.
 - **`--usage` and `--signal`:** the helpers of the [usage monitor](usage-monitor.md) and of
   [signals](plugins.md#signals) leave word in `~/.rust-via` and exit before Tauri starts, so they never
@@ -349,7 +349,8 @@ The UI is layered so everything above the device can run against a simulated key
 ```text
 components/          tabs and widgets
 lib/state            KeyboardController, LiveLighting, ProfilesStore, PluginsStore, RestorePointsStore,
-        LegendsStore, AppStore, InstalledApps, HotkeyTrial, Matters, Edits, Naming, Folds, toasts, confirmations
+        LegendsStore, AppStore, InstalledApps, HotkeyTrial, MacroMemory, Matters, Edits,
+        Naming, Folds, toasts, confirmations
 lib/backup           backup files: what they hold, collecting it, and what restoring one would do
 lib/lighting         what each LED shows: QMK's effects, the preview, the light bar
 lib/device           KeyboardModel: what is special about a model; SimulatedKeyboard
@@ -384,7 +385,8 @@ RawHidDevice         NativeKeyboard (via the core) | SimulatedKeyboard (demo, te
   implements them all;
   `DemoPlugins` stands in for plugins in the demo, and `FakeNative` for everything in tests.
 - The profiles store lives as long as the app, so its steps to undo survive switching tabs. `Edits` holds them, and
-  those of the keymap; `occasions` is the one place that decides [when edits are saved](profiles.md#saving-and-undoing).
+  those of the keymap with its keyboard macros; `occasions` is the one place that decides
+  [when edits are saved](profiles.md#saving-and-undoing).
 - `Matters` holds what the core says about entries while they are edited, by the entry and not by its place, so
   that it stays with one that moves. `Folds` knows which entries of a list are unfolded and where its Tab stop is.
 - While profiles rest, the app reads the lighting values again, so the Lighting tab shows the

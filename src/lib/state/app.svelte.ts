@@ -15,7 +15,7 @@ interface Deps {
   readonly native: AppBackend;
   readonly profiles: Pick<ProfilesStore, 'dirty' | 'done' | 'problem'>;
   readonly legends: LegendsStore;
-  readonly controller: Pick<KeyboardController, 'flushPendingWrites' | 'macroDraft'>;
+  readonly controller: Pick<KeyboardController, 'flushPendingWrites' | 'macroMemory'>;
   readonly toasts: ToastStore;
   readonly confirm: ConfirmStore;
   readonly storage: Storage | null;
@@ -83,7 +83,7 @@ export class AppStore {
     // question stays, and has the focus when the window is back.
     const field = document.activeElement;
     if (field instanceof HTMLElement && !field.closest('dialog')) field.blur();
-    void this.deps.profiles.done();
+    void this.settle();
   }
 
   zoom(key: ZoomKey): void {
@@ -131,24 +131,30 @@ export class AppStore {
 
   /** Whether `quit` has something to do first. */
   get unsaved(): boolean {
-    return this.deps.profiles.dirty || this.deps.controller.macroDraft !== null;
+    return this.deps.profiles.dirty || this.deps.controller.macroMemory.unsaved;
   }
 
-  /** What quitting would lose, as it does not save itself or could not be saved. */
+  /** What was typed is meant. Resolves once it is saved, or cannot be. */
+  private async settle(): Promise<void> {
+    const { profiles, controller } = this.deps;
+    await Promise.all([profiles.done(), controller.macroMemory.done()]);
+  }
+
+  /** What quitting would lose, as it could not be saved. */
   private get losses(): string[] {
     const { profiles, controller } = this.deps;
     return [
       ...(profiles.problem
         ? [`Your last changes to hotkeys and profiles could not be saved: ${profiles.problem}`]
         : []),
-      ...(controller.macroDraft ? ['The Keyboard macros tab has changes you did not save.'] : []),
+      ...(controller.macroMemory.loss ? [controller.macroMemory.loss] : []),
     ];
   }
 
   /** Saves what can be saved and quits, but asks first when that would lose edits. */
   async quit(): Promise<void> {
-    const { native, controller, confirm, profiles } = this.deps;
-    await profiles.done();
+    const { native, controller, confirm } = this.deps;
+    await this.settle();
     const { losses } = this;
     const sure =
       !losses.length ||
@@ -159,7 +165,7 @@ export class AppStore {
         danger: true,
       }));
     if (!sure) return;
-    // Lighting may still be on its way to the keyboard.
+    // Something may still be on its way to the keyboard.
     await controller.flushPendingWrites().catch(() => undefined);
     await this.attempt('Could not quit', () => native.quit());
   }

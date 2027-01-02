@@ -46,6 +46,8 @@ const SETTLING: Duration = Duration::from_secs(5);
 
 pub type Report = [u8; REPORT_SIZE];
 
+pub const NO_KEYBOARD: &str = "no keyboard is connected";
+
 /// A VIA keyboard that is plugged in.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -179,6 +181,15 @@ impl DeviceInfo {
             product_id: self.product_id,
         }
     }
+
+    /// The UI learns a moment later than the core that another keyboard is in use. What it
+    /// writes until then must not end up in that one, which may have been given the same path.
+    pub fn expect(&self, path: &str, model: Model) -> Result<()> {
+        if self.path != path || self.model() != model {
+            bail!("another keyboard is in use now");
+        }
+        Ok(())
+    }
 }
 
 /// Why no keyboard is in use, although there may be one.
@@ -291,7 +302,7 @@ impl Connection {
 impl Via for Connection {
     fn request(&self, command: &[u8]) -> Result<Report> {
         self.with(|via, _, _| via.request(command))?
-            .ok_or_else(|| anyhow!("no keyboard is connected"))
+            .ok_or_else(|| anyhow!(NO_KEYBOARD))
     }
 }
 
@@ -622,6 +633,17 @@ mod tests {
             name: String::new(),
             serial: None,
         }
+    }
+
+    #[test]
+    fn keeps_what_is_meant_for_another_keyboard_from_this_one() {
+        let (one, other) = (keyboard(1), keyboard(2));
+        assert!(one.expect("1", one.model()).is_ok());
+        assert!(other.expect("1", one.model()).is_err());
+        // Linux has given it the path of the one that was unplugged.
+        let path = one.path.clone();
+        let there_now = DeviceInfo { path, ..other };
+        assert!(there_now.expect("1", one.model()).is_err());
     }
 
     #[test]

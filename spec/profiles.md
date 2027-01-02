@@ -1387,8 +1387,8 @@ There is no button to save hotkeys, automations, macros, text shortcuts and prof
   closed and when the app quits. An entry is what a line unfolds, or a field by itself, such as the name of a profile.
   A click beside the fields of an entry does not leave it. A switch, a choice from a list, a button and a slider that
   is let go are complete in themselves and saved at once, unless something is typed in the same entry: then both are,
-  when it is left. `src/lib/state/occasions.ts` decides that for both tabs, `App.svelte` and `AppStore` add the window
-  and quitting, and nothing else does.
+  when it is left. `src/lib/state/occasions.ts` decides that for both tabs and for keyboard macros, `App.svelte` and
+  `AppStore` add the window and quitting, and nothing else does.
 - **What starts by itself waits** while another window is in front (`ProfilesStore.lookAway`). People go there to try a
   hotkey, so one that is being typed is saved then, and so is a profile: it takes a key to run anything of it. But
   they also go there to copy the rest of a command, and "When Chrome comes to the front, run `del C:\tem`" would
@@ -1399,7 +1399,7 @@ There is no button to save hotkeys, automations, macros, text shortcuts and prof
   lighting scene, waits its turn, too.
 - **When a save fails,** a message says why on any tab, once for the same reason, and the line below for as long as it is
   so. It is tried again the next time there is something to save or the user leaves a field. Only then does quitting ask
-  first, and for [keyboard macros](configurator.md#keyboard-macros), which have buttons of their own.
+  first. [Keyboard macros](configurator.md#keyboard-macros) save themselves in the same way, each keyboard by itself.
 - **At logout** on Linux, the window saves what is being typed, as when quitting, and gets a second for that.
   Windows ends the app without that, and what is being typed is lost.
 - **The line below** (`SavedLine.svelte`) says _Saved_, that it will be when the entry is left, or why it could not be. It

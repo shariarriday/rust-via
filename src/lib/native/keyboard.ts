@@ -1,5 +1,5 @@
 import type { RawHidDevice } from '$lib/hid/types';
-import type { Native, NativeKeyboardInfo } from './index';
+import { isSameKeyboard, type Native, type NativeKeyboardInfo } from './index';
 
 /**
  * A keyboard reached through the desktop app's Rust core. Each report sent is
@@ -31,7 +31,7 @@ export class NativeKeyboard implements RawHidDevice {
   }
 
   async sendReport(data: Uint8Array): Promise<void> {
-    const reply = await this.native.viaRequest(data);
+    const reply = await this.native.viaRequest(data, this.info);
     for (const listener of this.listeners) listener(reply);
   }
 
@@ -41,6 +41,6 @@ export class NativeKeyboard implements RawHidDevice {
   }
 
   matches(other: unknown): boolean {
-    return (other as NativeKeyboardInfo | null)?.path === this.info.path;
+    return isSameKeyboard(other as NativeKeyboardInfo | null, this.info);
   }
 }

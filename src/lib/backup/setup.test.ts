@@ -3,6 +3,7 @@ import { createDemoKeyboard } from '$lib/device/demo';
 import { NativeKeyboard } from '$lib/native/keyboard';
 import { connectedDemo } from '../../test/controller';
 import { FakeNative } from '../../test/fake-native';
+import { nut65Keyboard } from '../../test/fixtures';
 import { collectDesktop } from './desktop';
 import { collectSetup, planRestore, restoreSetup } from './setup';
 
@@ -33,6 +34,18 @@ describe('collectSetup', () => {
     const { layers, macros } = await collectSetup(places);
     expect(layers?.[0]?.[0]).toBe('KC_A');
     expect(macros?.[0]).toBe('Hi');
+  });
+
+  it('leaves out macros that are half written, and then does not promise them', async () => {
+    const { native, controller } = await setup({ keyboard: false });
+    const half = nut65Keyboard({ macroData: [0x61, ...new Array<number>(510).fill(0), 0xff] });
+    await controller.connect(new NativeKeyboard(native, native.plug(half)));
+    const places = { native, controller };
+    const copy = await collectSetup(places);
+    expect(copy.layers).toHaveLength(4);
+    expect('macros' in copy).toBe(false);
+    const { message } = planRestore({ ...copy, desktop: undefined }, 'the copy', places);
+    expect(message).toMatch(/^The keymap and lighting on the keyboard will/);
   });
 
   it("leaves out lighting that is not the keyboard's own", async () => {

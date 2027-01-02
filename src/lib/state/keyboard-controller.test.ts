@@ -229,17 +229,22 @@ describe('KeyboardController', () => {
     );
   });
 
-  it('saves and clears macros', async () => {
+  it('puts macros in the place of all there are', async () => {
     const { controller } = setup();
     const device = nut65Keyboard();
     await controller.connect(device);
     await controller.saveMacros([[{ type: 'text', text: 'abc' }]]);
     expect(controller.macros).toHaveLength(16);
     expect(controller.macros[0]).toEqual([{ type: 'text', text: 'abc' }]);
-    expect(controller.macroSize([[{ type: 'text', text: 'abc' }]])).toBe(4);
-    await controller.resetMacros();
+    await controller.saveMacros([]);
     expect(controller.macros.every((macro) => macro.length === 0)).toBe(true);
     expect(device.macroBytes.every((byte) => byte === 0)).toBe(true);
+    controller.undo();
+    await controller.flushPendingWrites();
+    expect(String.fromCharCode(...device.macroBytes.slice(0, 3))).toBe('abc');
+    const long = [{ type: 'text', text: 'x'.repeat(600) } as const];
+    await expect(controller.saveMacros([long])).rejects.toThrow(/only has room for 512/);
+    expect(controller.macros[0]).toEqual([{ type: 'text', text: 'abc' }]);
   });
 
   it('changes layout options', async () => {

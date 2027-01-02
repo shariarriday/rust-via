@@ -3,8 +3,7 @@ import type { KeyboardDefinition } from '$lib/definition/types';
 import { readBar, readLeds, type LightBar } from '$lib/device/light-bar';
 import { modelOf } from '$lib/device/models';
 import { UnsupportedCommandError } from '$lib/hid/errors';
-import { decodeMacroBuffer, encodeMacroBuffer } from '$lib/macros/buffer';
-import { MacroError, type MacroAction } from '$lib/macros/types';
+import type { Bytes } from '$lib/macros/memory';
 import { sleep } from '$lib/utils/async';
 import type { Rgb } from '$lib/utils/color';
 import type { ViaClient } from '$lib/via/client';
@@ -90,31 +89,10 @@ export class KeyboardService {
     return this.client.writeKeymap(merged);
   }
 
-  async readMacros(info: DeviceInfo): Promise<MacroAction[][]> {
-    if (info.macroCount === 0 || info.macroBufferSize === 0) return [];
-    const bytes = await this.client.readMacroBuffer(info.macroBufferSize);
-    return decodeMacroBuffer(bytes, info.macroCount, info.protocolVersion);
-  }
-
-  /** Bytes the macros need in the firmware buffer. */
-  macroSize(macros: readonly (readonly MacroAction[])[]): number {
-    return encodeMacroBuffer(macros, this.client.protocolVersion).length;
-  }
-
-  /** @throws {MacroError} when the keyboard has no room for them. */
-  encodeMacros(macros: readonly (readonly MacroAction[])[], info: DeviceInfo): number[] {
-    const padded = Array.from({ length: info.macroCount }, (_, i) => macros[i] ?? []);
-    const bytes = encodeMacroBuffer(padded, info.protocolVersion);
-    if (bytes.length > info.macroBufferSize) {
-      throw new MacroError(
-        `The macros need ${bytes.length} bytes but the keyboard only has room for ${info.macroBufferSize}.`,
-      );
-    }
-    return bytes;
-  }
-
-  async writeMacros(macros: readonly (readonly MacroAction[])[], info: DeviceInfo): Promise<void> {
-    await this.client.writeMacroBuffer(this.encodeMacros(macros, info), info.macroBufferSize);
+  /** What is in the macro memory; nothing when the keyboard has none. */
+  async readMacroMemory({ macroCount, macroBufferSize }: DeviceInfo): Promise<Bytes> {
+    if (macroCount === 0 || macroBufferSize === 0) return [];
+    return Array.from(await this.client.readMacroBuffer(macroBufferSize));
   }
 
   controls(): MenuControl[] {

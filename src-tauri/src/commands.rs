@@ -70,15 +70,17 @@ pub fn choose_keyboard(app: AppHandle, model: Model) -> Answer<()> {
 
 pub const KEYBOARD_FILE: &str = "keyboard.json";
 
-/// Sends one VIA command for the UI and returns the keyboard's reply.
+/// Sends one VIA command for the UI to the keyboard at `path` and returns its reply.
 #[tauri::command(async)]
 pub fn via_request(
     app: AppHandle,
     connection: State<Arc<Connection>>,
+    path: String,
+    model: Model,
     command: Vec<u8>,
 ) -> Answer<Vec<u8>> {
     let reply = match app.try_state::<Arc<Lights>>() {
-        Some(lights) => lights.request(&connection, &command),
+        Some(lights) => lights.request(&connection, (&path, model), &command),
         None => Err(anyhow!("the app is still starting")),
     };
     // Not there yet while the app starts.

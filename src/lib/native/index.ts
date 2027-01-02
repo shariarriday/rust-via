@@ -32,6 +32,10 @@ export interface NativeKeyboardInfo {
   readonly serial?: string | null;
 }
 
+/** Linux can give the path of one that was unplugged to another one. */
+export const isSameKeyboard = (a: NativeKeyboardInfo | null, b: NativeKeyboardInfo | null) =>
+  a?.path === b?.path && a?.vendorId === b?.vendorId && a?.productId === b?.productId;
+
 /** Why the desktop app uses no keyboard, although one may be plugged in. */
 export interface KeyboardRefusal {
   /** The keyboard that cannot be opened; null when none can even be looked for. */
@@ -56,8 +60,11 @@ export interface KeyboardBackend {
   onKeyboardRefused(listener: (refusal: KeyboardRefusal | null) => void): Promise<() => void>;
   /** Uses this keyboard, now and whenever several are plugged in. */
   chooseKeyboard(info: NativeKeyboardInfo): Promise<void>;
-  /** Sends one VIA command and resolves with the keyboard's 32-byte reply. */
-  viaRequest(command: Uint8Array): Promise<Uint8Array>;
+  /**
+   * Sends one VIA command and resolves with the 32-byte reply. It fails when the keyboard in use
+   * is not that one any more.
+   */
+  viaRequest(command: Uint8Array, to: NativeKeyboardInfo): Promise<Uint8Array>;
 }
 
 /** Runs hotkeys, macros and per-app profiles in the background. */
@@ -132,8 +139,14 @@ export function tauriNative(): Native | null {
     onKeyboardRefused: on<KeyboardRefusal | null>('keyboard-refused'),
     chooseKeyboard: ({ vendorId, productId }) =>
       invoke('choose_keyboard', { model: { vendorId, productId } }),
-    viaRequest: async (command) =>
-      Uint8Array.from(await invoke<number[]>('via_request', { command: Array.from(command) })),
+    viaRequest: async (command, { path, vendorId, productId }) =>
+      Uint8Array.from(
+        await invoke<number[]>('via_request', {
+          path,
+          model: { vendorId, productId },
+          command: Array.from(command),
+        }),
+      ),
     getProfiles: () => invoke('get_profiles'),
     saveProfiles: (config, finished = false) => invoke('save_profiles', { config, finished }),
     checkProfiles: (config) => invoke('check_profiles', { config }),

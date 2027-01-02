@@ -8,7 +8,7 @@ import type { DefinitionRegistry, DefinitionSource } from '$lib/definition/regis
 import { collectControls, type MenuControl } from '$lib/definition/menus';
 import { packLayoutOptions, unpackLayoutOptions } from '$lib/definition/layout-options';
 import { parseDefinition } from '$lib/definition/parse';
-import type { KeyboardDefinition } from '$lib/definition/types';
+import { vendorProductId, type KeyboardDefinition } from '$lib/definition/types';
 import { BAR_COMMAND, encodeBar, type LightBar } from '$lib/device/light-bar';
 import type { KeyboardModel } from '$lib/device/model';
 import { modelOf } from '$lib/device/models';
@@ -18,6 +18,9 @@ import type { RawHidDevice } from '$lib/hid/types';
 import { keycodeNameForCode } from '$lib/keycodes/browser';
 import { KeycodeCodec } from '$lib/keycodes/codec';
 import type { Legends } from '$lib/keycodes/legends';
+import { decodeMacroBuffer } from '$lib/macros/buffer';
+import { Journal } from '$lib/macros/journal';
+import { isCutOff } from '$lib/macros/memory';
 import type { MacroAction } from '$lib/macros/types';
 import { KeyboardService, type DeviceInfo } from '$lib/services/keyboard-service';
 import { debounce, errorMessage, LatestValueQueue, type Debounced } from '$lib/utils/async';
@@ -25,6 +28,7 @@ import type { Rgb } from '$lib/utils/color';
 import { ViaClient } from '$lib/via/client';
 import type { Keymap } from '$lib/via/keymap';
 import { Edits } from './edits.svelte';
+import { MacroMemory, type MacroChange } from './macro-memory.svelte';
 import type { ToastKind } from './toasts.svelte';
 
 export type ConnectionState =
@@ -46,6 +50,8 @@ export interface ControllerDeps {
   readonly saveDelayMs?: number;
   /** What the keys write with the computer's layout, if they are to be drawn so. */
   readonly legends?: () => Legends | null;
+  /** Remembers macros on their way to the keyboard, in case the app ends meanwhile. */
+  readonly storage?: Pick<Storage, 'getItem' | 'setItem'> | null;
 }
 
 /** A key on a layer, and what it should send. */
@@ -54,6 +60,18 @@ export interface KeyChange {
   readonly row: number;
   readonly col: number;
   readonly keycode: number;
+}
+
+/** The keymap and the macros; null for macros that were cut off while they were written. */
+interface Keys {
+  readonly keymap: Keymap;
+  readonly macros: MacroAction[][] | null;
+}
+
+/** What an edit has changed, as it was before. */
+interface Step {
+  readonly keys: readonly KeyChange[];
+  readonly macros: readonly MacroChange[];
 }
 
 /** Where QMK keeps the lighting effect: of the underglow and of the keys. */
@@ -79,16 +97,15 @@ export class KeyboardController {
   info = $state.raw<DeviceInfo | null>(null);
   codec = $state.raw<KeycodeCodec | null>(null);
   keymap = $state<Keymap>([]);
-  macros = $state.raw<MacroAction[][]>([]);
-  /** Macros as they are being edited, if not saved yet. */
-  macroDraft = $state.raw<readonly string[] | null>(null);
   menuValues = $state<Record<string, number[]>>({});
   lightBar = $state.raw<LightBar | null>(null);
   unsupportedMenuIds = $state.raw<readonly string[]>([]);
   layoutOptions = $state.raw<number[]>([]);
 
-  /** Edits of the keymap. */
-  private readonly keyEdits = new Edits<readonly KeyChange[]>();
+  /** Edits of the keymap and of the macros. */
+  private readonly steps = new Edits<Step>();
+  /** The keyboard's macros, and what is being typed for them. */
+  readonly macroMemory: MacroMemory;
 
   private device: RawHidDevice | null = null;
   private channel: CommandChannel | null = null;
@@ -103,7 +120,13 @@ export class KeyboardController {
   /** Whether the firmware can tell what its LEDs show. */
   private showsLeds = false;
 
-  constructor(private readonly deps: ControllerDeps) {}
+  constructor(private readonly deps: ControllerDeps) {
+    this.macroMemory = new MacroMemory(
+      new Journal(deps.storage ?? null),
+      (macros) => this.steps.note({ keys: [], macros }),
+      deps.notify,
+    );
+  }
 
   get ready(): boolean {
     return this.connection.status === 'ready';
@@ -167,6 +190,7 @@ export class KeyboardController {
       this.resetState();
       return;
     }
+    await this.macroMemory.done();
     await this.flushPendingWrites().catch(() => undefined);
     await this.teardown();
     this.resetState();
@@ -176,10 +200,12 @@ export class KeyboardController {
   async handleDeviceRemoved(native: unknown, { replaced = false } = {}): Promise<void> {
     if (!this.device?.matches(native)) return;
     const unsaved = [...this.saves.values()].some((save) => save.pending);
+    const macros = this.macroMemory.close();
     await this.teardown();
     this.resetState();
     if (!replaced) this.deps.notify('info', 'The keyboard was disconnected.');
     if (unsaved) this.deps.notify('error', UNSAVED);
+    if (macros) this.deps.notify('error', macros);
   }
 
   isConnectedTo(native: unknown): boolean {
@@ -195,7 +221,7 @@ export class KeyboardController {
   /** Changes keys in one step, which can be undone. */
   async setKeys(changes: readonly KeyChange[]): Promise<void> {
     const { before, done } = this.writeKeys(changes);
-    if (before.length) this.keyEdits.note(before);
+    if (before.length) this.steps.note({ keys: before, macros: [] });
     await done;
   }
 
@@ -208,24 +234,35 @@ export class KeyboardController {
   }
 
   get canUndo(): boolean {
-    return this.keyEdits.canUndo;
+    return this.steps.canUndo || this.macroMemory.waits;
   }
 
   get canRedo(): boolean {
-    return this.keyEdits.canRedo;
+    return this.steps.canRedo && !this.macroMemory.waits;
   }
 
-  undo = (): Promise<void> => this.travel('undo');
-  redo = (): Promise<void> => this.travel('redo');
+  /** For whoever offers to undo the last step. */
+  onNextStep(passed: () => void): void {
+    this.steps.onNext(passed);
+  }
 
-  private async travel(way: 'undo' | 'redo'): Promise<void> {
-    let written = Promise.resolve();
-    this.keyEdits[way]((changes) => {
-      const { before, done } = this.writeKeys(changes);
-      written = done;
-      return before;
-    });
-    await written;
+  /** Takes back the last step. Returns the macros that it was about. */
+  undo = (): readonly number[] => this.travel('undo');
+  redo = (): readonly number[] => this.travel('redo');
+
+  private travel(way: 'undo' | 'redo'): readonly number[] {
+    void this.macroMemory.done();
+    let found: readonly number[] = [];
+    try {
+      this.steps[way]((step) => {
+        const macros = this.macroMemory.put(step.macros);
+        found = step.macros.map(({ index }) => index);
+        return { keys: this.writeKeys(step.keys).before, macros };
+      });
+    } catch (error) {
+      this.deps.notify('error', `Could not ${way} that: ${errorMessage(error)}`);
+    }
+    return found;
   }
 
   /**
@@ -265,27 +302,23 @@ export class KeyboardController {
   async resetKeymap(): Promise<void> {
     const service = this.requireService();
     await service.client.resetKeymap();
-    this.keyEdits.forget();
+    this.steps.forget();
     this.keymap = await service.readKeymap(this.requireInfo().layerCount);
   }
 
   // ---- macros ---------------------------------------------------------------
 
-  /** Encoded size of macros, to show buffer usage before saving. */
-  macroSize(macros: readonly (readonly MacroAction[])[]): number {
-    return this.requireService().macroSize(macros);
+  /** What the macros of the keyboard do. Edits are in here once they are on their way to it. */
+  get macros(): MacroAction[][] {
+    return this.macroMemory.all;
   }
 
-  async saveMacros(macros: MacroAction[][]): Promise<void> {
-    const service = this.requireService();
-    const info = this.requireInfo();
-    await service.writeMacros(macros, info);
-    this.macros = Array.from({ length: info.macroCount }, (_, i) => macros[i] ?? []);
-  }
-
-  async resetMacros(): Promise<void> {
-    await this.requireService().client.resetMacros();
-    this.macros = Array.from({ length: this.requireInfo().macroCount }, () => []);
+  /**
+   * Puts macros in the place of all there are, in one step, which can be undone.
+   * @throws when the keyboard does not take them.
+   */
+  saveMacros(macros: MacroAction[][]): Promise<void> {
+    return this.macroMemory.replace(macros, true);
   }
 
   // ---- custom menus / lighting ---------------------------------------------
@@ -394,10 +427,13 @@ export class KeyboardController {
     return this.requireService().client.getUptime();
   }
 
-  /** Waits for queued lighting writes and saves. */
+  /** Waits for everything on its way to the keyboard. What is being typed is not. */
   async flushPendingWrites(): Promise<void> {
-    await this.allSent();
-    await Promise.all([...this.saves.values()].map((save) => save.flush()));
+    const lighting = async () => {
+      await this.allSent();
+      await Promise.all([...this.saves.values()].map((save) => save.flush()));
+    };
+    await Promise.all([lighting(), this.macroMemory.idle()]);
   }
 
   private async allSent(): Promise<void> {
@@ -426,7 +462,9 @@ export class KeyboardController {
   /** Factory reset of everything VIA stores (only if the firmware allows it). */
   async resetEeprom(): Promise<void> {
     const service = this.requireService();
+    await this.macroMemory.idle();
     await service.client.resetEeprom();
+    this.macroMemory.drop();
     await this.loadOrLetGo(service.definition, this.definitionSource ?? 'builtin');
   }
 
@@ -457,11 +495,15 @@ export class KeyboardController {
    * What is on the keyboard now. Another program may have changed it, which the UI shows
    * only after connecting again: replacing it here could undo unsaved edits.
    */
-  async readKeys(): Promise<{ keymap: Keymap; macros: MacroAction[][] }> {
+  async readKeys(): Promise<Keys> {
     const service = this.requireService();
     const info = this.requireInfo();
+    await this.macroMemory.idle();
     const keymap = await service.readKeymap(info.layerCount);
-    const macros = await service.readMacros(info);
+    const memory = await service.readMacroMemory(info);
+    const macros = isCutOff(memory)
+      ? null
+      : decodeMacroBuffer(memory, info.macroCount, info.protocolVersion);
     if (this.service !== service) throw new Error('The keyboard was replaced meanwhile.');
     return { keymap, macros };
   }
@@ -481,8 +523,9 @@ export class KeyboardController {
     });
   }
 
-  private get keys() {
-    return { keymap: $state.snapshot(this.keymap), macros: this.macros };
+  private get keys(): Keys {
+    const macros = this.macroMemory.isSure ? this.macros : null;
+    return { keymap: $state.snapshot(this.keymap), macros };
   }
 
   /** @throws {BackupError} when the backup does not fit this keyboard. */
@@ -495,7 +538,7 @@ export class KeyboardController {
       macroCount: info.macroCount,
     });
     const { macros } = backup.contents;
-    if (macros && info.macroCount > 0) this.requireService().encodeMacros(macros, info);
+    if (macros) this.macroMemory.check(macros);
     return backup;
   }
 
@@ -506,11 +549,11 @@ export class KeyboardController {
     const definition = this.requireDefinition();
     const { contents, warnings } = this.readBackup(json);
 
-    this.keyEdits.forget();
+    this.steps.forget();
     await service.writeLayers(contents.layers, $state.snapshot(this.keymap));
     this.keymap = await service.readKeymap(info.layerCount);
 
-    if (contents.macros && info.macroCount > 0) await this.saveMacros(contents.macros);
+    if (contents.macros) await this.macroMemory.replace(contents.macros, false);
 
     const controls = collectControls(definition.menus);
     const values = Object.entries(contents.customValues).flatMap(([id, bytes]) => {
@@ -552,7 +595,17 @@ export class KeyboardController {
     const service = new KeyboardService(client, definition);
     const info = await service.readInfo();
     const keymap = await service.readKeymap(info.layerCount);
-    const macros = await service.readMacros(info);
+    const codec = new KeycodeCodec({
+      protocolVersion: info.protocolVersion,
+      customKeycodes: definition.customKeycodes,
+      layerCount: info.layerCount,
+      macroCount: info.macroCount,
+      lighting: definition.keycodeGroups.includes('qmk_lighting'),
+      keyboardName: definition.name,
+      legends: this.deps.legends,
+    });
+    const keyboard = vendorProductId(definition.vendorId, definition.productId);
+    await this.macroMemory.open({ keyboard, service, info, codec, isDemo: this.isDemo });
     const menu = await service.readMenuValues();
     const leds = menu.lightBar && (await service.readLeds());
 
@@ -563,19 +616,9 @@ export class KeyboardController {
     this.definition = definition;
     this.definitionSource = source;
     this.info = info;
-    this.codec = new KeycodeCodec({
-      protocolVersion: info.protocolVersion,
-      customKeycodes: definition.customKeycodes,
-      layerCount: info.layerCount,
-      macroCount: info.macroCount,
-      lighting: definition.keycodeGroups.includes('qmk_lighting'),
-      keyboardName: definition.name,
-      legends: this.deps.legends,
-    });
+    this.codec = codec;
     this.keymap = keymap;
-    this.keyEdits.forget();
-    this.macros = macros;
-    this.macroDraft = null;
+    this.steps.forget();
     this.menuValues = menu.values;
     this.lightBar = menu.lightBar;
     this.unsupportedMenuIds = menu.unsupported;
@@ -603,6 +646,7 @@ export class KeyboardController {
   }
 
   private async teardown(): Promise<void> {
+    this.macroMemory.close();
     this.dropSaves();
     this.senders.clear();
     this.channel?.dispose();
@@ -622,8 +666,7 @@ export class KeyboardController {
     this.info = null;
     this.codec = null;
     this.keymap = [];
-    this.keyEdits.forget();
-    this.macros = [];
+    this.steps.forget();
     this.menuValues = {};
     this.lightBar = null;
     this.unsupportedMenuIds = [];

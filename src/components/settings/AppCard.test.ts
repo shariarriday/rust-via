@@ -3,9 +3,8 @@ import { describe, expect, it } from 'vitest';
 import App from '../../App.svelte';
 import { createDemoKeyboard } from '$lib/device/demo';
 import { FakeNative } from '../../test/fake-native';
-import { GERMAN } from '../../test/fixtures';
-
-const tabNames = () => screen.getAllByRole('tab').map((tab) => tab.textContent?.trim());
+import { played } from '../../test/cable';
+import { GERMAN, nut65Keyboard } from '../../test/fixtures';
 
 describe('the app itself', () => {
   it('tells once how it starts and quits', async () => {
@@ -100,22 +99,33 @@ describe('the app itself', () => {
     expect(native.profiles.profiles[0]?.name).toBe('Mine');
   });
 
-  it('asks before quitting loses macros of the keyboard', async () => {
+  it('saves a macro of the keyboard that is being typed when it quits, and asks nothing', async () => {
     const native = new FakeNative();
-    native.plug(createDemoKeyboard());
+    const keyboard = nut65Keyboard();
+    native.plug(keyboard);
     render(App, { props: { native } });
-    await fireEvent.click(await screen.findByRole('tab', { name: 'Keyboard macros' }));
-    await fireEvent.input(await screen.findByLabelText('Macro 0 text'), {
-      target: { value: 'Not saved' },
-    });
-    await waitFor(() => expect(tabNames()).toContain('Keyboard macros (unsaved changes)'));
-    expect(native.unsaved).toBe(true);
-    native.quitFromTray();
-    expect(await screen.findByRole('dialog')).toHaveTextContent(
-      'The Keyboard macros tab has changes you did not save. Quitting now loses that.',
+    const type = async (value: string) => {
+      const box = await screen.findByLabelText('What M0 types');
+      await fireEvent.input(box, { target: { value } });
+    };
+    await fireEvent.click(
+      await screen.findByRole('button', { name: 'Keyboard macros', expanded: false }),
     );
-    await fireEvent.click(screen.getByRole('button', { name: 'Quit without saving' }));
+    await fireEvent.click(await screen.findByRole('button', { name: 'New macro' }));
+    await type('{KC_NOPE}');
+    await waitFor(() => expect(native.unsaved).toBe(true));
+    native.quitFromTray();
+    // Unless something would be lost.
+    const question = await screen.findByRole('dialog');
+    expect(question).toHaveTextContent(
+      'The keyboard macro M0 is not saved: Unknown key "KC_NOPE". Quitting now loses that.',
+    );
+    await fireEvent.click(within(question).getByRole('button', { name: 'Cancel' }));
+    await type('Thanks!');
+    native.quitFromTray();
     await waitFor(() => expect(native.running).toBe(false));
+    expect(played(keyboard)).toBe('Thanks!');
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   });
 
   it('quits at once when everything is saved', async () => {

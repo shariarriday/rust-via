@@ -54,12 +54,13 @@ asks _Was your keymap reset?_ and says what the copy has that the keyboard no lo
 - **What would come back** is listed by layer. The macros are only named, as they may hold passwords.
 - **_Put it back_** writes what the user had changed, one key at a time, the macros if there are none now, and the
   layout options. Keys that had the firmware's own keycode are left out where that is known for sure, since new
-  firmware may have another one there. A restore point of the present keeps the way back, and the keys can be
-  undone. The lighting is not touched. Nothing is ever written without the click.
+  firmware may have another one there. A restore point of the present keeps the way back, and the keys and
+  macros can be undone. The lighting is not touched. Nothing is ever written without the click.
 - **Cut off** by a cable, sleep, quitting or an error, it is not over: the app remembers from before the first write
-  that it has begun. The card comes back, says so, and has the keys that are still missing. The macros count as
-  missing if they were being written, whatever is there now: they may be cut short, or still marked as being written,
-  and then the firmware plays none. Restoring by hand from Settings only says that it failed, and has to be done again.
+  that it has begun. The card comes back, says so, and has the keys that are still missing. Macros that were
+  being written [finish by themselves](#keyboard-macros). If the app does not know any more what was being written,
+  or nothing of it is there yet, they count as missing while they are marked so, as the firmware then plays none.
+  Restoring by hand from Settings only says that it failed, and has to be done again.
 - **_Keep it as it is_** ends the question, and that copy is not offered again. Until one of them is clicked, the card
   comes back with the keyboard, and the copy is kept, however many newer ones there are. It goes away when
   everything is back by hand.
@@ -109,8 +110,8 @@ asks _Was your keymap reset?_ and says what the copy has that the keyboard no lo
   - When all twelve are taken the tab says so. One is free again once it is off its key and its hotkey
     is removed in the Hotkeys tab.
   - A key that is tapped, held or double-tapped for different things is changed in the Hotkeys tab.
-- **Undo and redo:** the last 100 changes, with buttons or Ctrl+Z and Ctrl+Y. A reset, a restored backup
-  or another keyboard starts afresh.
+- **Undo and redo:** the last 100 changes of keys and [keyboard macros](#keyboard-macros), with buttons or
+  Ctrl+Z and Ctrl+Y. A reset, a restored backup or another keyboard starts afresh.
 - **Swap:** select a key, choose _Swap_, then click the key it should trade places with.
 - **Copy layer to…** makes another layer the same as this one, and shows it. It is one step to undo.
 - **Print…** prints the keyboard once for each layer that has anything on a key that is drawn, with the layer's name
@@ -161,6 +162,72 @@ meant; choosing one shows the key or the layer. It looks for (`src/lib/keycodes/
 
 Base layers are those the keyboard goes to by itself. That is layer 0, unless `KeyboardModel` knows
 better: [the NUT65 has two](via-protocol.md#layers).
+
+#### Keyboard macros
+
+The keyboard keeps these and types them by itself, also on other computers and without the app. Computer macros, in the
+[Hotkeys tab](profiles.md#hotkeys-tab), are others: the desktop app plays them on this computer while it runs. They use
+the same syntax, allow longer waits, and can do what hotkeys do. One sentence in each place tells them apart. The code is
+in `src/lib/macros/`, `src/lib/state/macro-memory.svelte.ts` and `src/components/keymap/KeyboardMacros.svelte`.
+
+- **Folded** under the picker until somebody needs them, or there is something to see: a macro that is not saved, or
+  a write that was cut off. Firmware without macros has no such part.
+- **A line for each** that there is says in words what it does, such as _Type “Hello”, press Enter_, and which keys play
+  it. Empty ones take no room. _New macro_ takes the first empty one that is on no key.
+- **From a key to its macro:** a selected key that plays one has a button for it, _Edit macro M0_, or _Write_ for an
+  empty one. The key stays selected when a macro is picked for it, so that this is at hand; any other pick goes on to
+  the next key. **From a macro to its keys:** a button for each shows the key on its layer and gives it the focus.
+- **Syntax:**
+  - `Hello` types ASCII text; `\{` types a literal brace;
+  - `{KC_ENT}` taps a key, and `{KC_LCTL,KC_C}` presses a chord;
+  - `{+KC_LSFT}` and `{-KC_LSFT}` hold and release a key;
+  - `{250}` waits, up to 9999 ms, on protocol 11 and later.
+
+  _Insert key_ and _Insert 100 ms delay_ put these where the cursor is.
+
+- **They save themselves** when the entry is left, as [hotkeys](profiles.md#saving-and-undoing) do and by the same
+  `occasions`, also when the window is closed or the app quits. Never while somebody types and never when nothing
+  has changed, as the memory of the keyboard wears: see [how they are written](via-protocol.md#macro-memory). The line
+  below says what is saved, and how much of the memory is in use.
+- **Undo and redo** are those of the keymap. Each entry that was left is a step, and so is a deletion, which asks nothing
+  and offers _Undo_. What is undone is saved, too, and this part unfolds to show it.
+- **What cannot be saved** stays on its line with the reason: wrong syntax, a key the keyboard does not have, or too long
+  for the memory. It is not written, and the line says what the keyboard goes on with. The others are saved. One that
+  was too long is saved as soon as there is room for it.
+- **Screen readers** hear what is not saved when an entry is left (`role="status"`), and nothing of what is.
+- **Codes the app cannot read,** which another program may have put into a macro, are not in its text. The form says so
+  before it is changed: they are gone then, until that is undone, and backups do not have them.
+- **When the keyboard does not take them,** the app tries once more, then says why, here and in a message, with
+  _Try again_. Leaving any entry tries again, too.
+- **Another program** may change macros while the app runs. They are read again before each write, and only those that
+  were edited here are replaced, whatever else is edited meanwhile. A restored backup replaces all of them.
+- **Unplugged while they are written,** the next connection finds out (`MacroMemory.open`):
+  - The app [remembers](#what-is-kept-of-a-write) what it is writing, until it has come to its end. A keyboard that is
+    marked as half written, with nothing in its memory but bytes from before and after, is that one. The app finishes the
+    write by itself and says so, also after a restart.
+  - Marked, and with nothing else in it: VIA leaves any keyboard like that between clearing it and writing. The app asks,
+    and if it was writing to one like this, _Write them again_ does that.
+  - Marked, but by another program or on another computer: the keyboard plays none, and the app says so. Nobody knows what
+    is missing, so it asks the user to look them through. _They are right_ or a change to one takes the mark away. Until
+    then nothing takes them for the truth: backups and restore points leave them out, and a backup says so.
+  - Not marked yet: nothing of the write is there, and it could be another keyboard of the same model. What was typed is
+    back on its line, and is saved with a click or when it is edited.
+- **Unplugged while somebody types,** the text is kept for that keyboard until the app quits, and is back with it as above.
+  No other keyboard gets it. The demo's macros are never kept.
+- **Quitting** asks only when something would be lost: a macro that cannot be saved, or that waits for its keyboard.
+
+##### What is kept of a write
+
+Macros may hold passwords. While they are on their way to the keyboard, the web view's local storage
+(`rust-via.macros`) has, unencrypted and only on this computer:
+
+- **the bytes that change,** as they were and as they are to be. Macros behind one that gets longer or shorter move, so
+  theirs are among them;
+- **of everything else a checksum,** to know the keyboard by; and its vendor and product id, and the time.
+
+That is usually for less than a second. It is gone once the keyboard has the macros, or something else is written in
+their place. After a cut it stays until that keyboard is back, but for three days at most: it is deleted then the next time
+the app starts, a keyboard connects or macros are written. There are never more than four.
 
 #### Layers on the screen
 
@@ -225,23 +292,6 @@ that are on: the first with something to show gets the lights.
   them too_ gives way to a sentence that says what came of it, and the focus goes there.
 - **Narrow windows:** what a light does wraps, and is never cut off.
 
-### Keyboard macros
-
-- **Storage:** the keyboard keeps these and types them by itself, also on other computers and without the
-  app. Edits that are not saved stay when another tab is opened, and a dot on this one says so. The
-  editor shows how many bytes of the keyboard's macro memory are used.
-- **Syntax:**
-  - `Hello` types ASCII text; `\{` types a literal brace;
-  - `{KC_ENT}` taps a key, and `{KC_LCTL,KC_C}` presses a chord;
-  - `{+KC_LSFT}` and `{-KC_LSFT}` hold and release a key;
-  - `{250}` waits, up to 9999 ms, on protocol 11 and later.
-- **Editing:** _Insert key_ and _Insert 100 ms delay_ help write a macro. Each macro is checked as
-  you type, and saving is refused while any macro has an error.
-- **Buttons:** _Save_, _Revert_ and _Clear all_.
-
-Computer macros, in the [Hotkeys tab](profiles.md#hotkeys-tab), are others: the desktop app plays them on
-this computer while it runs. They use the same syntax, allow longer waits, and can do what hotkeys do.
-
 ### Hotkeys and Profiles
 
 Only in the desktop app. See [profiles.md](profiles.md#hotkeys-tab).
@@ -282,8 +332,8 @@ What people come for goes first, so that nobody has to scroll past USB ids to fi
   - **how large everything is drawn,** from 50% to 200% in steps, and how to change that: with Ctrl and plus, minus or 0,
     also on the number pad, as in a browser. It is remembered on this computer. Whoever records a shortcut gets these
     keys as keys;
-  - **_Quit_,** which asks first when keyboard macros were edited and not saved, or when the last edits of hotkeys and
-    profiles [could not be](profiles.md#saving-and-undoing). Changes still on their way to the keyboard are written before.
+  - **_Quit_,** which asks first when the last edits of hotkeys and profiles, or of [keyboard macros](#keyboard-macros),
+    [could not be saved](profiles.md#saving-and-undoing). Changes still on their way to the keyboard are written before.
 - **Backup:** exports a JSON file and restores it. The file holds:
   - layers as QMK keycode names, so it moves between firmware versions;
   - keyboard macros as text;
@@ -307,7 +357,7 @@ What people come for goes first, so that nobody has to scroll past USB ids to fi
   While _RGB off_ is on, backups, restore points and the factory reset are locked: the keyboard tells
   "off" as its lighting then. When a profile or a plugin shows instead of the keyboard's own lighting, as
   can happen on desktops that do not tell which window is in front, the lighting is left out of the
-  backup, and the app says so.
+  backup, and the app says so. So are keyboard macros that are [half written](#keyboard-macros).
 
 - **Restore points** (desktop app only), in the same card: dated copies of the setup, to go back to after a mistake.
   - One is kept before a keymap reset, a factory reset and any restore, and once a day when something

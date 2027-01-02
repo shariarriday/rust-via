@@ -1,8 +1,10 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import App from '../App.svelte';
+import { createDemoKeyboard } from '$lib/device/demo';
 import { SimulatedKeyboard } from '$lib/device/simulated-keyboard';
 import { KeycodeCodec } from '$lib/keycodes/codec';
+import { played } from '../test/cable';
 import { shareProfile } from '$lib/profiles/share';
 import { FakeNative, newProfile } from '../test/fake-native';
 import { freshNut65, nut65Keyboard } from '../test/fixtures';
@@ -36,7 +38,7 @@ describe('App', () => {
       within(tabs)
         .getAllByRole('tab')
         .map((tab) => tab.textContent?.trim()),
-    ).toEqual(['Keymap', 'Lighting', 'Live lights', 'Keyboard macros', 'Key tester', 'Settings']);
+    ).toEqual(['Keymap', 'Lighting', 'Live lights', 'Key tester', 'Settings']);
     expect(screen.getByText('Demo')).toBeInTheDocument();
     expect(screen.getByTestId('key-0-0')).toBeInTheDocument();
 
@@ -194,6 +196,24 @@ describe('App', () => {
     expect(await screen.findByText(/Waiting for a keyboard/)).toBeInTheDocument();
   });
 
+  it('saves a keyboard macro that is being typed when its window is closed', async () => {
+    const native = new FakeNative();
+    const keyboard = nut65Keyboard();
+    native.plug(keyboard);
+    render(App, { props: { native } });
+    await fireEvent.click(
+      await screen.findByRole('button', { name: 'Keyboard macros', expanded: false }),
+    );
+    await fireEvent.click(screen.getByRole('button', { name: 'New macro' }));
+    const text = await screen.findByLabelText('What M0 types');
+    text.focus();
+    await fireEvent.input(text, { target: { value: 'Hello' } });
+    // Another window may have the focus by then, and that alone is not leaving it.
+    vi.spyOn(document, 'hasFocus').mockReturnValue(false);
+    native.showWindow(false);
+    await waitFor(() => expect(played(keyboard)).toBe('Hello'));
+  });
+
   it('saves a name that was typed but not left when its window is closed', async () => {
     const native = new FakeNative();
     native.plug(nut65Keyboard());
@@ -309,9 +329,9 @@ describe('App', () => {
     await fireEvent.keyDown(tester, { key: 'ArrowRight' });
     expect(tester).toHaveAttribute('aria-selected', 'true');
 
-    const macros = screen.getByRole('tab', { name: 'Keyboard macros' });
-    await fireEvent.click(macros, { detail: 1 });
-    await fireEvent.keyDown(macros, { key: 'ArrowRight' });
+    const before = screen.getByRole('tab', { name: 'Live lights' });
+    await fireEvent.click(before, { detail: 1 });
+    await fireEvent.keyDown(before, { key: 'ArrowRight' });
     expect(tester).toHaveAttribute('aria-selected', 'true');
     expect(screen.getByRole('button', { name: 'Start testing' })).toBeInTheDocument();
     await fireEvent.keyDown(tester, { key: 'ArrowRight' });
@@ -410,6 +430,51 @@ describe('App', () => {
     expect(await screen.findByText('Your keymap is back.')).toBeInTheDocument();
     expect(keyboard.keymap).toEqual(mine);
     expect(screen.queryByRole('region', question)).not.toBeInTheDocument();
+  });
+
+  it('takes another keyboard for another one, also when it was given the same path', async () => {
+    const native = new FakeNative();
+    const first = native.plug(createDemoKeyboard(), 'NUT65');
+    const other = createDemoKeyboard();
+    Object.assign(other, { productId: 0x1234 });
+    render(App, { props: { native } });
+    await screen.findByRole('tab', { name: 'Keymap' });
+    Object.assign(native.plug(other, 'Another'), { path: first.path });
+    native.unplug();
+    expect(await screen.findByRole('tab', { name: 'Connect' })).toBeInTheDocument();
+    expect(await screen.findByText(/product ID 0x1234/i)).toBeInTheDocument();
+  });
+
+  it('keeps what was typed for a macro when the keyboard is unplugged meanwhile', async () => {
+    const native = new FakeNative();
+    const [mine, other] = [freshNut65(), createDemoKeyboard()];
+    native.plug(mine, 'NUT65');
+    render(App, { props: { native } });
+    await fireEvent.click(
+      await screen.findByRole('button', { name: 'Keyboard macros', expanded: false }),
+    );
+    await fireEvent.click(screen.getByRole('button', { name: 'New macro' }));
+    await fireEvent.input(screen.getByLabelText('What M0 types'), { target: { value: 'Half' } });
+    native.unplug();
+    expect(await screen.findByText(/^What you typed for its macros is not saved/)).toBeVisible();
+
+    const line = { name: /^M0/ };
+    native.plug(other, 'NUT65');
+    await fireEvent.click(
+      await screen.findByRole('button', { name: 'Keyboard macros', expanded: false }),
+    );
+    expect(screen.getByRole('button', line)).toHaveTextContent('Hello from my NUT65!');
+    native.unplug();
+    await screen.findByRole('tab', { name: 'Connect' });
+    native.plug(mine, 'NUT65');
+    // It is unfolded, as there is something to see.
+    await waitFor(() => expect(screen.getByRole('button', line)).toHaveTextContent('Half'));
+    expect(screen.getByText(/^Not saved: the keyboard was unplugged first. No key/)).toBeVisible();
+    expect(played(mine), 'not without a word').toBe('');
+    await fireEvent.click(screen.getByRole('button', line));
+    await fireEvent.click(screen.getByRole('button', { name: 'Save what was typed' }));
+    await waitFor(() => expect(played(mine)).toBe('Half'));
+    expect(screen.queryByText(/^Not saved/)).not.toBeInTheDocument();
   });
 
   it('shows the hotkeys of one profile from the Profiles tab', async () => {

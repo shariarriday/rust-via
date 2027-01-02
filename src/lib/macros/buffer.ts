@@ -79,6 +79,11 @@ export function encodeMacroBuffer(
   return macros.flatMap((macro) => [...encodeMacro(macro, protocolVersion), 0x00]);
 }
 
+/** Decodes one macro, without its 0x00 terminator. */
+export function decodeMacro(bytes: readonly number[], protocolVersion: number): MacroAction[] {
+  return decodeMacroBuffer([...bytes, 0x00], 1, protocolVersion)[0] ?? [];
+}
+
 /**
  * Decodes `count` macros from the firmware buffer. Tolerates truncated or
  * uninitialised buffers: missing macros come back empty and bytes that are not

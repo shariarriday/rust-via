@@ -70,8 +70,6 @@ export class LostKeysStore {
   private looked: DeviceInfo | null = null;
   /** The fingerprint of what could not be looked at, as the copies could not be read. */
   private unread: string | null = null;
-  /** Macros as they were read when a write was cut off. They may look whole and not be. */
-  private doubted: Contents['macros'] = null;
 
   constructor(private readonly deps: Deps) {}
 
@@ -139,7 +137,6 @@ export class LostKeysStore {
         check();
         if (macros) {
           this.remember({ writing: 'macros' });
-          this.doubted = controller.macros;
           await controller.saveMacros(macros);
           check();
         }
@@ -169,12 +166,14 @@ export class LostKeysStore {
 
   /** What is on the user's keyboard. The demo's is nobody's. */
   private get now(): Contents | null {
-    const { ready, isDemo, definition, keymap, macros, layoutOptions } = this.deps.controller;
+    const { ready, isDemo, definition, keymap, layoutOptions } = this.deps.controller;
+    const { all, isSure } = this.deps.controller.macroMemory;
     if (!ready || isDemo || !definition) return null;
     const options = definition.layoutOptions;
     return {
       layers: $state.snapshot(keymap),
-      macros,
+      // Half of them may be missing, and then the firmware plays none at all.
+      macros: isSure ? all : null,
       layoutOptions: options.length ? packLayoutOptions(layoutOptions, options) : null,
     };
   }
@@ -221,7 +220,6 @@ export class LostKeysStore {
     this.remember({ serial: serial ?? memory.serial });
     if (isSame) return this.settle(now, { resetHere: false });
     if (memory.resetHere) return this.learn(now);
-    if (writing === 'macros') this.doubted = now.macros;
 
     const offer = await this.find(now, memory);
     if (controller.info !== info) return;
@@ -273,10 +271,8 @@ export class LostKeysStore {
   }
 
   private missing(copy: Contents, now: Contents): Lost | null {
-    // The firmware plays none at all when the end of the write is missing.
-    const macros = now.macros === this.doubted ? null : now.macros;
     const cutOff = this.recall()?.writing === 'macros';
-    return findLost(copy, { ...now, macros }, this.known, cutOff);
+    return findLost(copy, now, this.known, cutOff);
   }
 
   /** The firmware's own keymap, as far as anybody can tell for sure. */
@@ -310,7 +306,6 @@ export class LostKeysStore {
   private settle(now: Contents, change: Partial<Memory> = {}): void {
     this.offer = null;
     this.unread = null;
-    this.doubted = null;
     this.remember({ ...change, seen: fingerprint(now), asked: undefined, writing: undefined });
   }
 

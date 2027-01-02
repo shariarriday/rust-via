@@ -30,8 +30,12 @@ describe('tauriNative', () => {
     expect(tauri.invoke).toHaveBeenLastCalledWith('keyboard');
 
     tauri.invoke.mockResolvedValueOnce([1, 0, 12]);
-    expect(await native.viaRequest(Uint8Array.of(1))).toEqual(Uint8Array.of(1, 0, 12));
-    expect(tauri.invoke).toHaveBeenLastCalledWith('via_request', { command: [1] });
+    expect(await native.viaRequest(Uint8Array.of(1), info)).toEqual(Uint8Array.of(1, 0, 12));
+    expect(tauri.invoke).toHaveBeenLastCalledWith('via_request', {
+      path: info.path,
+      model: { vendorId: info.vendorId, productId: info.productId },
+      command: [1],
+    });
 
     const displays = [{ name: 'DP-1', width: 2560, height: 1440, primary: true }];
     tauri.invoke.mockResolvedValueOnce(displays);
@@ -114,6 +118,8 @@ describe('NativeKeyboard', () => {
     const keyboard = new NativeKeyboard(new FakeNative(), info);
     expect(keyboard.matches({ ...info })).toBe(true);
     expect(keyboard.matches({ ...info, path: '/dev/hidraw4' })).toBe(false);
+    // Linux has given its path to another one.
+    expect(keyboard.matches({ ...info, productId: info.productId + 1 })).toBe(false);
     expect(keyboard.matches(null)).toBe(false);
   });
 

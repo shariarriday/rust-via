@@ -1,6 +1,7 @@
 import type { KeyChange } from '$lib/state/keyboard-controller.svelte';
 import type { KeycodeCodec } from '$lib/keycodes/codec';
 import type { MacroAction } from '$lib/macros/types';
+import { hashOf } from '$lib/utils/hash';
 import type { BackupContents } from './backup';
 
 /*
@@ -72,7 +73,8 @@ function compare(copy: Contents, now: Contents) {
  * `before` is that, as far as it is known.
  */
 export function looksReset(copy: Contents, now: Contents, before: Defaults): boolean {
-  if (hasMacros(now)) return false;
+  // A reset also ends what was being written, so that nobody has to wonder about the macros.
+  if (!now.macros || hasMacros(now)) return false;
   const lostMacros = hasMacros(copy);
   const keys = compare(copy, now).map((key) => ({
     ...key,
@@ -110,11 +112,7 @@ export function findLost(
   return keys.length || macros || layoutOptions !== null ? { keys, macros, layoutOptions } : null;
 }
 
-/** Tells whether keys and macros are still the same, without keeping them (FNV-1a). */
+/** Tells whether keys and macros are still the same, without keeping them. */
 export function fingerprint({ layers, macros }: Contents): string {
-  let hash = 0x811c9dc5;
-  for (const char of JSON.stringify([layers, macros ?? []])) {
-    hash = Math.imul(hash ^ char.charCodeAt(0), 0x01000193);
-  }
-  return (hash >>> 0).toString(16);
+  return hashOf(JSON.stringify([layers, macros ?? []]));
 }

@@ -41,6 +41,13 @@ export interface Chunk {
   readonly length: number;
 }
 
+/** The chunks of `to` in which anything differs from `from`. */
+export function changedChunks(from: ArrayLike<number>, to: readonly number[], size: number) {
+  return chunkRanges(to.length, size).filter(({ offset, length }) =>
+    to.slice(offset, offset + length).some((byte, i) => byte !== from[offset + i]),
+  );
+}
+
 /** Splits `total` bytes into consecutive chunks of at most `size` bytes. */
 export function chunkRanges(total: number, size: number): Chunk[] {
   if (size <= 0) throw new RangeError('Chunk size must be positive.');

@@ -282,7 +282,6 @@ export class ProfilesStore {
       this.problem = '';
       this.typing = false;
       this.edits.forget();
-      this.goOn();
       this.loaded = true;
     });
     await this.look();
@@ -326,18 +325,11 @@ export class ProfilesStore {
     if (!this.loaded || this.now === this.meant.text) return;
     this.edits.note(this.meant);
     this.meant = { text: this.now, inactive: [] };
-    this.goOn();
   }
 
-  /** Whoever offers to undo the last step has to stop once it is not the last any more. */
-  private passed: (() => void)[] = [];
-
+  /** For whoever offers to undo the last step. */
   onNextStep(passed: () => void): void {
-    this.passed.push(passed);
-  }
-
-  private goOn(): void {
-    this.passed.splice(0).forEach((passed) => passed());
+    this.edits.onNext(passed);
   }
 
   get canUndo(): boolean {
@@ -371,7 +363,6 @@ export class ProfilesStore {
     // Whoever gets one back wants to see it.
     const back = this.profiles.findIndex((profile) => !before.includes(profile));
     if (back >= 0) this.selected = back;
-    this.goOn();
     void this.done();
     return where;
   }
@@ -581,10 +572,7 @@ export class ProfilesStore {
       this.meant = next.text === text ? this.saved : next;
       adapt(this);
       if (!isStep) this.edits.adapt(changed, (step) => step.text === next.text);
-      else if (next.text !== meant.text) {
-        this.edits.note(meant);
-        this.goOn();
-      }
+      else if (next.text !== meant.text) this.edits.note(meant);
     });
   }
 

@@ -6,7 +6,8 @@ definition. It is not affiliated with the VIA project.
 
 **Your keyboard**
 
-- Change the keymap, layers, macros and lighting over USB, offline. The keymap shows what each key writes in your
+- Change the keymap, layers, macros and lighting over USB, offline. Macros sit beside the keys that play them, and
+  only what changed is written to the keyboard's memory. The keymap shows what each key writes in your
   computer's layout.
 - See every light as it really looks: the Lighting tab uses the firmware's own arithmetic.
 - Hold Fn to see on the screen what every key does there, if you turn that on. Or print your layers.

@@ -40,8 +40,7 @@ client is `src/lib/via/`, the Rust transport is in `src-tauri/src/device/`, and 
 | `0x0C` | macro get count            | Number of macro slots                                                      |
 | `0x0D` | macro get buffer size      | Macro memory size                                                          |
 | `0x0E` | macro get buffer           | Reading macros, 28 bytes at a time                                         |
-| `0x0F` | macro set buffer           | Writing macros                                                             |
-| `0x10` | macro reset                | Clearing all macros                                                        |
+| `0x0F` | macro set buffer           | Writing macros, see [below](#macro-memory)                                 |
 | `0x11` | dynamic keymap layer count | Number of layers                                                           |
 | `0x12` | dynamic keymap get buffer  | Reading the whole keymap, 28 bytes at a time                               |
 | `0x13` | dynamic keymap set buffer  | Writing many keys at once                                                  |
@@ -52,8 +51,10 @@ The core itself sends only commands that read or that are not saved:
 - `0x12`, to find the places of keys it lights one by one;
 - `0x01`, `0x11`, `0x12` and `0x02 03`, to [show a layer](profiles.md#layers) while its key is held.
 
-Everything else comes from the UI through `via_request`. The one save of the core's own is for edits of
-the user's that are not saved yet when the app quits.
+Everything else comes from the UI through `via_request`, which names the keyboard it is for, by its path, vendor
+and product id: the core may have gone on to another one a moment before the UI hears of it, and then it refuses. Linux
+may even give that one the same path. The one save of the core's own is for edits of the user's that are not saved yet
+when the app quits.
 
 ### Switch matrix
 
@@ -65,6 +66,29 @@ before:          0x02 0x03        reply: 0x02 0x03 bytes…
 Each row takes one byte for every eight columns, the highest columns first; bit n is column n. A reply has
 28 bytes at most, so from protocol 12 on a larger matrix is read in parts, from `row` on. The key tester
 and the layers on the screen use this.
+
+### Macro memory
+
+The macros lie in one block of memory, one after the other, and each ends with a zero byte. While the last byte
+of the memory is not zero, QMK plays none (`dynamic_keymap_macro_send`). That is meant for programs that are writing.
+Memory that was never written may be `0xFF` throughout. A macro that runs into the mark without a zero is taken as empty.
+
+VIA clears all of it with `0x10`, sets the last byte to `0xFF`, writes everything and sets the last byte to zero.
+The app does without the clearing (`ViaClient.writeMacroBuffer`), since the mark alone keeps half a write from being
+played, whatever was there before:
+
+1. Read the memory. When it is as it should be, there is nothing to do.
+2. Set the last byte to `0xFF`.
+3. Write the blocks of 28 bytes that differ.
+4. Read all of it again, and write what was not kept once more. After three times it is an error, and the mark stays.
+5. Set the last byte to zero, and read that again.
+
+QMK writes only bytes that change (`eeprom_update_byte`). Clearing defeats that: changing one letter in macros of N bytes
+then costs 2N + 2 bytes of wear, all of them cleared and written again. Now it costs three, whatever N is: the letter,
+and the mark twice. A macro that gets longer still moves those after it. `client.test.ts` counts both.
+
+What a cable that is pulled in between leaves, and how the app goes on, is in
+[the configurator](configurator.md#keyboard-macros).
 
 ### Protocol versions
 

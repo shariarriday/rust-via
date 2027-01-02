@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import type { SimulatedKeyboard } from '$lib/device/simulated-keyboard';
 import { KeycodeCodec } from '$lib/keycodes/codec';
 import { NativeKeyboard } from '$lib/native/keyboard';
+import { played } from '../../test/cable';
 import { connectedDemo } from '../../test/controller';
 import { FakeNative } from '../../test/fake-native';
 import { freshNut65 as firmware, MemoryStorage } from '../../test/fixtures';
@@ -95,8 +96,8 @@ describe('LostKeysStore', () => {
     const LONG = [[{ type: 'text', text: 'Hello from my own macro, which is long.' } as const]];
     const WRITES = [0x05, 0x0f];
 
-    /** Puts the keymap back on a keyboard that is unplugged at one of the writes, or only fails. */
-    async function cutOff(at: number, { unplugged = true } = {}) {
+    /** Puts the keymap back on a keyboard that is unplugged at one of the writes. */
+    async function cutOff(at: number) {
       const all = await setup();
       const { native, controller, plug, app } = all;
       await plug(firmware());
@@ -106,12 +107,13 @@ describe('LostKeysStore', () => {
       await app().restorePoints.daily();
       const reset = firmware();
       await plug(reset);
+      const info = await native.keyboard();
       const send = native.viaRequest.bind(native);
       let writes = 0;
       native.viaRequest = async (data) => {
         if (WRITES.includes(data[0]!)) writes += 1;
-        if (writes === at && unplugged) void controller.disconnect();
-        if (writes === at || (unplugged && writes > at)) throw new Error('no answer');
+        if (writes === at) void controller.handleDeviceRemoved(info);
+        if (writes >= at) throw new Error('no answer');
         return send(data);
       };
       await app().lostKeys.putBack();
@@ -120,55 +122,69 @@ describe('LostKeysStore', () => {
       return { ...all, reset };
     }
 
-    /** What the firmware would play: nothing while the last byte says that a write goes on. */
-    const plays = (keyboard: SimulatedKeyboard) => {
-      const bytes = keyboard.macroBytes;
-      const text = String.fromCharCode(...bytes.slice(0, bytes.indexOf(0)));
-      return bytes.at(-1) === 0 ? text : null;
-    };
-
     const asked = (offer: Offer | null) => [offer?.cutOff, offer?.lost.macros?.[0]];
 
-    // Four keys, then the mark, the text in two parts, and the mark again.
-    it.each([1, 3, 5, 6, 7, 8])('goes on after a restart, from write %i', async (at) => {
+    // Four keys, then the mark. With nothing but that, VIA may have cleared the macros.
+    it.each([1, 3, 5, 6])('goes on after a restart, from write %i', async (at) => {
       const { controller, reset, toasts, plug, app, restart } = await cutOff(at);
-      expect(plays(reset)).not.toBe(LONG[0]![0]!.text);
+      expect(played(reset)).toBe(at === 6 ? null : '');
       restart();
       expect(asked(await plug(reset))).toEqual([true, LONG[0]]);
-      // It is still open when nothing but the end of the macros is missing.
-      await app().lostKeys.follow();
       await app().lostKeys.putBack();
       expect(toasts.items.at(-1)?.message).toBe('Your keymap is back.');
-      expect(plays(reset)).toBe(LONG[0]![0]!.text);
+      expect(played(reset)).toBe(LONG[0]![0]!.text);
       expect(controller.keymap[0]?.[0]?.slice(1, 5)).toEqual(MINE.map(({ keycode }) => keycode));
       expect(app().lostKeys.offer).toBeNull();
       expect(await plug(reset)).toBeNull();
     });
 
-    it('goes on after an error half way, with the keyboard still there', async () => {
-      const { reset, plug, app } = await cutOff(7, { unplugged: false });
-      // The mark is gone, and what is there looks like a macro.
-      expect(plays(reset)).toBe(LONG[0]![0]!.text.slice(0, 28));
-      await app().lostKeys.follow();
-      expect(asked(app().lostKeys.offer)).toEqual([true, LONG[0]]);
-      expect(asked(await plug(reset))).toEqual([true, LONG[0]]);
-      app().lostKeys.keep();
+    // The text in two parts, and the mark again.
+    it.each([7, 8])('has nothing left to ask, from write %i', async (at) => {
+      const { reset, plug, restart } = await cutOff(at);
+      expect(played(reset), 'the mark is there').toBeNull();
+      restart();
+      // The macros finish themselves.
+      expect(await plug(reset)).toBeNull();
+      expect(played(reset)).toBe(LONG[0]![0]!.text);
       expect(await plug(reset)).toBeNull();
     });
 
-    it('still doubts the macros when it is cut off again before it comes to them', async () => {
-      const { native, controller, reset, plug, app } = await cutOff(7);
+    it('asks again when nobody knows what was being written', async () => {
+      const { native, reset, app, storage } = await cutOff(7);
+      // As when the app was ended before it could take that down.
+      const { controller, toasts } = await connectedDemo(reset, { demo: false });
+      const lostKeys = new LostKeysStore({
+        controller,
+        native,
+        restorePoints: app().restorePoints,
+        toasts,
+        storage,
+      });
+      await lostKeys.follow();
+      expect(asked(lostKeys.offer)).toEqual([true, LONG[0]]);
+      await controller.setKeycode(0, 2, 0, F13);
+      await lostKeys.follow();
+      expect(asked(lostKeys.offer)).toEqual([true, LONG[0]]);
+      await lostKeys.putBack();
+      expect(played(reset)).toBe(LONG[0]![0]!.text);
+      expect(lostKeys.offer).toBeNull();
+    });
+
+    it('goes on after an error half way, with the keyboard still there', async () => {
+      const { native, controller, reset, plug, app } = await cutOff(1);
       await plug(reset);
-      await controller.setKeycode(0, 0, 1, 0);
-      await app().lostKeys.follow();
       const send = native.viaRequest.bind(native);
       native.viaRequest = async (data) => {
-        if (data[0] === 0x05) void controller.disconnect();
+        if (data[0] === 0x0f && data[3] !== 1) throw new Error('no answer');
         return send(data);
       };
       await app().lostKeys.putBack();
+      await app().lostKeys.follow();
+      expect(asked(app().lostKeys.offer)).toEqual([true, LONG[0]]);
       native.viaRequest = send;
-      expect(asked(await plug(reset))).toEqual([true, LONG[0]]);
+      await controller.macroMemory.done();
+      await app().lostKeys.follow();
+      expect([app().lostKeys.offer, played(reset)]).toEqual([null, LONG[0]![0]!.text]);
     });
 
     it('spares macros that were not being written', async () => {

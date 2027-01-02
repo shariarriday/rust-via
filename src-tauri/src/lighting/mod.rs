@@ -21,7 +21,7 @@ use anyhow::{Context as _, Result};
 use serde::{Deserialize, Serialize};
 
 use crate::color::{self, Rgb};
-use crate::device::{Backlight, Connection, Report, SAVE_VALUES, SET_VALUE, Via};
+use crate::device::{Backlight, Connection, Model, NO_KEYBOARD, Report, SAVE_VALUES, SET_VALUE};
 use crate::keys::Key;
 use crate::profiles::{Setting, overlay};
 use crate::{lock, store};
@@ -377,21 +377,32 @@ impl Lights {
         plugins.any(|(id, paint)| id == plugin && !paint.is_empty())
     }
 
-    /// Sends the user's own VIA command. One that sets or saves lighting never mixes with
-    /// what profiles and plugins show at that moment.
-    pub fn request(&self, keyboard: &Connection, command: &[u8]) -> Result<Report> {
+    /// Sends the user's own VIA command to the keyboard it is meant for. One that sets or saves
+    /// lighting never mixes with what profiles and plugins show at that moment.
+    pub fn request(
+        &self,
+        keyboard: &Connection,
+        (path, model): (&str, Model),
+        command: &[u8],
+    ) -> Result<Report> {
         if !matches!(command.first(), Some(&(SET_VALUE | SAVE_VALUES))) {
-            return keyboard.request(command);
+            let reply = keyboard.with(|via, info, _| {
+                info.expect(path, model)?;
+                via.request(command)
+            });
+            return reply?.context(NO_KEYBOARD);
         }
         let mut painter = lock(&self.painter);
-        let reply = keyboard
-            .with(|via, info, opened| painter.edit(via, info, opened, command, Instant::now()));
+        let reply = keyboard.with(|via, info, opened| {
+            info.expect(path, model)?;
+            painter.edit(via, info, opened, command, Instant::now())
+        });
         drop(painter);
         if command[0] == SAVE_VALUES {
             // Not at the next heartbeat only: saving has put the user's own lighting back.
             self.paint(keyboard);
         }
-        reply?.context("no keyboard is connected")
+        reply?.context(NO_KEYBOARD)
     }
 
     /// Sets which plugins there are, by id, the most important first.

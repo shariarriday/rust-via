@@ -28,6 +28,12 @@
           "The backup has no lighting: a profile or a live light shows, not the keyboard's own.",
         );
       }
+      if (controller.macroMemory.count && !setup.macros) {
+        toasts.push(
+          'info',
+          'The backup has no keyboard macros: writing them was cut off, so some may be half of what they were.',
+        );
+      }
     });
 
   const restore = (file: File) =>

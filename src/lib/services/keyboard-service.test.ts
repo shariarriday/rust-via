@@ -32,7 +32,7 @@ describe('KeyboardService', () => {
     expect(info.macroCount).toBe(0);
     expect(info.macroBufferSize).toBe(0);
     expect(info.firmwareVersion).toBeNull();
-    expect(await s.readMacros(info)).toEqual([]);
+    expect(await s.readMacroMemory(info)).toEqual([]);
   });
 
   it('reads the keymap and writes whole layers', async () => {
@@ -43,19 +43,6 @@ describe('KeyboardService', () => {
     await s.writeLayers([layer], current);
     expect(device.keymap[0]).toEqual(layer);
     expect(device.keymap[1]).toEqual(current[1]);
-  });
-
-  it('writes macros, padding unused slots, and refuses oversized macros', async () => {
-    const { service: s } = await service();
-    const info = await s.readInfo();
-    await s.writeMacros([[{ type: 'text', text: 'hello' }]], info);
-    const macros = await s.readMacros(info);
-    expect(macros).toHaveLength(16);
-    expect(macros[0]).toEqual([{ type: 'text', text: 'hello' }]);
-    expect(s.macroSize([[{ type: 'text', text: 'hello' }]])).toBe(6);
-    await expect(s.writeMacros([[{ type: 'text', text: 'x'.repeat(600) }]], info)).rejects.toThrow(
-      /only has room/,
-    );
   });
 
   it('reads menu values and reports unsupported ones', async () => {

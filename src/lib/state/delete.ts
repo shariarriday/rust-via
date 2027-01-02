@@ -1,8 +1,15 @@
 import { tick } from 'svelte';
-import type { ProfilesStore } from './profiles.svelte';
 import type { ToastStore } from './toasts.svelte';
 
-/** What is deleted from the profiles. */
+/** What something is deleted from: the profiles, or the keyboard's macros. */
+interface Store {
+  /** Makes a change that is a step of its own. */
+  step(change: () => void): void;
+  undo(): unknown;
+  onNextStep(passed: () => void): void;
+}
+
+/** What is deleted. */
 interface Deletion {
   /** Tells that it is done. */
   readonly said: string;
@@ -12,11 +19,11 @@ interface Deletion {
 }
 
 /**
- * Deletes something of the profiles without asking first, and offers to have it back. That is
+ * Deletes something without asking first, and offers to have it back. That is
  * for as long as it was the last thing done, as the offer undoes that.
  */
 export function deleteAndOffer(
-  store: ProfilesStore,
+  store: Store,
   toasts: ToastStore,
   { said, change, show }: Deletion,
 ): void {

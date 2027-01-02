@@ -267,9 +267,9 @@
       <div class="card-head">
         <h2 id={CARDS.macros} tabindex="-1"><Icon name="macros" /> Computer macros</h2>
         <p>
-          The app plays these on this computer, while it runs: as long and as many as you like.
-          Besides typing they can do what hotkeys do, step by step. Keyboard macros, on a tab of
-          their own, are in the keyboard and also work on other computers.
+          The app plays these on this computer while it runs, and they can do what hotkeys do, step
+          by step; keyboard macros, in the Keymap tab, are typed by the keyboard itself, also on
+          other computers.
         </p>
       </div>
       <MacroLibrary {store} {references} {toasts} folds={folds.macros} />

@@ -50,7 +50,8 @@ export interface CreateBackupInput {
   definition: KeyboardDefinition;
   codec: KeycodeCodec;
   keymap: Keymap;
-  macros: readonly (readonly MacroAction[])[];
+  /** Null when nobody knows them for sure, which leaves them out. */
+  macros: readonly (readonly MacroAction[])[] | null;
   layoutOptions: number | null;
   customValues: Readonly<Record<string, readonly number[]>>;
   now?: Date;
@@ -64,7 +65,9 @@ export function createBackup(input: CreateBackupInput): LayoutBackupFile {
     layers: input.keymap.map((layer) =>
       layer.flatMap((row) => row.map((code) => codec.format(code))),
     ),
-    macros: input.macros.map((macro) => formatMacroText(macro, (code) => codec.format(code))),
+    ...(input.macros && {
+      macros: input.macros.map((macro) => formatMacroText(macro, (code) => codec.format(code))),
+    }),
     customValues: Object.fromEntries(
       Object.entries(input.customValues).map(([id, bytes]) => [id, [...bytes]]),
     ),

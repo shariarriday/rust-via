@@ -178,7 +178,7 @@ describe('ComputerKeyCard', () => {
 
   it('leaves the keys that macros press alone, and the focus where it belongs', async () => {
     const { controller } = await setup();
-    controller.macros = [[{ type: 'tap', keycode: F13 }]];
+    await controller.saveMacros([[{ type: 'tap', keycode: F13 }]]);
     await fireEvent.click(screen.getByTestId('key-0-1'));
     await fireEvent.click(begin());
     expect(card().getByText(/The key sends F14/)).toBeInTheDocument();

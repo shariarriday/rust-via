@@ -1,6 +1,7 @@
 import type { CommandChannel } from '$lib/hid/command-channel';
 import { UnsupportedCommandError } from '$lib/hid/errors';
-import { chunkRanges, readU16, readU32, u16, u32 } from './bytes';
+import { BUSY } from '$lib/macros/memory';
+import { changedChunks, chunkRanges, readU16, readU32, u16, u32 } from './bytes';
 import {
   BUFFER_CHUNK_SIZE,
   Command,
@@ -10,6 +11,8 @@ import {
 } from './constants';
 import { bufferToKeymap, createKeymap, keymapOffset, keymapToBuffer, type Keymap } from './keymap';
 import { bytesPerMatrixRow, decodeSwitchMatrix } from './matrix';
+
+const NOT_KEPT = 'The keyboard did not keep the macros it was sent.';
 
 /**
  * Typed client for the VIA raw HID protocol.
@@ -170,27 +173,31 @@ export class ViaClient {
   }
 
   /**
-   * Writes the macro buffer the same way VIA does: clear it, mark the last
-   * byte as "write in progress" (0xFF), write the data, then clear the marker.
-   * The firmware refuses to play macros while the marker is set, so a write
-   * that is interrupted half-way can never fire garbage keystrokes.
+   * Makes the macro memory, which is as `now`, as `wanted`. Writing wears it, so only what
+   * differs is written. As VIA does, it marks the last byte meanwhile: the firmware plays no
+   * macro then, and one that is half written never types garbage. When this is cut off the mark
+   * stays, and doing the same again finishes it.
+   * @throws when the keyboard does not keep what it is sent.
    */
-  async writeMacroBuffer(data: readonly number[], bufferSize: number): Promise<void> {
-    if (data.length > bufferSize) {
-      throw new RangeError(`Macros need ${data.length} bytes but the keyboard has ${bufferSize}.`);
-    }
-    const last = bufferSize - 1;
-    await this.resetMacros();
-    await this.writeBuffer(Command.MacroSetBuffer, last, [0xff]);
-    try {
-      await this.writeBuffer(Command.MacroSetBuffer, 0, data);
-    } finally {
-      await this.writeBuffer(Command.MacroSetBuffer, last, [0x00]);
-    }
-  }
+  async writeMacroBuffer(now: ArrayLike<number>, wanted: readonly number[]): Promise<void> {
+    const last = wanted.length - 1;
+    const data = wanted.slice(0, last);
+    const write = (offset: number, bytes: readonly number[]) =>
+      this.writeBuffer(Command.MacroSetBuffer, offset, bytes);
 
-  async resetMacros(): Promise<void> {
-    await this.channel.send([Command.MacroReset]);
+    let left = changedChunks(now, data, BUFFER_CHUNK_SIZE);
+    if (!left.length && !now[last]) return;
+    if (!now[last]) await write(last, [BUSY]);
+    for (let tries = 3; left.length; tries--) {
+      if (!tries) throw new Error(NOT_KEPT);
+      for (const { offset, length } of left) {
+        await write(offset, data.slice(offset, offset + length));
+      }
+      left = changedChunks(await this.readMacroBuffer(wanted.length), data, BUFFER_CHUNK_SIZE);
+    }
+    await write(last, [0x00]);
+    const [mark] = await this.readBuffer(Command.MacroGetBuffer, last, 1);
+    if (mark) throw new Error(NOT_KEPT);
   }
 
   // ---- custom menus (lighting etc.) ------------------------------------------

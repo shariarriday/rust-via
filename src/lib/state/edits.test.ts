@@ -48,6 +48,18 @@ describe('Edits', () => {
     expect(undo()).toBe('20');
   });
 
+  it('tell whoever offers to undo the last one that there is another', () => {
+    const { edits, write, undo, redo } = setup();
+    let passed = 0;
+    for (const change of [() => write('a'), undo, redo, () => edits.forget()]) {
+      edits.onNext(() => (passed += 1));
+      change();
+    }
+    expect(passed).toBe(4);
+    write('b');
+    expect(passed, 'only once each').toBe(4);
+  });
+
   it('follow what is no step, and leave out those that lead nowhere then', () => {
     const { edits, write, undo } = setup();
     write('red');

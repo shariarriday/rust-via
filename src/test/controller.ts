@@ -13,14 +13,19 @@ import { MemoryStorage } from './fixtures';
 /** A controller connected to the demo NUT65, plus the stores the UI needs. */
 export async function connectedDemo(
   device: SimulatedKeyboard = createDemoKeyboard(),
-  options = { demo: true },
+  { demo = true, storage }: { demo?: boolean; storage?: MemoryStorage } = {},
 ) {
   const toasts = new ToastStore();
   const confirm = new ConfirmStore();
   const registry = new DefinitionRegistry(new MemoryStorage(), [NUT65_DEFINITION]);
   const notify = vi.fn(toasts.push);
-  const controller = new KeyboardController({ registry, notify, saveDelayMs: 0 });
-  await controller.connect(device, options);
+  const controller = new KeyboardController({
+    registry,
+    notify,
+    saveDelayMs: 0,
+    storage: storage ?? null,
+  });
+  await controller.connect(device, { demo });
   const plugins = new PluginsStore(new DemoPlugins());
   return { controller, device, toasts, confirm, registry, notify, plugins };
 }

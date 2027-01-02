@@ -102,7 +102,7 @@ function escapeText(text: string): string {
 }
 
 /** Finds `down a, down b, ..., up b, up a` starting at `start` (2+ keys). */
-function chordAt(actions: readonly MacroAction[], start: number): number[] | null {
+export function chordAt(actions: readonly MacroAction[], start: number): number[] | null {
   const keys: number[] = [];
   let i = start;
   for (let action = actions[i]; action?.type === 'down'; action = actions[++i]) {

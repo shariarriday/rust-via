@@ -16,6 +16,7 @@ export interface Undoable {
 export class Edits<Step> {
   private past = $state.raw<readonly Step[]>([]);
   private undone = $state.raw<readonly Step[]>([]);
+  private passed: (() => void)[] = [];
 
   get canUndo(): boolean {
     return this.past.length > 0;
@@ -29,6 +30,7 @@ export class Edits<Step> {
   note(before: Step): void {
     this.past = [...this.past, before].slice(-MAX_STEPS);
     this.undone = [];
+    this.goOn();
   }
 
   /** `go` goes to a step, and returns the one that leads back from there. */
@@ -38,6 +40,7 @@ export class Edits<Step> {
     const back = go(last);
     this.past = this.past.slice(0, -1);
     this.undone = [...this.undone, back];
+    this.goOn();
   }
 
   redo(go: (step: Step) => Step): void {
@@ -46,6 +49,7 @@ export class Edits<Step> {
     const back = go(last);
     this.undone = this.undone.slice(0, -1);
     this.past = [...this.past, back];
+    this.goOn();
   }
 
   /**
@@ -62,5 +66,15 @@ export class Edits<Step> {
   forget(): void {
     this.past = [];
     this.undone = [];
+    this.goOn();
+  }
+
+  /** Whoever offers to undo the last step has to stop once it is not the last any more. */
+  onNext(passed: () => void): void {
+    this.passed.push(passed);
+  }
+
+  private goOn(): void {
+    this.passed.splice(0).forEach((passed) => passed());
   }
 }

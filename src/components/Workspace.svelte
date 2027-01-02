@@ -4,7 +4,6 @@
   import HotkeysTab from './hotkeys/HotkeysTab.svelte';
   import KeymapTab from './keymap/KeymapTab.svelte';
   import LightingTab from './lighting/LightingTab.svelte';
-  import MacrosTab from './macros/MacrosTab.svelte';
   import PluginsTab from './plugins/PluginsTab.svelte';
   import ProfilesTab from './profiles/ProfilesTab.svelte';
   import KeyTesterTab from './tester/KeyTesterTab.svelte';
@@ -55,22 +54,13 @@
   }: Props = $props();
 
   type TabId =
-    | 'connect'
-    | 'keymap'
-    | 'lighting'
-    | 'plugins'
-    | 'macros'
-    | 'hotkeys'
-    | 'profiles'
-    | 'tester'
-    | 'settings';
+    'connect' | 'keymap' | 'lighting' | 'plugins' | 'hotkeys' | 'profiles' | 'tester' | 'settings';
 
   const ICONS: Record<TabId, IconName> = {
     connect: 'plug',
     keymap: 'keyboard',
     lighting: 'lighting',
     plugins: 'plugins',
-    macros: 'macros',
     hotkeys: 'hotkeys',
     profiles: 'profiles',
     tester: 'tester',
@@ -88,20 +78,12 @@
         visible: ready && (controller.definition?.menus.length ?? 0) > 0,
       },
       { id: 'plugins', label: 'Live lights', visible: true },
-      {
-        id: 'macros',
-        label: 'Keyboard macros',
-        visible: ready && (controller.info?.macroCount ?? 0) > 0,
-      },
       { id: 'hotkeys', label: 'Hotkeys', visible: profiles !== null },
       { id: 'profiles', label: 'Profiles', visible: profiles !== null },
       { id: 'tester', label: 'Key tester', visible: ready },
       { id: 'settings', label: 'Settings', visible: true },
     ].filter((tab) => tab.visible) as { id: TabId; label: string }[],
   );
-
-  /** Everything else saves itself. */
-  const unsaved = (tab: TabId) => tab === 'macros' && controller.macroDraft !== null;
 
   // Kept while the keyboard is away, so its tab is back when the keyboard is.
   let active = $state<TabId>('keymap');
@@ -200,13 +182,6 @@
     >
       <Icon name={ICONS[tab.id]} size={17} />
       <span>{tab.label}</span>
-      {#if unsaved(tab.id)}
-        <span class="unsaved" title="Unsaved changes" aria-hidden="true"></span><span
-          class="sr-only"
-        >
-          (unsaved changes)
-        </span>
-      {/if}
     </button>
   {/each}
 </div>
@@ -238,8 +213,6 @@
         musicKeys={barMusic}
       />
     {/key}
-  {:else if current === 'macros'}
-    <MacrosTab {controller} {toasts} {confirm} />
   {:else if current === 'hotkeys' && profiles}
     <HotkeysTab
       store={profiles}
@@ -320,14 +293,6 @@
     color: var(--text);
     background: var(--accent-soft);
     box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 45%, transparent);
-  }
-
-  .unsaved {
-    width: 0.5rem;
-    height: 0.5rem;
-    border-radius: 50%;
-    /* A border, as high contrast modes drop backgrounds. */
-    border: 0.25rem solid var(--accent);
   }
 
   .tab.active :global(.icon) {

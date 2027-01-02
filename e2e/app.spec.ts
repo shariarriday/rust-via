@@ -65,15 +65,67 @@ test('hides lighting options that do not apply to the effect', async ({ page }) 
   expect(errors).toEqual([]);
 });
 
-test('edits and saves a macro', async ({ page }) => {
+test('changes a keyboard macro, which saves itself, and undoes that', async ({ page }) => {
   const errors = await openDemo(page);
-  await page.getByRole('tab', { name: 'Keyboard macros' }).click();
-  const editor = page.getByLabel('Macro 0 text');
+  const macros = page.getByRole('region', { name: 'Keyboard macros' });
+  await macros.getByRole('button', { name: 'Keyboard macros' }).click();
+  const line = macros.getByRole('button', { name: /^M0/ });
+  await line.click();
+  const editor = macros.getByLabel('What M0 types');
   await expect(editor).toHaveValue('Hello from my NUT65!{KC_ENT}');
-  await editor.fill('Thanks!{250}{KC_LCTL,KC_S}');
-  await page.getByRole('button', { name: 'Save macros' }).click();
-  await expect(page.getByText('Macros saved to the keyboard.')).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Save macros' })).toBeDisabled();
+  await editor.fill('Thanks!{250}');
+  await expect(macros.getByText('Saves when you leave this macro.')).toBeVisible();
+  // At the cursor, and still in the same entry.
+  await macros.getByLabel('Key to insert').selectOption('KC_ENT');
+  await macros.getByRole('button', { name: 'Insert key' }).click();
+  await expect(editor).toHaveValue('Thanks!{250}{KC_ENT}');
+  await expect(macros.getByText('Saves when you leave this macro.')).toBeVisible();
+  await page.getByRole('button', { name: 'Layer 1', exact: true }).click();
+  await expect(macros.getByText('Saved on the keyboard.')).toBeVisible();
+  await expect(line).toContainText('Type “Thanks!”, wait 250 ms, press Enter');
+
+  // What is wrong stays where it is, and the keyboard goes on with the other.
+  await editor.fill('{KC_NOPE}');
+  await page.getByRole('button', { name: 'Layer 0', exact: true }).click();
+  await expect(macros.getByText('Not saved: Unknown key "KC_NOPE".')).toBeVisible();
+  await expect(macros.getByText('Saved on the keyboard, except M0.')).toBeVisible();
+  await page.getByRole('button', { name: 'Undo' }).click();
+  await expect(line).toContainText('Type “Thanks!”');
+  await page.getByRole('button', { name: 'Undo' }).click();
+  await expect(line).toContainText('Type “Hello from my NUT65!”, press Enter');
+  await expect(macros.getByText('Saved on the keyboard.')).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
+test('gets from a key to its keyboard macro and back', async ({ page }) => {
+  const errors = await openDemo(page);
+  const key = page.getByTestId('key-0-1');
+  await key.click();
+  await page.getByLabel('Search keycodes').fill('MC_5');
+  await page
+    .getByRole('group', { name: 'Keycodes' })
+    .getByRole('button', { name: /^MC_5:/ })
+    .click();
+  await page.getByRole('button', { name: 'Write macro M5' }).click();
+  const macros = page.getByRole('region', { name: 'Keyboard macros' });
+  const editor = macros.getByLabel('What M5 types');
+  await expect(editor).toBeFocused();
+  await page.keyboard.type('Kind regards');
+  await page.getByRole('button', { name: 'Layer 2', exact: true }).click();
+  await expect(macros.getByRole('button', { name: /^M5/ })).toContainText('Type “Kind regards”');
+  await expect(macros.getByText('Saved on the keyboard.')).toBeVisible();
+
+  await macros.getByRole('button', { name: 'Show 1 on layer 0' }).click();
+  await expect(key).toBeFocused();
+  await expect(key).toBeInViewport();
+  await expect(page.getByRole('button', { name: 'Edit macro M5' })).toBeVisible();
+
+  // Deleting it asks nothing, and can be taken back.
+  await macros.getByRole('button', { name: 'Delete M5' }).click();
+  await expect(macros.getByRole('button', { name: /^M5/ })).toHaveCount(0);
+  await page.getByRole('button', { name: 'Undo', exact: true }).last().click();
+  await expect(macros.getByRole('button', { name: /^M5/ })).toBeFocused();
+  await expect(macros.getByRole('button', { name: /^M5/ })).toContainText('Kind regards');
   expect(errors).toEqual([]);
 });
 
@@ -156,14 +208,19 @@ test('works on a narrow screen', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   const errors = await openDemo(page);
   await expect(page.getByTestId('key-0-0')).toBeVisible();
-  await page.getByRole('tab', { name: 'Keyboard macros' }).click();
-  await expect(page.getByLabel('Macro 0 text')).toBeVisible();
+  const macros = page.getByRole('region', { name: 'Keyboard macros' });
+  const unfold = async () => {
+    await macros.getByRole('button', { name: 'Keyboard macros' }).click();
+    await macros.getByRole('button', { name: /^M0/ }).click();
+    await expect(macros.getByLabel('What M0 types')).toBeVisible();
+  };
 
   // Down to a window of 640 pixels at a zoom of 200%.
   for (const width of [420, 390, 320]) {
     await page.setViewportSize({ width, height: 844 });
     for (const tab of await page.getByRole('tab').all()) {
       await tab.click();
+      if ((await tab.innerText()) === 'Keymap') await unfold();
       const wide = await page.evaluate(() => document.documentElement.scrollWidth);
       expect(wide, `${await tab.innerText()} at ${width}`).toBeLessThanOrEqual(width);
     }

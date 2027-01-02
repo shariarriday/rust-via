@@ -3,7 +3,12 @@ import type { SimulatedKeyboard } from '$lib/device/simulated-keyboard';
 import type { Cause, RestorePoint } from '$lib/backup/history';
 import type { Legends } from '$lib/keycodes/legends';
 import type { LayerOverlaySettings, LayerOverlayStatus, OverlayView } from '$lib/layers/model';
-import type { KeyboardRefusal, Native, NativeKeyboardInfo } from '$lib/native';
+import {
+  isSameKeyboard,
+  type KeyboardRefusal,
+  type Native,
+  type NativeKeyboardInfo,
+} from '$lib/native';
 import { DemoPlugins } from '$lib/plugins/demo';
 import type { LightsStatus, PluginFolder } from '$lib/plugins/model';
 import type { InstalledApp } from '$lib/profiles/apps';
@@ -475,15 +480,17 @@ export class FakeNative extends DemoPlugins implements Native {
   }
 
   /** One at a time, as in the Rust core. */
-  viaRequest(command: Uint8Array): Promise<Uint8Array> {
-    const reply = this.lastRequest.then(() => this.ask(command));
+  viaRequest(command: Uint8Array, to?: NativeKeyboardInfo): Promise<Uint8Array> {
+    const reply = this.lastRequest.then(() => this.ask(command, to));
     this.lastRequest = reply.catch(() => undefined);
     return reply;
   }
 
-  private async ask(command: Uint8Array): Promise<Uint8Array> {
+  private async ask(command: Uint8Array, to = this.current?.info): Promise<Uint8Array> {
     const keyboard = this.current?.keyboard;
     if (!keyboard) throw new Error('no keyboard is connected');
+    if (!isSameKeyboard(this.current!.info, to ?? null))
+      throw new Error('another keyboard is in use now');
     return new Promise((resolve, reject) => {
       const stop = keyboard.onInputReport((reply) => {
         stop();

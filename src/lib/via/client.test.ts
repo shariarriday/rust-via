@@ -1,6 +1,9 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+import type { SimulatedKeyboard } from '$lib/device/simulated-keyboard';
+import type { CommandChannel } from '$lib/hid/command-channel';
 import { UnsupportedCommandError } from '$lib/hid/errors';
 import { connectClient, smallKeyboard } from '../../test/fixtures';
+import { chunkRanges, u16 } from './bytes';
 import { Command } from './constants';
 import { createKeymap } from './keymap';
 
@@ -62,24 +65,89 @@ describe('ViaClient', () => {
     expect(await client.getMacroBufferSize()).toBe(64);
   });
 
-  it('writes macros like VIA: reset, busy marker, data, clear marker', async () => {
-    const { client, device } = await connectClient(smallKeyboard());
-    const data = Array.from({ length: 40 }, (_, i) => (i % 2 === 0 ? 0x61 : 0));
-    const before = device.receivedReports.length;
-    await client.writeMacroBuffer(data, 64);
-    const sent = device.receivedReports.slice(before);
-    expect(sent[0]?.[0]).toBe(Command.MacroReset);
-    expect(Array.from(sent[1]!.slice(0, 5))).toEqual([Command.MacroSetBuffer, 0, 63, 1, 0xff]);
-    expect(Array.from(sent.at(-1)!.slice(0, 5))).toEqual([Command.MacroSetBuffer, 0, 63, 1, 0x00]);
-    expect(Array.from((await client.readMacroBuffer(64)).slice(0, 40))).toEqual(data);
-    expect(device.macroBytes[63]).toBe(0);
-  });
-
-  it('refuses macro data larger than the buffer', async () => {
-    const { client } = await connectClient(smallKeyboard());
-    await expect(client.writeMacroBuffer(new Array<number>(65).fill(1), 64)).rejects.toThrow(
-      RangeError,
+  describe('writing macros', () => {
+    const SIZE = 896;
+    const memory = (...texts: string[]) => {
+      const bytes = texts.flatMap((text) => [...new TextEncoder().encode(text), 0]);
+      return [...bytes, ...new Array<number>(SIZE - bytes.length).fill(0)];
+    };
+    const BEFORE = memory(
+      'Kind regards, somebody who types this often',
+      'git status',
+      'x'.repeat(300),
     );
+    const AFTER = memory(
+      'Kind regards, somebody who typed this often',
+      'git status',
+      'x'.repeat(300),
+    );
+
+    const keyboard = () =>
+      connectClient(smallKeyboard({ macroBufferSize: SIZE, macroData: BEFORE }));
+    const writes = ({ receivedReports }: SimulatedKeyboard) =>
+      receivedReports
+        .filter(([command]) => command === Command.MacroSetBuffer)
+        .map((report) => [(report[1]! << 8) + report[2]!, report[3], report[4]]);
+
+    /** As the app did before, and as VIA does: clear all, and write all of it again. */
+    async function likeVia(channel: CommandChannel, data: number[]) {
+      const mark = (byte: number) =>
+        channel.send([Command.MacroSetBuffer, ...u16(SIZE - 1), 1, byte]);
+      await channel.send([Command.MacroReset]);
+      await mark(0xff);
+      for (const { offset, length } of chunkRanges(data.length, 28)) {
+        const bytes = data.slice(offset, offset + length);
+        await channel.send([Command.MacroSetBuffer, ...u16(offset), length, ...bytes]);
+      }
+      await mark(0);
+    }
+
+    it('costs three bytes for one letter, where clearing it all cost hundreds', async () => {
+      const before = await keyboard();
+      await likeVia(before.channel, AFTER.slice(0, 356));
+      const now = await keyboard();
+      await now.client.writeMacroBuffer(BEFORE, AFTER);
+      for (const { device } of [before, now]) expect([...device.macroBytes]).toEqual(AFTER);
+      // Each of the 353 characters twice, and the mark twice.
+      expect([before.device.macroWear, now.device.macroWear]).toEqual([2 * 353 + 2, 1 + 2]);
+    });
+
+    it('marks the end, writes the blocks that differ, and takes the mark away', async () => {
+      const { client, device } = await keyboard();
+      await client.writeMacroBuffer(BEFORE, AFTER);
+      expect(writes(device)).toEqual([
+        [SIZE - 1, 1, 0xff],
+        [28, 28, AFTER[28]],
+        [SIZE - 1, 1, 0],
+      ]);
+      await client.writeMacroBuffer(AFTER, AFTER);
+      expect(writes(device), 'nothing differs').toHaveLength(3);
+    });
+
+    it('finishes what was cut off, also when only the mark is left', async () => {
+      const { client, device } = await keyboard();
+      const half = [...BEFORE.slice(0, -1), 0xff];
+      await client.writeMacroBuffer(half, AFTER);
+      expect(writes(device).map(([at]) => at)).toEqual([28, SIZE - 1]);
+      await client.writeMacroBuffer([...AFTER.slice(0, -1), 0xff], AFTER);
+      expect(writes(device).slice(2)).toEqual([[SIZE - 1, 1, 0]]);
+    });
+
+    it('reads what it wrote, and writes again what the keyboard did not keep', async () => {
+      const { client, device } = await keyboard();
+      const read = vi.spyOn(client, 'readMacroBuffer');
+      const stale = Uint8Array.from([...BEFORE.slice(0, -1), 0xff]);
+      read.mockResolvedValueOnce(stale);
+      await client.writeMacroBuffer(BEFORE, AFTER);
+      expect(writes(device).map(([at]) => at)).toEqual([SIZE - 1, 28, 28, SIZE - 1]);
+
+      // Nobody knows what is there, so the mark stays and no macro is played.
+      read.mockResolvedValue(stale);
+      await expect(client.writeMacroBuffer(AFTER, BEFORE.with(0, 1))).rejects.toThrow(
+        'did not keep the macros',
+      );
+      expect(device.macroBytes.at(-1)).toBe(0xff);
+    });
   });
 
   it('reads, writes and saves custom values on protocol 11+', async () => {

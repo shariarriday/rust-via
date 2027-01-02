@@ -102,9 +102,14 @@ export function planRestore(json: unknown, source: string, places: SetupPlaces):
   // Says what is wrong before anything is asked or replaced.
   if (keyboard) controller.readBackup(json);
 
-  const lighting = isObject(json) && json.customValues !== undefined;
+  const has = (part: string) => isObject(json) && json[part] !== undefined;
+  const onKeyboard = [
+    'keymap',
+    ...(has('macros') ? ['macros'] : []),
+    ...(has('customValues') ? ['lighting'] : []),
+  ];
   const parts = [
-    keyboard && `keymap${lighting ? ', macros and lighting' : ' and macros'} on the keyboard`,
+    keyboard && `${new Intl.ListFormat('en-GB').format(onKeyboard)} on the keyboard`,
     desktop && 'profiles, hotkeys and live lights on this computer',
   ].filter(Boolean);
   const what = parts.length > 1 ? `The ${parts.join(', and the ')},` : `The ${parts[0]}`;

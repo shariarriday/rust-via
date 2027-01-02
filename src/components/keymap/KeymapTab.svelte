@@ -3,17 +3,21 @@
   import KeyboardView from '../keyboard/KeyboardView.svelte';
   import KeyCap from '../keyboard/KeyCap.svelte';
   import ComputerKeyCard from './ComputerKeyCard.svelte';
+  import KeyboardMacros from './KeyboardMacros.svelte';
   import KeycodePicker from './KeycodePicker.svelte';
   import KeymapCheck from './KeymapCheck.svelte';
   import LayerOverlayCard from './LayerOverlayCard.svelte';
   import PrintLayers from './PrintLayers.svelte';
+  import { tick } from 'svelte';
   import { gridLayout, resolveLayout } from '$lib/definition/layout';
   import type { LayoutKey } from '$lib/definition/types';
   import { keycodeNameForCode } from '$lib/keycodes/browser';
-  import { checkKeymap, type Advice } from '$lib/keycodes/check';
+  import { checkKeymap, type Position } from '$lib/keycodes/check';
   import type { KeycodeCodec, KeyLegend } from '$lib/keycodes/codec';
   import type { LayerBackend } from '$lib/layers/model';
+  import { macroOn, playersOf } from '$lib/macros/players';
   import { computerLegend } from '$lib/profiles/computer-keys';
+  import type { Undoable } from '$lib/state/edits.svelte';
   import type { KeyboardController } from '$lib/state/keyboard-controller.svelte';
   import type { PluginsStore } from '$lib/state/plugins.svelte';
   import type { ProfilesStore } from '$lib/state/profiles.svelte';
@@ -54,6 +58,19 @@
       macros: controller.macros,
     }),
   );
+  const players = $derived(
+    playersOf({
+      keymap: controller.keymap,
+      codec,
+      keys: order,
+      printed: controller.model.defaultKeymap[0] ?? [],
+    }),
+  );
+  let macros = $state<KeyboardMacros>();
+  let stage = $state<HTMLElement>();
+  const hasMacros = $derived(controller.macroMemory.count > 0);
+  /** The macro that the selected key plays. */
+  const played = $derived(hasMacros ? macroOn(selectedCode, codec) : null);
   const references = $derived(profiles?.references(plugins.plugins));
 
   function keycodeAt(key: LayoutKey): number {
@@ -67,11 +84,31 @@
     return onComputer ?? codec.describe(code);
   }
 
-  function show({ layer: on, key }: Advice) {
+  function show({ layer: on, key }: { layer: number; key: Position | null }) {
     layer = on;
     swapping = false;
     selectedIndex = order.find((k) => k.row === key?.row && k.col === key.col)?.index ?? null;
   }
+
+  /** Goes to a key from further down. */
+  async function goToKey({ layer, row, col }: Position & { layer: number }) {
+    show({ layer, key: { row, col } });
+    await tick();
+    stage?.querySelector<HTMLElement>('[aria-pressed="true"]')?.focus();
+  }
+
+  /** Has whoever undoes something in a macro see it. */
+  const edits: Undoable = {
+    get canUndo() {
+      return controller.canUndo;
+    },
+    get canRedo() {
+      return controller.canRedo;
+    },
+    undo: () => unfold(controller.undo()),
+    redo: () => unfold(controller.redo()),
+  };
+  const unfold = (changed: readonly number[]) => changed.length && macros?.unfold();
 
   function select(key: LayoutKey) {
     if (swapping && selected) {
@@ -100,9 +137,11 @@
   async function assign(code: number) {
     const key = selected;
     if (!key) return;
-    const position = order.indexOf(key);
-    selectedIndex = order[position + 1]?.index ?? null;
-    if (selectedIndex === null) capturing = false;
+    // On to the next one, unless there is a macro to write for this one first.
+    if (!hasMacros || macroOn(code, codec) === null) {
+      selectedIndex = order[order.indexOf(key) + 1]?.index ?? null;
+      if (selectedIndex === null) capturing = false;
+    }
     await controller.setKeycode(layer, key.row, key.col, code);
   }
 
@@ -140,7 +179,7 @@
     {/each}
   </div>
   <div class="edits" role="group" aria-label="Edit keys">
-    <UndoButtons of={controller} withoutKeys={capturing && selected !== null} />
+    <UndoButtons of={edits} withoutKeys={capturing && selected !== null} />
     <button
       class="btn btn-sm"
       class:active={swapping}
@@ -167,7 +206,7 @@
   </label>
 </div>
 
-<div class="stage">
+<div class="stage" bind:this={stage}>
   <KeyboardView {layout} label="Layer {layer} keymap">
     {#snippet key(k, box)}
       {@const legend = legendOf(keycodeAt(k))}
@@ -219,6 +258,11 @@
     {#if selected && selectedCode !== null}
       <strong>Layer {layer} · row {selected.row}, column {selected.col}</strong>
       <span class="muted">{legendOf(selectedCode).title}</span>
+      {#if played !== null}
+        <button class="btn btn-sm" onclick={() => void macros?.enter(played)}>
+          {controller.macroMemory.has(played) ? 'Edit' : 'Write'} macro M{played}
+        </button>
+      {/if}
       {#if swapping}
         <span class="hint">Click the key it should trade places with.</span>
       {:else if capturing}
@@ -242,6 +286,17 @@
     onpick={(code) => assign(code)}
   />
 </div>
+
+{#if hasMacros}
+  <KeyboardMacros
+    bind:this={macros}
+    {controller}
+    {toasts}
+    {players}
+    hasOthers={profiles !== null}
+    onkey={goToKey}
+  />
+{/if}
 
 {#if native && definition && !controller.isDemo}
   <LayerOverlayCard {controller} {definition} backend={native} />

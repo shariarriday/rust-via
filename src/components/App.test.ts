@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import App from '../App.svelte';
 import { SimulatedKeyboard } from '$lib/device/simulated-keyboard';
 import { KeycodeCodec } from '$lib/keycodes/codec';
+import { shareProfile } from '$lib/profiles/share';
 import { FakeNative, newProfile } from '../test/fake-native';
 import { freshNut65, nut65Keyboard } from '../test/fixtures';
 
@@ -123,8 +124,198 @@ describe('App', () => {
     await fireEvent.blur(window);
     await new Promise((resolve) => setTimeout(resolve, 20));
     expect(native.profiles.macros[0]?.text).toBe('Hello');
-    native.close();
+    native.showWindow(false);
     await waitFor(() => expect(native.profiles.macros[0]?.text).toBe('Hel'));
+  });
+
+  it('rests while its window is closed, and is as it was afterwards', async () => {
+    const native = new FakeNative();
+    native.plug(nut65Keyboard());
+    native.profiles.profiles.push(newProfile('Code', { apps: ['code'] }));
+    const asked = vi.spyOn(native, 'viaRequest');
+    render(App, { props: { native } });
+    await fireEvent.click(await screen.findByRole('tab', { name: 'Profiles' }));
+    await fireEvent.click(await screen.findByRole('button', { name: /^Code/ }));
+    await fireEvent.click(await screen.findByRole('tab', { name: 'Key tester' }));
+    const goesOn = async () => {
+      const before = asked.mock.calls.length;
+      await waitFor(() => expect(asked.mock.calls.length).toBeGreaterThan(before + 2));
+    };
+    await goesOn();
+    screen.getByRole('button', { name: 'Reset' }).focus();
+
+    native.showWindow(false);
+    await waitFor(() => expect(screen.queryByTestId('tested-count')).not.toBeInTheDocument());
+    // One may still have been on its way.
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    const closed = asked.mock.calls.length;
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    expect(asked).toHaveBeenCalledTimes(closed);
+
+    native.showWindow(true);
+    expect(await screen.findByTestId('tested-count')).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: 'Key tester' })).toHaveFocus();
+    await goesOn();
+    await fireEvent.click(screen.getByRole('tab', { name: 'Profiles' }));
+    expect(screen.getByLabelText('Name')).toHaveValue('Code');
+  });
+
+  it('draws nothing after a start without a window, until it opens', async () => {
+    const native = new FakeNative();
+    native.open = false;
+    render(App, { props: { native } });
+    // The app itself is at work.
+    expect(await screen.findByText(/^Closing this window/)).toBeInTheDocument();
+    await waitFor(() => expect(native.unsaved).toBe(false));
+    expect(screen.getByRole('tabpanel')).toBeEmptyDOMElement();
+    const before = document.activeElement;
+    native.showWindow(true);
+    expect(await screen.findByText(/Waiting for a keyboard/)).toBeInTheDocument();
+    // Nothing had the focus that could be given back.
+    expect(before).toHaveFocus();
+  });
+
+  it('follows the keyboard while its window is closed', async () => {
+    const native = new FakeNative();
+    native.open = false;
+    render(App, { props: { native } });
+    native.plug(nut65Keyboard(), 'Desk');
+    expect(await screen.findByText('Desk')).toBeInTheDocument();
+    await waitFor(() => expect(tabNames()).toContain('Keymap'));
+    expect(screen.queryByTestId('key-0-0')).not.toBeInTheDocument();
+    native.showWindow(true);
+    expect(await screen.findByTestId('key-0-0')).toBeInTheDocument();
+  });
+
+  it('shows itself when the core cannot tell whether the window is open', async () => {
+    const native = new FakeNative();
+    native.windowShown = () => Promise.reject(new Error('no answer'));
+    render(App, { props: { native } });
+    expect(await screen.findByText(/Waiting for a keyboard/)).toBeInTheDocument();
+  });
+
+  it('saves a name that was typed but not left when its window is closed', async () => {
+    const native = new FakeNative();
+    native.plug(nut65Keyboard());
+    native.profiles.scenes = [{ name: 'Evening', lighting: [] }];
+    render(App, { props: { native } });
+    await fireEvent.click(await screen.findByRole('tab', { name: 'Lighting' }));
+    const name = await screen.findByDisplayValue<HTMLInputElement>('Evening');
+    name.focus();
+    await fireEvent.input(name, { target: { value: 'Late' } });
+    // A browser does so by itself. Some do not when the field is just taken away.
+    name.addEventListener('blur', () => void fireEvent.change(name));
+    native.showWindow(false);
+    await waitFor(() => expect(native.profiles.scenes[0]?.name).toBe('Late'));
+    await waitFor(() => expect(name).not.toBeInTheDocument());
+  });
+
+  it('ends the key test when its window is closed', async () => {
+    const native = new FakeNative();
+    native.plug(nut65Keyboard());
+    render(App, { props: { native } });
+    const tester = await screen.findByRole('tab', { name: 'Key tester' });
+    await fireEvent.click(tester, { detail: 1 });
+    expect(await screen.findByRole('button', { name: 'Stop testing' })).toBeInTheDocument();
+    native.showWindow(false);
+    await waitFor(() => expect(screen.queryByTestId('tested-count')).not.toBeInTheDocument());
+    native.showWindow(true);
+    expect(await screen.findByRole('button', { name: 'Start testing' })).toBeInTheDocument();
+    expect(await fireEvent.keyDown(document.body, { key: 'Tab' })).toBe(true);
+  });
+
+  it('keeps a question, its answers and its focus while its window is closed', async () => {
+    const native = new FakeNative();
+    render(App, { props: { native } });
+    await fireEvent.click(await screen.findByRole('tab', { name: 'Profiles' }));
+    const run = { trigger: 'F1', action: 'run', value: 'calc', when: 'press', enabled: true };
+    const profile = newProfile('Code', { apps: ['code'], bindings: [run as never] });
+    const text = JSON.stringify(shareProfile({ profile, macros: [], scenes: [] }));
+    await fireEvent.change(await screen.findByLabelText('Profile file to import'), {
+      target: { files: [new File([text], 'code.json')] },
+    });
+    const tick = await screen.findByRole('checkbox', { name: /^F1/ });
+    expect(tick).not.toBeChecked();
+    await fireEvent.click(tick);
+    tick.focus();
+    native.showWindow(false);
+    await waitFor(() => expect(screen.getByRole('tabpanel')).toBeEmptyDOMElement());
+    native.showWindow(true);
+    await screen.findByLabelText('Profile file to import');
+    expect(tick).toBeChecked();
+    expect(tick).toHaveFocus();
+    await fireEvent.click(screen.getByRole('button', { name: 'Add profile' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    expect(native.profiles.profiles[1]?.bindings[0]?.enabled).toBe(true);
+  });
+
+  it('is as large as the user wants, also after a start', async () => {
+    const native = new FakeNative();
+    const { unmount } = render(App, { props: { native } });
+    await fireEvent.click(await screen.findByRole('tab', { name: 'Settings' }));
+    expect(await screen.findByText(/is drawn at 100%/)).toBeInTheDocument();
+    const press = (key: string) => fireEvent.keyDown(document.body, { key, ctrlKey: true });
+    // It is false where the page has used the key.
+    expect(await press('=')).toBe(false);
+    expect(await press('+')).toBe(false);
+    expect(native.factor).toBe(1.25);
+    expect(screen.getByText(/is drawn at 125%/)).toBeInTheDocument();
+    unmount();
+
+    const later = new FakeNative();
+    render(App, { props: { native: later } });
+    await waitFor(() => expect(later.factor).toBe(1.25));
+    await press('0');
+    expect(later.factor).toBe(1);
+  });
+
+  it('leaves its size to the browser, and a shortcut to the field that records it', async () => {
+    const { unmount } = render(App, { props: { native: null } });
+    const plus = { key: '+', code: 'Equal', ctrlKey: true };
+    expect(await fireEvent.keyDown(document.body, plus)).toBe(true);
+    unmount();
+    const native = new FakeNative();
+    const hotkey = { action: 'run', value: 'calc', when: 'press', enabled: true } as const;
+    native.profiles.profiles[0]!.bindings = [{ ...hotkey, trigger: 'F1' }];
+    render(App, { props: { native } });
+    await fireEvent.click(await screen.findByRole('tab', { name: 'Hotkeys' }));
+    await fireEvent.click(await screen.findByRole('button', { name: /^F1/ }));
+    await fireEvent.click(screen.getByRole('button', { name: /^Record/ }));
+    const field = screen.getByLabelText('Key or shortcut');
+    await fireEvent.keyDown(field, plus);
+    expect(field).toHaveValue('Ctrl+EQL');
+    expect(native.factor).toBe(1);
+  });
+
+  it("has the web view's menu only for text", async () => {
+    const native = new FakeNative();
+    const { unmount } = render(App, { props: { native } });
+    await fireEvent.click(await screen.findByRole('tab', { name: 'Profiles' }));
+    // It is false where the page has done without the menu.
+    expect(await fireEvent.contextMenu(await screen.findByLabelText('Name'))).toBe(true);
+    expect(await fireEvent.contextMenu(screen.getByRole('tab', { name: 'Profiles' }))).toBe(false);
+    unmount();
+    render(App, { props: { native: null } });
+    expect(await fireEvent.contextMenu(screen.getByText('Running in a browser'))).toBe(true);
+  });
+
+  it('starts the key test with a click, but not for whoever passes by with the keys', async () => {
+    render(App, { props: { native: null } });
+    await fireEvent.click(screen.getByRole('button', { name: 'Try the demo' }));
+    const tester = await screen.findByRole('tab', { name: 'Key tester' });
+    await fireEvent.click(tester, { detail: 1 });
+    expect(screen.getByRole('button', { name: 'Stop testing' })).toBeInTheDocument();
+    // Nor do the arrow keys leave the tab then.
+    await fireEvent.keyDown(tester, { key: 'ArrowRight' });
+    expect(tester).toHaveAttribute('aria-selected', 'true');
+
+    const macros = screen.getByRole('tab', { name: 'Keyboard macros' });
+    await fireEvent.click(macros, { detail: 1 });
+    await fireEvent.keyDown(macros, { key: 'ArrowRight' });
+    expect(tester).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByRole('button', { name: 'Start testing' })).toBeInTheDocument();
+    await fireEvent.keyDown(tester, { key: 'ArrowRight' });
+    expect(tester).toHaveAttribute('aria-selected', 'false');
   });
 
   it('has the focus on its tab when something came back on another one', async () => {
@@ -276,6 +467,16 @@ describe('App', () => {
     // Whoever comes back to the tab begins at the list again.
     await fireEvent.click(screen.getByRole('tab', { name: /^Profiles/ }));
     await fireEvent.click(screen.getByRole('tab', { name: /^Hotkeys/ }));
+    expect(screen.queryByLabelText('Key or shortcut')).not.toBeInTheDocument();
+
+    // So does whoever has closed the window meanwhile.
+    await fireEvent.click(screen.getByRole('tab', { name: /^Profiles/ }));
+    await fireEvent.click(screen.getByRole('button', { name: 'Show what is not active' }));
+    expect(await screen.findByLabelText('Key or shortcut')).toBeInTheDocument();
+    native.showWindow(false);
+    await waitFor(() => expect(screen.getByRole('tabpanel')).toBeEmptyDOMElement());
+    native.showWindow(true);
+    expect(await screen.findByRole('button', { name: /^F1/ })).toBeInTheDocument();
     expect(screen.queryByLabelText('Key or shortcut')).not.toBeInTheDocument();
   });
 

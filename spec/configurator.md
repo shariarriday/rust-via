@@ -250,6 +250,13 @@ Only in the desktop app. See [profiles.md](profiles.md#hotkeys-tab).
 
 - **Physical keys:** reads the keyboard's switch matrix about every 25 ms, and highlights keys
   that are down and keys that have been pressed. _Reset_ clears the history.
+- **During a test the keys do nothing else** in this window, so Tab, Enter, Alt, Esc and the F-keys can be tested,
+  too: none of them presses _Reset_ or leads out of the tab. A test begins with a click on the tab, or with _Start
+  testing_ for whoever gets there with the arrow keys. It ends with _Stop testing_, with another tab, with Esc pressed
+  twice in a row, when no key went down for 30 seconds, and when the window is closed. The page names the last three, so
+  nobody without a mouse is trapped when Esc is broken. A key that is stuck does not count as going down again. Alt+F4,
+  [Ctrl with plus, minus or 0](#settings) and a question that is open still get their keys, and what the system keeps to
+  itself, such as the Windows key, is out of reach.
 - **Unmapped positions:** matrix positions not drawn in the layout are listed, so a stuck or
   hidden switch is still visible.
 - **Demo:** the computer's keyboard drives the simulated one.
@@ -272,6 +279,9 @@ What people come for goes first, so that nobody has to scroll past USB ids to fi
   - **_Start at login_,** which is the same as in the tray;
   - **_Say on the screen what a hotkey did_,** the switch for [labels](profiles.md#labels), which the Hotkeys tab has, too;
   - **whether keys are drawn** with the [computer's layout](#legends);
+  - **how large everything is drawn,** from 50% to 200% in steps, and how to change that: with Ctrl and plus, minus or 0,
+    also on the number pad, as in a browser. It is remembered on this computer. Whoever records a shortcut gets these
+    keys as keys;
   - **_Quit_,** which asks first when keyboard macros were edited and not saved, or when the last edits of hotkeys and
     profiles [could not be](profiles.md#saving-and-undoing). Changes still on their way to the keyboard are written before.
 - **Backup:** exports a JSON file and restores it. The file holds:
@@ -382,8 +392,8 @@ these states:
   keyboard that stops answering gives a clear error instead of hanging the UI.
 - **Unplugging:** the controller cancels pending saves, and says so if there are any. The desktop app stays in the tab in use when that
   needs no keyboard, and shows the _Connect_ tab otherwise.
-- **Narrow windows and 200% zoom:** no page is wider than the window, down to 320 pixels. In the header, the
-  name of the keyboard gives way.
+- **Narrow windows and 200% zoom:** no page is wider than the window, down to 320 pixels. The smallest window has 360
+  at 200%. In the header, the name of the keyboard gives way.
 - **High contrast:** the focus ring is a shadow, which high contrast modes drop, so there is an outline as
   well, invisible elsewhere.
 - **Messages and confirmations:** errors and confirmations appear as toasts. One with a button stays for ten

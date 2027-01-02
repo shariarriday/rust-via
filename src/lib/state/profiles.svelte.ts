@@ -2,7 +2,7 @@ import { untrack } from 'svelte';
 import { SvelteMap } from 'svelte/reactivity';
 import type { ProfilesBackend } from '$lib/native';
 import type { References } from '$lib/profiles/actions';
-import { freeName, ownersOf, type Here } from '$lib/profiles/adopt';
+import { freeName, ownersOf, type Adopted, type Here } from '$lib/profiles/adopt';
 import { isListed, programOf } from '$lib/profiles/apps';
 import { listHotkeys, sameKeys } from '$lib/profiles/hotkeys';
 import type { Starter } from '$lib/profiles/starters';
@@ -164,6 +164,8 @@ export class ProfilesStore {
   tapTime = $state(200);
   status = $state<ProfilesStatus | null>(null);
   selected = $state(0);
+  /** Somebody's profile, while the user looks through it and has not added it. */
+  offered = $state.raw<Adopted | null>(null);
   loaded = $state(false);
   /** Why the last edits are not saved, if that failed. */
   problem = $state('');

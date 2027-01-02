@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { tick, type Snippet } from 'svelte';
+  import { tick, untrack, type Snippet } from 'svelte';
   import Icon, { type IconName } from './common/Icon.svelte';
   import HotkeysTab from './hotkeys/HotkeysTab.svelte';
   import KeymapTab from './keymap/KeymapTab.svelte';
@@ -34,6 +34,8 @@
     native: Native | null;
     app: AppStore | null;
     restorePoints: RestorePointsStore | null;
+    /** The window is open. While it is not, the tabs are not there, and so nothing in them works. */
+    shown?: boolean;
     /** Takes the place of the tabs that need a keyboard while there is none. */
     connect: Snippet;
   }
@@ -48,6 +50,7 @@
     native,
     app,
     restorePoints,
+    shown = true,
     connect,
   }: Props = $props();
 
@@ -106,11 +109,20 @@
   let hotkeysOf = $state.raw<Profile | null>(null);
   /** What the Hotkeys tab goes to when it opens. */
   let entry = $state.raw<Entry | null>(null);
+  /** The Key tester has the keys to itself. */
+  let testing = $state(false);
 
   function open(tab: TabId, profile: Profile | null = null) {
     active = tab;
     hotkeysOf = profile;
     entry = null;
+    testing = false;
+  }
+
+  function onClick(event: MouseEvent, tab: TabId) {
+    open(tab);
+    // Whoever gets there with the keys needs them to get on, and starts the test by themselves.
+    testing = tab === 'tester' && event.detail > 0;
   }
 
   function showEntry(one: Entry) {
@@ -143,6 +155,25 @@
   );
   const current = $derived(tabs.some((tab) => tab.id === active) ? active : tabs[0]!.id);
 
+  let panel = $state<HTMLElement>();
+  /** As tall as the tab was, so that the page is still scrolled to the same place later. */
+  let height = $state(0);
+  $effect.pre(() => {
+    if (shown) return;
+    height = untrack(() => panel?.offsetHeight ?? 0);
+    // Nobody wants to be taken to the same hotkey again, or to come back to keys that do nothing.
+    entry = null;
+    testing = false;
+  });
+  let wasClosed = false;
+  $effect(() => {
+    if (!shown) return;
+    // What had the focus is gone.
+    if (wasClosed && document.activeElement === document.body)
+      document.getElementById(`tab-${untrack(() => current)}`)?.focus({ preventScroll: true });
+    return () => (wasClosed = true);
+  });
+
   function onKeydown(event: KeyboardEvent, index: number) {
     const offset = event.key === 'ArrowRight' ? 1 : event.key === 'ArrowLeft' ? -1 : 0;
     if (!offset) return;
@@ -164,7 +195,7 @@
       aria-selected={current === tab.id}
       aria-controls="panel-{tab.id}"
       tabindex={current === tab.id ? 0 : -1}
-      onclick={() => open(tab.id)}
+      onclick={(event) => onClick(event, tab.id)}
       onkeydown={(event) => onKeydown(event, index)}
     >
       <Icon name={ICONS[tab.id]} size={17} />
@@ -180,8 +211,17 @@
   {/each}
 </div>
 
-<div id="panel-{current}" role="tabpanel" aria-labelledby="tab-{current}" class="panel">
-  {#if current === 'connect'}
+<div
+  id="panel-{current}"
+  role="tabpanel"
+  aria-labelledby="tab-{current}"
+  class="panel"
+  bind:this={panel}
+  style:min-height={shown ? undefined : `${height}px`}
+>
+  {#if !shown}
+    <!-- Nobody looks. -->
+  {:else if current === 'connect'}
     {@render connect()}
   {:else if current === 'keymap'}
     <KeymapTab {controller} {profiles} {plugins} {toasts} {native} />
@@ -222,7 +262,7 @@
       onlivelights={() => goTo('plugins')}
     />
   {:else if current === 'tester'}
-    <KeyTesterTab {controller} typing={native} />
+    <KeyTesterTab {controller} typing={native} bind:testing />
   {:else}
     <SettingsTab
       {controller}

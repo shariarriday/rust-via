@@ -64,7 +64,6 @@
   let appField = $state<HTMLFormElement>();
   let list = $state<HTMLElement>();
 
-  const references = $derived(store.references(plugins.plugins));
   const LIGHT = { color: '#ffffff', only: true };
 
   onMount(() => void store.loadComputer());
@@ -224,7 +223,7 @@
           </button>
         {/each}
         <button class="btn btn-sm" onclick={() => store.addProfile()}>New profile</button>
-        <ImportProfile {store} {references} {toasts} />
+        <ImportProfile {store} {toasts} />
         {#if suggestions.length}
           <p class="muted small">Recent apps</p>
           <div class="chip-tabs">

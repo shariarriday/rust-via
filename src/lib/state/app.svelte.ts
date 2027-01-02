@@ -4,10 +4,12 @@ import type { ConfirmStore } from './confirm.svelte';
 import type { KeyboardController } from './keyboard-controller.svelte';
 import type { ProfilesStore } from './profiles.svelte';
 import type { ToastStore } from './toasts.svelte';
+import { nextSize, sizeFrom, USUAL_SIZE, type ZoomKey } from '$lib/app/zoom';
 import { errorMessage } from '$lib/utils/async';
 
 /** Remembers that the user knows how the app starts and quits. */
 const WELCOMED = 'rust-via.welcomed';
+const SIZE = 'rust-via.size';
 
 interface Deps {
   readonly native: AppBackend;
@@ -26,20 +28,26 @@ export class AppStore {
   labels = $state.raw<LabelStatus | null>(null);
   /** Whether to tell how the app starts and quits, which happens once. */
   welcome = $state(false);
+  /** The window is open. While it is not, nothing is drawn or read that is only to be looked at. */
+  shown = $state(false);
+  /** How large everything in the window is drawn, in percent. */
+  size = $state(USUAL_SIZE);
 
   constructor(private readonly deps: Deps) {}
 
   /** Follows what the tray changes and asks. Resolves to a function that stops it. */
   async load(): Promise<() => void> {
-    const { native, storage, profiles } = this.deps;
+    const { native, storage } = this.deps;
+    const size = sizeFrom(storage?.getItem(SIZE));
+    // First, so that nobody sees it change.
+    if (size !== this.size) await this.draw(size);
     const stops = [
+      await this.followWindow(),
       await native.onStartAtLogin((on) => (this.startsAtLogin = on)),
       await native.onQuitAsked(() => {
         void native.quitHeard();
         void this.quit();
       }),
-      // Whoever does that is done with what they were typing.
-      await native.onWindowClosed(() => void profiles.done()),
     ];
     const about = await native.about();
     this.version = about.version;
@@ -47,6 +55,45 @@ export class AppStore {
     this.labels = await native.labels();
     this.welcome = !storage?.getItem(WELCOMED);
     return () => stops.forEach((stop) => stop());
+  }
+
+  private async followWindow(): Promise<() => void> {
+    const { native } = this.deps;
+    let told = false;
+    try {
+      const stop = await native.onWindowShown((shown) => {
+        told = true;
+        if (!shown) this.leave();
+        this.shown = shown;
+      });
+      const shown = await native.windowShown();
+      // That may be older than what was told meanwhile.
+      if (!told) this.shown = shown;
+      return stop;
+    } catch (error) {
+      // Rather work for nobody than show nothing.
+      this.shown = true;
+      throw error;
+    }
+  }
+
+  /** Whoever closes the window is done with what they were typing. */
+  private leave(): void {
+    // Some fields tell what is in them only when they are left, and this one is about to go. A
+    // question stays, and has the focus when the window is back.
+    const field = document.activeElement;
+    if (field instanceof HTMLElement && !field.closest('dialog')) field.blur();
+    void this.deps.profiles.done();
+  }
+
+  zoom(key: ZoomKey): void {
+    void this.draw(nextSize(this.size, key));
+    this.deps.storage?.setItem(SIZE, String(this.size));
+  }
+
+  private draw(size: number): Promise<void> {
+    this.size = size;
+    return this.attempt('Could not change the size', () => this.deps.native.zoom(size / 100));
   }
 
   /** What the keys are drawn with. */

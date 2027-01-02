@@ -89,6 +89,49 @@ test('detects key presses in the key tester', async ({ page }) => {
   expect(errors).toEqual([]);
 });
 
+test('tests Tab, Enter and the like, and lets go of them for whoever has no mouse', async ({
+  page,
+}) => {
+  const errors = await openDemo(page);
+  const tester = page.getByRole('tab', { name: 'Key tester' });
+  const count = page.getByTestId('tested-count');
+  await tester.click();
+  // Longer than it takes to look at the keys once.
+  const press = (key: string) => page.keyboard.press(key, { delay: 80 });
+  await press('F5');
+  await press('F10');
+  const keys = ['Tab', 'Enter', 'Space', 'Alt', 'ArrowRight', 'ArrowLeft', 'Escape'];
+  for (const key of keys) await press(key);
+  await expect(count).toHaveText(String(keys.length));
+  // Nor does a button react that was just clicked.
+  await page.getByRole('button', { name: 'Reset' }).click();
+  await expect(count).toHaveText('0');
+  await press('q');
+  await press('Enter');
+  await press('Space');
+  await expect(count).toHaveText('3');
+  await expect(tester).toHaveAttribute('aria-selected', 'true');
+
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('Escape');
+  const start = page.getByRole('button', { name: 'Start testing' });
+  await expect(start).toBeFocused();
+  await page.keyboard.press('Shift+Tab');
+  await expect(tester).toBeFocused();
+  // The arrow keys lead past it, and into it only when asked to.
+  await page.keyboard.press('ArrowRight');
+  await expect(page.getByRole('tab', { name: 'Settings' })).toBeFocused();
+  await page.keyboard.press('ArrowLeft');
+  await expect(tester).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(start).toBeFocused();
+  await page.keyboard.press('Space');
+  await expect(page.getByRole('button', { name: 'Stop testing' })).toBeVisible();
+  await page.keyboard.press('Tab');
+  await expect(page.getByRole('button', { name: 'Stop testing' })).toBeFocused();
+  expect(errors).toEqual([]);
+});
+
 test('exports a readable backup', async ({ page }) => {
   const errors = await openDemo(page);
   await page.getByRole('tab', { name: 'Settings' }).click();

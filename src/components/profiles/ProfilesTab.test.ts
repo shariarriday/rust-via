@@ -1,6 +1,6 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import { describe, expect, it, vi } from 'vitest';
-import ProfilesTab from './ProfilesTab.svelte';
+import ProfilesPage from '../../test/ProfilesPage.svelte';
 import { createDemoKeyboard } from '$lib/device/demo';
 import { BUILTIN_DEFINITIONS } from '$lib/definition/builtin';
 import { DefinitionRegistry } from '$lib/definition/registry';
@@ -32,8 +32,8 @@ async function setup(prepare: (native: FakeNative) => void = () => {}, keyboard 
   await plugins.refresh();
   const [onhotkeys, onentry, onlivelights] = [vi.fn(), vi.fn(), vi.fn()];
   const props = { controller, store, plugins, toasts, onhotkeys, onentry, onlivelights };
-  const { unmount } = render(ProfilesTab, { props });
-  const open = () => render(ProfilesTab, { props });
+  const { unmount } = render(ProfilesPage, { props });
+  const open = () => render(ProfilesPage, { props });
   const toast = () => toasts.items.at(-1)?.message;
   await screen.findByRole('navigation', { name: 'Profiles' });
   return { native, store, toasts, toast, onhotkeys, onentry, onlivelights, unmount, open };

@@ -10,7 +10,7 @@ use std::time::Duration;
 use anyhow::anyhow;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use tauri::{AppHandle, Emitter, Manager, State};
+use tauri::{AppHandle, Emitter, Manager, State, WebviewWindow};
 use tauri_plugin_autostart::ManagerExt;
 
 use crate::actions::{Act, Move, Power, Switch, Turn};
@@ -516,6 +516,29 @@ pub fn quit_soon(app: &AppHandle) {
     app.state::<Unsaved>()
         .save_soon(|| _ = app.emit("quit-asked", ()));
     app.exit(0);
+}
+
+/// Whether the window is open. It is not at first: see `show_main_window`.
+#[derive(Default)]
+pub struct Shown(AtomicBool);
+
+#[tauri::command]
+pub fn window_shown(state: State<Shown>) -> bool {
+    state.0.load(Ordering::Relaxed)
+}
+
+/// Tells the page that its window opens or has closed, which it does not see by itself on
+/// Windows. What is only there to be looked at rests meanwhile.
+pub fn tell_shown(app: &AppHandle, shown: bool) {
+    // First, for a page that begins to listen just after the event.
+    app.state::<Shown>().0.store(shown, Ordering::Relaxed);
+    let _ = app.emit("window-shown", shown);
+}
+
+/// Draws everything in the window larger or smaller: with 2, twice as large.
+#[tauri::command]
+pub fn zoom(window: WebviewWindow, factor: f64) -> Answer<()> {
+    answer(window.set_zoom(factor).map_err(Into::into))
 }
 
 // Things that can also be done from the tray or with a key

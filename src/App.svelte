@@ -7,6 +7,7 @@
   import Workspace from './components/Workspace.svelte';
   import ConfirmDialog from './components/common/ConfirmDialog.svelte';
   import Toasts from './components/common/Toasts.svelte';
+  import ImportOffer from './components/profiles/ImportOffer.svelte';
   import { BUILTIN_DEFINITIONS } from '$lib/definition/builtin';
   import { DefinitionRegistry } from '$lib/definition/registry';
   import {
@@ -27,6 +28,8 @@
   import { RestorePointsStore } from '$lib/state/restore-points.svelte';
   import { ToastStore } from '$lib/state/toasts.svelte';
   import { errorMessage } from '$lib/utils/async';
+  import { zoomKey } from '$lib/app/zoom';
+  import { isOnText } from '$lib/utils/text-menu';
   import { browserStorage } from '$lib/utils/storage';
 
   interface Props {
@@ -174,6 +177,17 @@
     profiles?.lookAway();
   }}
   onfocus={() => void legends.refresh()}
+  onkeydown={(event) => {
+    // Whoever records keys for a hotkey has taken them. A browser does this by itself.
+    const key = app && !event.defaultPrevented && zoomKey(event);
+    if (!key) return;
+    event.preventDefault();
+    app.zoom(key);
+  }}
+  oncontextmenu={(event) => {
+    // The web view's own menu can load the page anew, which would lose edits.
+    if (native && !isOnText(event)) event.preventDefault();
+  }}
 />
 
 <div class="app">
@@ -203,6 +217,7 @@
         {native}
         {app}
         {restorePoints}
+        shown={app?.shown}
         connect={connectScreen}
       />
     {:else}
@@ -216,6 +231,10 @@
 </div>
 
 <Toasts store={toasts} />
+<!-- Not in its tab, which goes away while the window is closed. -->
+{#if profiles?.offered}
+  <ImportOffer store={profiles} offer={profiles.offered} {plugins} {toasts} />
+{/if}
 <ConfirmDialog store={confirm} />
 
 <style>

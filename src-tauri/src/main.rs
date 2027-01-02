@@ -52,6 +52,7 @@ use plugins::{Context, Host};
 use screen::Displays;
 use typing::TypingStats;
 
+const MAIN_WINDOW: &str = "main";
 /// Launched at login: start in the tray instead of opening the window.
 const HIDDEN_ARG: &str = "--hidden";
 /// Run by Claude Code's status line and by task hooks, to report usage.
@@ -62,7 +63,9 @@ const SIGNAL_ARG: &str = "--signal";
 const DO_ARG: &str = "--do";
 
 pub fn show_main_window(app: &AppHandle) {
-    if let Some(window) = app.get_webview_window("main") {
+    if let Some(window) = app.get_webview_window(MAIN_WINDOW) {
+        // First, so that the page is at it while the window appears.
+        commands::tell_shown(app, true);
         let _ = window.show();
         let _ = window.unminimize();
         let _ = window.set_focus();
@@ -70,7 +73,7 @@ pub fn show_main_window(app: &AppHandle) {
 }
 
 fn main_window_in_front(app: &AppHandle) -> bool {
-    let window = app.get_webview_window("main");
+    let window = app.get_webview_window(MAIN_WINDOW);
     window.is_some_and(|window| window.is_focused().unwrap_or(false))
 }
 
@@ -211,6 +214,7 @@ fn main() {
         .device_event_filter(tauri::DeviceEventFilter::Always)
         .manage(connection.clone())
         .manage(commands::Unsaved::default())
+        .manage(commands::Shown::default())
         .invoke_handler(tauri::generate_handler![
             commands::keyboard,
             commands::keyboards,
@@ -261,6 +265,8 @@ fn main() {
             commands::check_everything,
             commands::problem_report,
             commands::open_page,
+            commands::window_shown,
+            commands::zoom,
             commands::note_unsaved,
             commands::quit_heard,
             commands::quit,
@@ -278,8 +284,9 @@ fn main() {
             if let WindowEvent::CloseRequested { api, .. } = event {
                 api.prevent_close();
                 let _ = window.hide();
-                // The page would not know, and what is being typed there is meant by now.
-                let _ = window.emit("window-closed", ());
+                if window.label() == MAIN_WINDOW {
+                    commands::tell_shown(window.app_handle(), false);
+                }
             }
         })
         .setup(move |app| {
@@ -312,4 +319,16 @@ fn main() {
             let _ = app.state::<Arc<TypingStats>>().save();
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn no_key_loads_the_page_anew() {
+        // That would lose keyboard macros that are not saved, and the steps to undo.
+        let config = include_str!("../tauri.conf.json");
+        let config: tauri::Config = serde_json::from_str(config).unwrap();
+        let mut windows = config.app.windows.iter();
+        assert!(windows.all(|window| !window.browser_accelerator_keys));
+    }
 }

@@ -168,6 +168,126 @@ test('tells how it starts and quits', async ({ page }) => {
   await expect(welcome).toHaveCount(0);
 });
 
+/** Closes the window, or opens it again, as far as the page can tell. */
+const showWindow = (page: Page, shown: boolean) =>
+  page.evaluate(
+    (shown) =>
+      (window as unknown as { tell: (...event: unknown[]) => void }).tell('window-shown', shown),
+    shown,
+  );
+
+test('rests while its window is closed, and is back where it was', async ({ page }) => {
+  await withCore(page);
+  await page.setViewportSize({ width: 1000, height: 400 });
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Got it' }).click();
+  await page.getByRole('tab', { name: 'Settings' }).click();
+  await page.getByRole('region', { name: 'Restore points' }).scrollIntoViewIfNeeded();
+  const scrolled = () => page.evaluate(() => window.scrollY);
+  await expect.poll(scrolled).toBeGreaterThan(50);
+  const before = await scrolled();
+  await showWindow(page, false);
+  await expect(page.getByRole('tabpanel').locator('*')).toHaveCount(0);
+  await expect(page.getByRole('tab', { name: 'Settings' })).toHaveAttribute(
+    'aria-selected',
+    'true',
+  );
+  await showWindow(page, true);
+  await expect(page.getByRole('region', { name: 'Restore points' })).toBeVisible();
+  expect(await scrolled()).toBe(before);
+
+  // What was typed, but not left, counts.
+  await page.getByRole('tab', { name: 'Profiles' }).click();
+  await page.getByLabel('Name', { exact: true }).fill('Everywhere');
+  await showWindow(page, false);
+  await expect(page.getByLabel('Name', { exact: true })).toHaveCount(0);
+  await showWindow(page, true);
+  await expect(page.getByLabel('Name', { exact: true })).toHaveValue('Everywhere');
+  await expect(page.getByRole('tab', { name: 'Profiles' })).toBeFocused();
+  const saved = await page.evaluate(
+    () => (window as unknown as { saved: (typeof ANSWERS.get_profiles)[] }).saved,
+  );
+  expect(saved.at(-1)?.profiles[0]?.name).toBe('Everywhere');
+});
+
+test('saves a name that was typed but not left when its window is closed', async ({ page }) => {
+  const scenes = [{ name: 'Evening', lighting: [] }];
+  await withCore(page, { get_profiles: { ...ANSWERS.get_profiles, scenes } });
+  await page.goto('/');
+  await page.getByRole('tab', { name: 'Lighting' }).click();
+  // It counts when the field tells of a change, which only a real browser does by itself.
+  await page.getByLabel('Scene name').click();
+  await page.keyboard.type('Late ');
+  const typed = await page.getByLabel('Scene name').inputValue();
+  expect(typed).not.toBe('Evening');
+  await showWindow(page, false);
+  await expect(page.getByLabel('Scene name')).toHaveCount(0);
+  const saved = () =>
+    page.evaluate(() => (window as unknown as { saved: { scenes: unknown }[] }).saved.at(-1));
+  await expect.poll(async () => (await saved())?.scenes).toMatchObject([{ name: typed.trim() }]);
+});
+
+test('works in the smallest window at twice the size', async ({ page }) => {
+  await withCore(page);
+  // 720 x 560, as in `tauri.conf.json`.
+  await page.setViewportSize({ width: 360, height: 280 });
+  await page.goto('/');
+  for (const tab of await page.getByRole('tab').all()) {
+    await tab.click();
+    await expect(tab).toHaveAttribute('aria-selected', 'true');
+    const room = () =>
+      page.evaluate(() => document.documentElement.scrollWidth - document.body.clientWidth);
+    expect(await room(), (await tab.textContent()) ?? '').toBeLessThanOrEqual(0);
+  }
+  await page.getByRole('tab', { name: 'Profiles' }).click();
+  await page.getByLabel('Name', { exact: true }).fill('Everywhere');
+  await page.getByRole('button', { name: 'Undo' }).click();
+  await expect(page.getByLabel('Name', { exact: true })).toHaveValue('Default');
+});
+
+test('starts without a window, and has one when it is opened', async ({ page }) => {
+  await withCore(page, { window_shown: false, keyboard: null });
+  await page.goto('/');
+  await expect(page.getByRole('tab', { name: 'Connect' })).toBeVisible();
+  await expect(page.getByRole('tabpanel').locator('*')).toHaveCount(0);
+  await showWindow(page, true);
+  await expect(page.getByText('Waiting for a keyboard')).toBeVisible();
+});
+
+test("has the web view's menu only where there is text", async ({ page }) => {
+  const works = { name: 'Lights', state: 'works', text: 'They do.', help: null };
+  await withCore(page, { check_everything: [works] });
+  await page.goto('/');
+  await page.evaluate(() => {
+    const menus: boolean[] = [];
+    Object.assign(window, { menus });
+    window.addEventListener('contextmenu', (event) => menus.push(!event.defaultPrevented));
+  });
+  const last = () => page.evaluate(() => (window as unknown as { menus: boolean[] }).menus.at(-1));
+  const text = page.getByText('Keyboard edits are stored on the keyboard.');
+  await text.click({ button: 'right' });
+  expect(await last()).toBe(false);
+  await text.selectText();
+  await text.click({ button: 'right' });
+  expect(await last()).toBe(true);
+  // The text is still selected, but this is another place.
+  await page.getByRole('tab', { name: 'Settings' }).click({ button: 'right' });
+  expect(await last()).toBe(false);
+  await page.getByLabel('Search keycodes').click({ button: 'right' });
+  expect(await last()).toBe(true);
+
+  // What is selected in a field is not part of the page's selection, and this one is only to read.
+  await page.getByRole('tab', { name: 'Settings' }).click();
+  await page.getByRole('button', { name: 'Check everything' }).click();
+  await page.getByRole('button', { name: 'Copy a problem report…' }).click();
+  const report = page.getByLabel('Problem report');
+  await report.click({ button: 'right' });
+  expect(await last()).toBe(false);
+  await report.selectText();
+  await report.click({ button: 'right' });
+  expect(await last()).toBe(true);
+});
+
 test('has the app first in Settings, and the keyboard folded away', async ({ page }) => {
   await withCore(page);
   // As large as the window is to begin with.

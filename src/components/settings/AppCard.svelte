@@ -41,6 +41,10 @@
       </p>
     {/if}
   </div>
+  <p class="option muted">
+    Everything in this window is drawn at {app.size}%. Ctrl with plus or minus changes that, and
+    Ctrl with 0 puts it back to 100%.
+  </p>
   <button class="btn quit" disabled={task.busy} onclick={() => app.quit()}>Quit</button>
 </section>
 
@@ -55,6 +59,11 @@
 
   .option p {
     margin: 0.2rem 0 0;
+    font-size: 0.85rem;
+  }
+
+  p.option {
+    margin-bottom: 0;
     font-size: 0.85rem;
   }
 </style>

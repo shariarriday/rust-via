@@ -1,3 +1,4 @@
+import { SvelteMap } from 'svelte/reactivity';
 import type { QuietSettings } from '$lib/lighting/quiet';
 import {
   NO_LIGHTS,
@@ -23,6 +24,8 @@ export class PluginsStore {
   displays = $state.raw<readonly DisplayInfo[]>([]);
   displaysProblem = $state('');
   problem = $state('');
+  /** Settings being typed that are not right yet, by plugin, for when its tab is back. */
+  readonly unfinished = new SvelteMap<string, string>();
   /** Counts switches, so that a status read before one cannot undo it. */
   private switches = 0;
   /** Counts refreshes, and which one is shown: an older one may end after it. */

@@ -243,7 +243,8 @@ off, so its card is open then as well. See [screen-colour.md](screen-colour.md).
    until the user changes the order.
 3. For simple settings, describe them in `fields`, and the UI makes a form, as for external plugins.
    Otherwise add an editor to `src/components/plugins/editors.ts`. Without either, the settings are
-   edited as JSON.
+   edited as JSON. What is not right yet stays as it was typed, with the error, also while another tab is open or the
+   window is closed, until it is right or _Put the last right ones back_ is clicked. It is forgotten when the app quits.
 
 `tick` runs on the plugin's own thread, so it may wait a little. `rest` runs when the plugin is
 turned off: by default the effect is dropped and starts afresh, which closes what it holds.

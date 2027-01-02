@@ -185,7 +185,9 @@ export function tauriNative(): Native | null {
     openPage: (page) => invoke('open_page', { page }),
     noteUnsaved: (unsaved) => invoke('note_unsaved', { unsaved }),
     onQuitAsked: on<void>('quit-asked'),
-    onWindowClosed: on<void>('window-closed'),
+    windowShown: () => invoke('window_shown'),
+    onWindowShown: on<boolean>('window-shown'),
+    zoom: (factor) => invoke('zoom', { factor }),
     quitHeard: () => invoke('quit_heard'),
     quit: () => invoke('quit'),
   };

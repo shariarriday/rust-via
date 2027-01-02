@@ -5,6 +5,7 @@
   import KeyCap from '../keyboard/KeyCap.svelte';
   import { gridLayout, resolveLayout } from '$lib/definition/layout';
   import type { LayoutKey } from '$lib/definition/types';
+  import { zoomKey } from '$lib/app/zoom';
   import { UnsupportedCommandError } from '$lib/hid/errors';
   import type { KeycodeCodec } from '$lib/keycodes/codec';
   import type { KeyboardController } from '$lib/state/keyboard-controller.svelte';
@@ -17,9 +18,14 @@
     intervalMs?: number;
     /** Counts key presses; only the desktop app can. */
     typing?: TypingBackend | null;
+    /** The keys do nothing else in this window: Enter would press a button, and Tab lead away. */
+    testing?: boolean;
   }
 
-  let { controller, intervalMs = 25, typing = null }: Props = $props();
+  let { controller, intervalMs = 25, typing = null, testing = $bindable(false) }: Props = $props();
+
+  /** A test ends so long after the last key, for whoever has neither a mouse nor a working Esc. */
+  const PATIENCE_MS = 30_000;
 
   /** The key's base-layer legend, so presses are easy to match to keys. */
   function legend(key: LayoutKey): string {
@@ -80,10 +86,50 @@
     };
   });
 
-  // Demo mode: mirror this computer's keyboard onto the simulated switches.
+  /** Where the keys cannot be read there is nothing to test. */
+  const holds = $derived(testing && !error);
+  let button = $state<HTMLButtonElement>();
+  /** The key that went down last, to notice when Esc is pressed twice. */
+  let last = '';
+  /** Counts the keys that went down. */
+  let presses = $state(0);
+  $effect(() => {
+    void presses;
+    if (!holds) return;
+    const timer = setTimeout(leave, PATIENCE_MS);
+    return () => clearTimeout(timer);
+  });
+
+  function turn(on: boolean) {
+    testing = on;
+    last = '';
+  }
+
+  /** Ends the test for whoever goes on with the keys. */
+  function leave() {
+    turn(false);
+    button?.focus();
+  }
+
+  /** To close the window, to make everything larger, or to answer a question. */
+  const isNeeded = (event: KeyboardEvent) =>
+    (event.altKey && event.key === 'F4') ||
+    zoomKey(event) !== null ||
+    (event.target instanceof Element && event.target.closest('dialog') !== null);
+
   function onKey(event: KeyboardEvent, pressed: boolean) {
-    if (!controller.isDemo || event.repeat) return;
-    if (controller.simulateKeyEvent(event.code, pressed)) event.preventDefault();
+    if (holds && !isNeeded(event)) {
+      event.preventDefault();
+      event.stopPropagation();
+      if (pressed && !event.repeat) {
+        const twice = event.key === 'Escape' && last === 'Escape';
+        last = event.key;
+        presses++;
+        if (twice) leave();
+      }
+    }
+    // The demo mirrors this computer's keyboard onto the simulated switches.
+    if (controller.isDemo && !event.repeat) controller.simulateKeyEvent(event.code, pressed);
   }
 
   function reset() {
@@ -92,18 +138,34 @@
   }
 </script>
 
-<svelte:window onkeydown={(event) => onKey(event, true)} onkeyup={(event) => onKey(event, false)} />
+<!-- Before anything in the page hears of them. -->
+<svelte:window
+  onkeydowncapture={(event) => onKey(event, true)}
+  onkeyupcapture={(event) => onKey(event, false)}
+/>
 
 <div class="toolbar">
-  <p class="muted">
+  <p class="muted" role="status">
     {#if controller.isDemo}
       Press keys on your computer's keyboard to see them light up on the demo keyboard.
     {:else}
       Press each key on the keyboard. Keys turn green once they have been detected.
     {/if}
+    {#if holds}
+      They do nothing else in this window until you stop. Without the mouse, press Esc twice, or no
+      key for half a minute{typing ? ', or close the window with Alt+F4' : ''}.
+    {:else if !error}
+      Until you start testing, they also do what they always do: Tab goes on, and Enter presses a
+      button.
+    {/if}
   </p>
   <div class="stats">
     <span><strong data-testid="tested-count">{testedVisible}</strong> / {total} keys tested</span>
+    {#if !error}
+      <button class="btn" bind:this={button} onclick={() => turn(!testing)}>
+        {testing ? 'Stop testing' : 'Start testing'}
+      </button>
+    {/if}
     <button class="btn" onclick={reset}>Reset</button>
   </div>
 </div>
@@ -162,11 +224,13 @@
   }
 
   .toolbar p {
+    flex: 1 1 24rem;
     margin: 0;
   }
 
   .stats {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     gap: 0.9rem;
   }

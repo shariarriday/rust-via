@@ -1,5 +1,5 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/svelte';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { FakeNative } from '../../test/fake-native';
 import { nut65Keyboard } from '../../test/fixtures';
 import { connectedDemo } from '../../test/controller';
@@ -7,6 +7,8 @@ import { Command } from '$lib/via/constants';
 import KeyTesterTab from './KeyTesterTab.svelte';
 
 describe('KeyTesterTab', () => {
+  afterEach(() => void vi.useRealTimers());
+
   it('lights up pressed keys and counts tested ones', async () => {
     const { controller, device } = await connectedDemo();
     render(KeyTesterTab, { props: { controller, intervalMs: 1 } });
@@ -32,6 +34,63 @@ describe('KeyTesterTab', () => {
     await waitFor(() => expect(screen.getByTestId('tester-2-1').className).toContain('pressed'));
     await fireEvent.keyUp(window, { code: 'KeyA' });
     await waitFor(() => expect(screen.getByTestId('tested-count')).toHaveTextContent('1'));
+  });
+
+  it('keeps the keys to itself during a test, until Esc was pressed twice', async () => {
+    const { controller } = await connectedDemo();
+    render(KeyTesterTab, { props: { controller, intervalMs: 1 } });
+    /** Whether the key still does what it always does. */
+    const press = async (key: string, more = {}, target: Element = document.body) => {
+      const does = await fireEvent.keyDown(target, { key, ...more });
+      return (await fireEvent.keyUp(target, { key, ...more })) && does;
+    };
+    expect(screen.getByRole('status')).toHaveTextContent('Until you start testing');
+    expect(await press('Tab')).toBe(true);
+
+    const button = screen.getByRole('button', { name: 'Start testing' });
+    await fireEvent.click(button);
+    expect(button).toHaveTextContent('Stop testing');
+    expect(screen.getByRole('status')).toHaveTextContent('press Esc twice');
+    for (const key of ['Tab', 'Enter', ' ', 'F5', 'Alt', 'F10', 'Escape', 'ArrowDown']) {
+      expect(await press(key), key).toBe(false);
+    }
+    // What the window needs goes on.
+    expect(await press('F4', { altKey: true })).toBe(true);
+    expect(await press('+', { ctrlKey: true })).toBe(true);
+    const question = document.body.appendChild(document.createElement('dialog'));
+    expect(await press('Enter', {}, question)).toBe(true);
+    question.remove();
+
+    await press('Escape');
+    await press('a');
+    await press('Escape');
+    // One that is held is not pressed again.
+    await fireEvent.keyDown(document.body, { key: 'Escape', repeat: true });
+    expect(button).toHaveTextContent('Stop testing');
+    await press('Escape');
+    expect(button).toHaveTextContent('Start testing');
+    expect(button).toHaveFocus();
+    expect(await press('Tab')).toBe(true);
+  });
+
+  it('ends a test by itself when no key was pressed for a while', async () => {
+    const { controller } = await connectedDemo();
+    vi.useFakeTimers();
+    render(KeyTesterTab, { props: { controller, intervalMs: 1000, typing: new FakeNative() } });
+    const button = screen.getByRole('button', { name: 'Start testing' });
+    await fireEvent.click(button);
+    expect(screen.getByRole('status')).toHaveTextContent(
+      'press Esc twice, or no key for half a minute, or close the window with Alt+F4.',
+    );
+    await vi.advanceTimersByTimeAsync(20_000);
+    await fireEvent.keyDown(document.body, { key: 'a' });
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(button).toHaveTextContent('Stop testing');
+    // One that is stuck would never let it end.
+    await fireEvent.keyDown(document.body, { key: 'a', repeat: true });
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(button).toHaveTextContent('Start testing');
+    expect(button).toHaveFocus();
   });
 
   it('counts key presses only when asked to', async () => {
@@ -73,7 +132,10 @@ describe('KeyTesterTab', () => {
     const { controller } = await connectedDemo(
       nut65Keyboard({ unsupportedCommands: [Command.GetKeyboardValue] }),
     );
-    render(KeyTesterTab, { props: { controller, intervalMs: 1 } });
+    render(KeyTesterTab, { props: { controller, intervalMs: 1, testing: true } });
     expect(await screen.findByRole('alert')).toHaveTextContent('does not support');
+    // There is nothing to test, so the keys do what they always do.
+    expect(screen.queryByRole('button', { name: /testing/ })).not.toBeInTheDocument();
+    expect(await fireEvent.keyDown(document.body, { key: 'Tab' })).toBe(true);
   });
 });

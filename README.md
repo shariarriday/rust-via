@@ -49,7 +49,8 @@ definition. It is not affiliated with the VIA project.
   those on.
 - New live lights are plugins, in any language, and new keyboards are small drivers.
 
-The app lives in the tray and starts at login, so all of this goes on with its window closed.
+The app lives in the tray and starts at login, so all of this goes on with its window closed. Then nothing is
+drawn or read from the keyboard just to be looked at.
 
 ## Install
 

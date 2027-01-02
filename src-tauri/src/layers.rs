@@ -7,7 +7,7 @@
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -85,6 +85,8 @@ pub struct Status {
 pub struct Layers {
     path: PathBuf,
     saved: Mutex<Vec<Settings>>,
+    /// Wakes whoever waits for it to be turned on.
+    configured: Condvar,
     /// The settings or the keymap changed: read everything again.
     changed: AtomicBool,
     problem: Mutex<Option<(Model, String)>>,
@@ -111,6 +113,7 @@ impl Layers {
         Self {
             path,
             saved: Mutex::new(saved),
+            configured: Condvar::new(),
             changed: AtomicBool::default(),
             problem: Mutex::default(),
         }
@@ -136,6 +139,7 @@ impl Layers {
         store::save(&self.path, &next)?;
         *saved = next;
         self.keymap_changed();
+        self.configured.notify_all();
         Ok(())
     }
 
@@ -168,6 +172,10 @@ impl Layers {
         let mut watcher = Watcher::default();
         let mut shown = None;
         loop {
+            // What is on the screen has to go first.
+            if shown.is_none() {
+                self.wait_until_on();
+            }
             if self.changed.swap(false, Ordering::Acquire) {
                 watcher = Watcher::default();
                 *lock(&self.problem) = None;
@@ -187,6 +195,15 @@ impl Layers {
             let looking = settings.is_some() && !watcher.rests();
             thread::sleep(if looking { LOOK } else { IDLE });
         }
+    }
+
+    /// There is nothing to look for while it is off for every keyboard. Turning it off is
+    /// a change, too, which takes back what went wrong.
+    fn wait_until_on(&self) {
+        let is_off = |saved: &mut Vec<Settings>| {
+            !self.changed.load(Ordering::Acquire) && !saved.iter().any(|one| one.enabled)
+        };
+        drop(self.configured.wait_while(lock(&self.saved), is_off));
     }
 
     fn look(
@@ -370,6 +387,8 @@ fn momentary(code: u16, version: u16) -> Option<u8> {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::atomic::AtomicUsize;
+
     use super::*;
     use crate::device::fake::{FakeKeyboard, FakeKeys};
     use crate::device::keymap::{GET_KEYBOARD_VALUE, GET_KEYMAP};
@@ -599,6 +618,40 @@ mod tests {
         assert_eq!(layers.active(None, false), None, "no keyboard");
         lock(&layers.saved)[0].enabled = false;
         assert_eq!(layers.active(Some(MODEL), false), None);
+    }
+
+    #[test]
+    fn sleeps_while_it_is_off() {
+        let name = format!("rust-via-layers-asleep-{}.json", std::process::id());
+        let path = std::env::temp_dir().join(name);
+        let looks = Arc::new(AtomicUsize::new(0));
+        let looked = looks.clone();
+        let resting = move || {
+            looked.fetch_add(1, Ordering::Relaxed);
+            true
+        };
+        let layers = Layers::start(path.clone(), Arc::default(), resting, |_| Ok(()));
+        let count = || looks.load(Ordering::Relaxed);
+        let moment = Duration::from_millis(100);
+        for round in 0..2 {
+            // Turning it off is looked at once more.
+            thread::sleep(IDLE + moment);
+            let before = count();
+            thread::sleep(IDLE + moment);
+            assert_eq!(count(), before, "round {round}");
+            layers.configure(settings()).unwrap();
+            let begun = Instant::now();
+            while count() == before {
+                assert!(begun.elapsed() < Duration::from_secs(5), "it never looks");
+                thread::sleep(Duration::from_millis(5));
+            }
+            let off = Settings {
+                enabled: false,
+                ..settings()
+            };
+            layers.configure(off).unwrap();
+        }
+        std::fs::remove_file(path).unwrap();
     }
 
     #[test]

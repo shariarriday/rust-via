@@ -196,10 +196,10 @@ With several keyboards plugged in, the header lets the user choose one; the choi
 | `screen::Follower`                  | at the screen light's rate, while the profile in use matches the screen                  | Asks for the display's colour and shows it over the profile's lighting. Never takes the engine's lock                                                                                                                                                                                                                                                          |
 | `screen::Displays`                  | when the follower or the screen light asks                                               | The only one that opens, reads and closes displays. Starts with the first question                                                                                                                                                                                                                                                                             |
 | `Lights` painter                    | a change, or every 500 ms                                                                | The only one that sends lighting to the keyboard on the core's behalf                                                                                                                                                                                                                                                                                          |
-| One per plugin                      | when the plugin asks to be called again; every 500 ms while off                          | Calls `tick` and hands the result to `Lights`                                                                                                                                                                                                                                                                                                                  |
+| One per plugin                      | when the plugin asks to be called again; every 500 ms while paused; never while off      | Calls `tick` and hands the result to `Lights`                                                                                                                                                                                                                                                                                                                  |
 | `quiet`                             | every 1 s                                                                                | Turns the lights off or down while nobody is there, and at night                                                                                                                                                                                                                                                                                               |
 | Plugin folder                       | every 2 s                                                                                | Takes in plugins the user added, changed or removed                                                                                                                                                                                                                                                                                                            |
-| `layers`                            | every 40 ms while on, every 500 ms otherwise                                             | Asks which switches are down, unless this app is in front, and shows the layer whose key is held                                                                                                                                                                                                                                                               |
+| `layers`                            | every 40 ms while on, every 500 ms without a keyboard it is on for; never while off      | Asks which switches are down, unless this app is in front, and shows the layer whose key is held                                                                                                                                                                                                                                                               |
 | Labels                              | what became of hotkeys, and the end of a label                                           | Looks at how things are after a hotkey, and has the overlay show it for a moment                                                                                                                                                                                                                                                                               |
 | Typing statistics                   | every 60 s                                                                               | Saves the counts, if there are new ones                                                                                                                                                                                                                                                                                                                        |
 | Step worker                         | queued steps                                                                             | Performs steps that wait, fill something in, start programs or turn things on and off, in order; also what scripts ask for                                                                                                                                                                                                                                     |
@@ -282,6 +282,8 @@ The UI reaches the core through Tauri commands (`src/lib/native/index.ts`):
 | `check_everything`                                          | How each part does, as far as it is known (`name`, `state`, `text`, `help`); looks at all of them again if asked to                                            |
 | `problem_report`                                            | Plain text to pass on when [something is wrong](configurator.md#does-everything-work-here)                                                                     |
 | `open_page`                                                 | Opens a page the core knows in the browser; the UI cannot name an address                                                                                      |
+| `window_shown`                                              | Whether the window is open, for the page when it loads                                                                                                         |
+| `zoom`                                                      | Draws everything in the window larger or smaller, by a `factor`                                                                                                |
 | `note_unsaved`, `quit_heard`, `quit`                        | Tells whether there is something to save or to ask about first; says that the window has heard of quitting; quits, whatever is not saved                       |
 
 The core emits events:
@@ -296,7 +298,8 @@ The core emits events:
   carries `null` when the window goes away.
 - `start-at-login` carries whether the app starts at login, whoever changed it.
 - `quit-asked` says that _Quit_ was chosen in the tray while there are edits to lose, or that the system ends the app.
-- `window-closed` says that the user has closed the window, while the app goes on in the tray.
+- `window-shown` carries whether the window is open, each time it opens or the user closes it, while the app
+  goes on in the tray.
 - `lights-off` carries whether RGB is off, whoever changed it.
 - `profiles-status` carries a `Status` whenever it changes. A `Status` holds:
   - `paused` and `resting`;
@@ -359,6 +362,22 @@ RawHidDevice         NativeKeyboard (via the core) | SimulatedKeyboard (demo, te
 - `App.svelte` follows `keyboard-changed` and connects automatically. In the desktop app it always shows
   the workspace; without a keyboard, the connect screen is one of its tabs.
 - **Two pages:** `index.html` is the app, `overlay.html` the overlay's window.
+- **While the window is closed,** or not open yet after a start at login, there are no tabs, so nothing in them is
+  drawn and nothing is read only to be looked at, such as the key tester's keys or the LEDs. The core says when that is
+  (`window-shown`), as WebView2 goes on as if its page were visible in a window that is hidden. `AppStore.shown` holds it, and
+  `Workspace` is the only one to ask. What was being typed counts as done then. Everything above the tabs goes on:
+  the stores and their saving, edits on their way to the keyboard, restore points, and following the keyboard. When the window
+  is back, so are the tab, the profile that was chosen and the place the page was scrolled to, and the focus is on the
+  tab's button. What a tab forgets when another one is opened, such as what was unfolded, it forgets here, too, and a
+  key test ends. A question that waits for an answer is above the tabs, so it stays, with its focus and, for a
+  [profile from a file](profiles.md#sharing-a-profile), its ticks. A minimised window does not rest, because what the
+  tabs forget would be lost each time.
+- **The size of everything** in the window is a matter of `zoom`, as the browser's own keys for it are off. `App.svelte` hears
+  them (`lib/app/zoom.ts`), and `AppStore` keeps the size in local storage and sets it at each start. In a browser
+  it is the browser's.
+- **Keys of the browser** that load the page anew, search or print are turned off on Windows (`browserAcceleratorKeys` in
+  `tauri.conf.json`), since a page that is loaded anew loses edits; WebKitGTK has none. The web view's own menu, which can do
+  that, too, only comes up on a field to type in and on selected text, also in a field that can only be read.
 - **Core interfaces:** `KeyboardBackend`, `ProfilesBackend`, `PluginBackend`, `TypingBackend`,
   `LayerBackend`, `HistoryBackend` and `AppBackend` (`lib/native`, `lib/plugins/model.ts`, `lib/typing/stats.ts`,
   `lib/layers/model.ts`, `lib/backup/history.ts`, `lib/app/model.ts`) say what the UI needs from the core. `tauriNative`

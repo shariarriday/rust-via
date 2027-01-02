@@ -81,6 +81,7 @@ export const ANSWERS = {
   layer_overlay: { settings: null, problem: null },
   overlay_view: { show: 'hotkeys' },
   about: { version: '1.2.3', startsAtLogin: true },
+  window_shown: true,
   labels: { on: true, takesFocus: false },
   key_legends: null,
   check_everything: [],
@@ -102,7 +103,8 @@ export const ANSWERS = {
 
 /**
  * Stands in for the core, with other answers if given. Its keyboard has keys, and no more than
- * that. In the page, `answers` can be changed; `saved`, `tried` and `shown` hold what it was sent.
+ * that. In the page, `answers` can be changed; `saved`, `tried` and `shown` hold what it was sent,
+ * and `tell` has the page hear of an event.
  */
 export async function withCore(page: Page, change: Record<string, unknown> = {}) {
   await page.addInitScript({ content: `window.judge = ${judge}` });
@@ -145,6 +147,12 @@ export async function withCore(page: Page, change: Record<string, unknown> = {})
       const saved: unknown[] = [];
       const tried: unknown[] = [];
       const shown: unknown[] = [];
+      const callbacks: ((event: object) => void)[] = [];
+      const listeners: { event: string; handler: number }[] = [];
+      const tell = (event: string, payload: unknown) =>
+        listeners
+          .filter((one) => one.event === event)
+          .forEach(({ handler }) => callbacks[handler]!({ event, id: handler, payload }));
       /** As the core does for a plugin that has never been on. */
       const turnOn = (id: string) => {
         const plugins = answers.plugins as { id: string; settings: { keys?: boolean } }[];
@@ -161,10 +169,12 @@ export async function withCore(page: Page, change: Record<string, unknown> = {})
         keys,
         tried,
         shown,
+        tell,
         isTauri: true,
         __TAURI_INTERNALS__: {
-          transformCallback: () => 1,
+          transformCallback: (callback: (event: object) => void) => callbacks.push(callback) - 1,
           invoke: async (command: string, args: Record<string, never>) => {
+            if (command === 'plugin:event|listen') return listeners.push(args as never);
             if (command === 'via_request') return via(args.command);
             if (command === 'get_profiles') return structuredClone(last);
             if (command === 'check_profiles') return judge(args.config, last);

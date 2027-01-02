@@ -59,6 +59,9 @@ export interface AppBackend {
   quitHeard(): Promise<void>;
   /** Quits, whatever is not saved. */
   quit(): Promise<void>;
-  /** The user has closed the window, and the app goes on in the tray. */
-  onWindowClosed(listener: () => void): Promise<() => void>;
+  /** Whether the window is open. While it is not, the app goes on in the tray. */
+  windowShown(): Promise<boolean>;
+  onWindowShown(listener: (shown: boolean) => void): Promise<() => void>;
+  /** Draws everything in the window larger or smaller: with 2, twice as large. */
+  zoom(factor: number): Promise<void>;
 }

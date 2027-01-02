@@ -1,5 +1,5 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { PluginStatus } from '$lib/plugins/model';
 import { PluginsStore } from '$lib/state/plugins.svelte';
 import { ProfilesStore } from '$lib/state/profiles.svelte';
@@ -40,10 +40,18 @@ async function setup(native = new FakeNative(), musicKeys?: string | null) {
   const store = new PluginsStore(native);
   const profiles = new ProfilesStore(native);
   await profiles.load();
-  render(PluginsTab, { props: { store, toasts, demo: false, profiles, musicKeys } });
+  const props = { store, toasts, demo: false, profiles, musicKeys };
+  let { unmount } = render(PluginsTab, { props });
+  /** Goes to another tab and back. */
+  const comeBack = async () => {
+    unmount();
+    // Nobody is back before what was typed last has been tried.
+    await new Promise((resolve) => setTimeout(resolve));
+    ({ unmount } = render(PluginsTab, { props }));
+  };
   const card = async (name: string) => within(await screen.findByRole('region', { name }));
   const saved = async (id: string) => (await native.plugins()).find((p) => p.id === id)!;
-  return { native, store, profiles, toasts, card, saved };
+  return { native, store, profiles, toasts, card, saved, comeBack };
 }
 
 describe('PluginsTab', () => {
@@ -336,6 +344,35 @@ describe('PluginsTab', () => {
     await fireEvent.input(settings, { target: { value: '{"hours": 24}' } });
     await waitFor(async () => expect((await saved('clock')).settings).toEqual({ hours: 24 }));
     expect(await screen.findByText(/rust-via\/plugins/)).toBeInTheDocument();
+  });
+
+  it('keeps JSON that is not right yet for when the tab is back, until it is put back', async () => {
+    const { native, card, saved, comeBack } = await setup(new WithExternal());
+    const field = async () => (await card('Clock')).getByLabelText('Settings of Clock');
+    const type = async (value: string) => fireEvent.input(await field(), { target: { value } });
+    const putBack = { name: 'Put the last right ones back' };
+    await type('{"hours": ');
+    await comeBack();
+    expect(await field()).toHaveValue('{"hours": ');
+    expect((await card('Clock')).getByText(/JSON|input/i)).toBeInTheDocument();
+    await fireEvent.click(screen.getByRole('button', putBack));
+    expect(await field()).toHaveValue('{\n  "hours": 12\n}');
+    expect(screen.queryByRole('button', putBack)).not.toBeInTheDocument();
+
+    // The plugin may refuse it, also only after the tab is gone.
+    const refused = vi.spyOn(native, 'configurePlugin').mockRejectedValue(new Error('too many'));
+    await type('{"hours": 99}');
+    await comeBack();
+    expect(refused).toHaveBeenCalledOnce();
+    expect(await field()).toHaveValue('{"hours": 99}');
+    expect(await screen.findByText('too many')).toBeInTheDocument();
+    await fireEvent.click(screen.getByRole('button', putBack));
+    expect(screen.queryByText('too many')).not.toBeInTheDocument();
+    refused.mockRestore();
+    await type('{"hours": 24}');
+    await waitFor(async () => expect((await saved('clock')).settings).toEqual({ hours: 24 }));
+    await comeBack();
+    expect(await field()).toHaveValue('{\n  "hours": 24\n}');
   });
 
   it('shows a form for plugins that describe their settings', async () => {

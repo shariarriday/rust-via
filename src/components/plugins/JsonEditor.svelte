@@ -1,12 +1,27 @@
 <script lang="ts">
-  import { untrack } from 'svelte';
+  import { onDestroy, untrack } from 'svelte';
   import type { EditorProps } from './editors';
   import { errorMessage } from '$lib/utils/async';
 
   // For plugins the app knows nothing about: their settings as they are stored.
-  let { draft, plugin }: EditorProps = $props();
-  let text = $state(untrack(() => JSON.stringify(draft.settings, null, 2)));
+  let { draft, plugin, store }: EditorProps = $props();
+  const { id } = untrack(() => plugin);
+  const { unfinished } = untrack(() => store);
+  const format = (settings: object) => JSON.stringify(settings, null, 2);
+  let text = $state(untrack(() => unfinished.get(id) ?? format(draft.settings)));
   let problem = $state('');
+  if (untrack(() => unfinished.has(id))) edit();
+
+  // What is wrong stays as it was typed, also while this is not on the screen.
+  $effect(() => {
+    if (problem || draft.problem) unfinished.set(id, text);
+    else unfinished.delete(id);
+  });
+  // The last edit may only be refused once this is gone.
+  onDestroy(async () => {
+    await draft.flush();
+    if (draft.problem) unfinished.set(id, text);
+  });
 
   function edit() {
     try {
@@ -17,6 +32,11 @@
     } catch (error) {
       problem = errorMessage(error);
     }
+  }
+
+  function putBack() {
+    text = format(plugin.settings);
+    edit();
   }
 </script>
 
@@ -30,6 +50,9 @@
     oninput={edit}></textarea>
 </label>
 {#if problem}<p class="error-text">{problem}</p>{/if}
+{#if problem || draft.problem}
+  <button class="btn btn-sm" onclick={putBack}>Put the last right ones back</button>
+{/if}
 
 <style>
   textarea {

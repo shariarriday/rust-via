@@ -12,7 +12,8 @@ export class Draft<T extends object = object> {
   /** What was said last of what applies. */
   private told: string;
   private sending = false;
-  private readonly later = debounce(() => this.send(), APPLY_DELAY_MS);
+  private sent = Promise.resolve();
+  private readonly later = debounce(() => (this.sent = this.send()), APPLY_DELAY_MS);
 
   constructor(
     settings: T,
@@ -26,6 +27,8 @@ export class Draft<T extends object = object> {
   /** Call when the settings may have changed. */
   touch(): void {
     if (JSON.stringify(this.settings) !== this.applied) this.later();
+    // What was refused is no longer there.
+    else this.problem = '';
   }
 
   /**
@@ -44,9 +47,9 @@ export class Draft<T extends object = object> {
     return true;
   }
 
-  /** Applies a change that is still waiting, before the editor goes away. */
+  /** Applies a change that is still waiting or on its way, before the editor goes away. */
   flush(): Promise<void> {
-    return this.later.flush();
+    return this.later.pending ? this.later.flush() : this.sent;
   }
 
   private async send(): Promise<void> {

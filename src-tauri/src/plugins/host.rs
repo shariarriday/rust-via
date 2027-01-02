@@ -19,7 +19,7 @@ use crate::actions::Turn;
 use crate::lighting::{Lights, Paint, StripState};
 use crate::{lock, store};
 
-/// How often a plugin that is off or rests checks whether that changed.
+/// How often a plugin that rests checks whether that changed.
 const IDLE: Duration = Duration::from_millis(500);
 /// How long to wait before trying a plugin again after it failed.
 const RETRY: Duration = Duration::from_secs(5);
@@ -462,9 +462,10 @@ impl Host {
         let rests_in_the_dark = lock(&slot.plugin).rests_in_the_dark();
         let mut resting = false;
         while !slot.gone.load(Ordering::Relaxed) {
-            let context = (self.context)();
-            let rests = context.paused || (context.dark && rests_in_the_dark);
-            let next = if self.is_on(id) && !rests {
+            let on = self.is_on(id);
+            let context = on.then(|| (self.context)());
+            let awake = |now: &Context| !now.paused && !(now.dark && rests_in_the_dark);
+            let next = if let Some(context) = context.filter(awake) {
                 resting = false;
                 let result = lock(&slot.plugin).tick(&context);
                 let (paint, next, problem) = match result {
@@ -490,7 +491,12 @@ impl Host {
                 }
                 IDLE
             };
-            if woken.recv_timeout(next).is_ok() {
+            // Whoever turns it on wakes it, so there is nothing to look for until then.
+            let woke = match on {
+                true => woken.recv_timeout(next).is_ok(),
+                false => woken.recv().is_ok(),
+            };
+            if woke {
                 // Several changes at once need one look only.
                 while woken.try_recv().is_ok() {}
             }
@@ -672,6 +678,40 @@ mod tests {
         assert!(!again.enabled);
         assert_eq!(again.settings, json!({ "fail": true }));
         lights.stop(&Connection::default());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_plugin_that_is_off_sleeps_until_it_is_turned_on() {
+        let dir = std::env::temp_dir().join(format!("rust-via-asleep-{}", std::process::id()));
+        let probe = Probe {
+            id: "probe",
+            ..Probe::default()
+        };
+        let (ticks, rests) = (probe.ticks.clone(), probe.rests.clone());
+        let looks = Arc::new(AtomicUsize::new(0));
+        let looked = looks.clone();
+        let host = Host::start(
+            vec![Box::new(probe)],
+            dir.join("plugins"),
+            dir.join("plugins.json"),
+            Lights::start(dir.join("lights.json"), Arc::default()),
+            move || {
+                looked.fetch_add(1, Ordering::Relaxed);
+                Context::default()
+            },
+        );
+        let count = |times: &AtomicUsize| times.load(Ordering::Relaxed);
+        for round in 1..=2 {
+            eventually("rests", || count(&rests) == round);
+            let before = count(&looks);
+            thread::sleep(IDLE + Duration::from_millis(100));
+            assert_eq!(count(&looks), before, "round {round}");
+            let worked = count(&ticks);
+            host.enable("probe", true, None).unwrap();
+            eventually("works", || count(&ticks) > worked);
+            host.enable("probe", false, None).unwrap();
+        }
         std::fs::remove_dir_all(dir).unwrap();
     }
 

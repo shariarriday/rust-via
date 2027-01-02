@@ -65,7 +65,7 @@ export class FakeNative extends DemoPlugins implements Native {
   private readonly overlayShown = new Listeners<OverlayView | null>();
   private readonly atLogin = new Listeners<boolean>();
   private readonly quitAsked = new Listeners<void>();
-  private readonly closed = new Listeners<void>();
+  private readonly windowChanged = new Listeners<boolean>();
   profiles: ProfilesConfig = {
     paused: false,
     profiles: [newProfile('Default')],
@@ -109,7 +109,9 @@ export class FakeNative extends DemoPlugins implements Native {
   readonly onOverlayShown = this.overlayShown.add;
   readonly onStartAtLogin = this.atLogin.add;
   readonly onQuitAsked = this.quitAsked.add;
-  readonly onWindowClosed = this.closed.add;
+  readonly onWindowShown = this.windowChanged.add;
+  /** The window is open. It is not after a start at login. */
+  open = true;
   /** What was sent to the signals plugin. */
   readonly signals: string[] = [];
   layers: LayerOverlayStatus = { settings: null, problem: null };
@@ -394,9 +396,20 @@ export class FakeNative extends DemoPlugins implements Native {
     this.running = false;
   }
 
-  /** Closes the window, which goes on in the tray. */
-  close(): void {
-    this.closed.emit();
+  /** How large the window is drawn. */
+  factor = 1;
+  async zoom(factor: number): Promise<void> {
+    this.factor = factor;
+  }
+
+  async windowShown(): Promise<boolean> {
+    return this.open;
+  }
+
+  /** Closes the window, which goes on in the tray, or has it back. */
+  showWindow(open: boolean): void {
+    this.open = open;
+    this.windowChanged.emit(open);
   }
 
   async layerOverlay(): Promise<LayerOverlayStatus> {

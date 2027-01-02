@@ -33,6 +33,8 @@ mod desktop;
 mod ending;
 mod idle;
 mod language;
+mod overlay;
+mod plugs;
 mod power;
 mod presence;
 mod screen;
@@ -44,12 +46,12 @@ pub use apps::{Start, launch, listed_apps};
 pub use audio::Recording;
 pub use brightness::{display_in_front, panel_of};
 pub use clipboard::{Clipboard, Contents, clipboard_in_reach};
-pub use desktop::{
-    Foreground, app_in_front, bring_up, can_raise, keep_on_top, place_window, raise, start,
-};
+pub use desktop::{Foreground, app_in_front, can_raise, keep_on_top, place_window, raise, start};
 pub use ending::on_ending;
 pub use language::{Languages, caps_lock, composes, layouts, legends, use_layout, writing};
-pub use power::{Awake, power};
+pub use overlay::{hide_overlay, show_overlay};
+pub use plugs::watch_plugs;
+pub use power::{Awake, power, sleep_is_screen_off};
 pub use presence::{Presence, clock};
 pub use screen::{Capture, monitors};
 pub use sensors::{CPU_TEMPERATURE_HELP, Sensors};

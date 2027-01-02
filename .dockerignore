@@ -6,4 +6,5 @@ playwright-report
 test-results
 blob-report
 src-tauri/target
+windows-tests
 *.log

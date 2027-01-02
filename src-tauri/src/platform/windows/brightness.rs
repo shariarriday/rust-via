@@ -11,8 +11,8 @@ use windows::Win32::System::Com::{
 use windows::Win32::System::Rpc::{RPC_C_AUTHN_WINNT, RPC_C_AUTHZ_NONE};
 use windows::Win32::System::Variant::VARIANT;
 use windows::Win32::System::Wmi::{
-    IWbemClassObject, IWbemLocator, IWbemServices, WBEM_FLAG_FORWARD_ONLY,
-    WBEM_FLAG_RETURN_IMMEDIATELY, WBEM_GENERIC_FLAG_TYPE, WbemLocator,
+    IWbemClassObject, IWbemLocator, IWbemServices, WBEM_FLAG_CONNECT_USE_MAX_WAIT,
+    WBEM_FLAG_FORWARD_ONLY, WBEM_FLAG_RETURN_IMMEDIATELY, WBEM_GENERIC_FLAG_TYPE, WbemLocator,
 };
 use windows::core::{BSTR, PCWSTR, w};
 use windows_sys::Win32::Devices::Display::{
@@ -139,7 +139,9 @@ impl BuiltIn {
             CoIncrementMTAUsage()?;
             let locator: IWbemLocator = CoCreateInstance(&WbemLocator, None, CLSCTX_INPROC_SERVER)?;
             let (place, none) = (BSTR::from(r"ROOT\WMI"), BSTR::new());
-            let wmi = locator.ConnectServer(&place, &none, &none, &none, 0, &none, None)?;
+            // Otherwise one that is broken would never answer.
+            let wait = WBEM_FLAG_CONNECT_USE_MAX_WAIT.0;
+            let wmi = locator.ConnectServer(&place, &none, &none, &none, wait, &none, None)?;
             // Otherwise it does not know who asks, and answers nothing.
             CoSetProxyBlanket(
                 &wmi,
@@ -288,5 +290,20 @@ impl Drop for Cable {
     fn drop(&mut self) {
         // SAFETY: they were opened by `open`, and nobody uses them any more.
         unsafe { DestroyPhysicalMonitors(self.all.len() as u32, self.all.as_ptr()) };
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    #[ignore = "asks the display in front how bright it is; run it by hand with --ignored"]
+    fn reads_how_bright_the_display_is() {
+        // Many cannot tell, and then say why.
+        match panel_of(&display_in_front()).and_then(|light| light.read()) {
+            Ok(percent) => assert!(percent <= 100, "{percent}"),
+            Err(error) => println!("{error:#}"),
+        }
     }
 }

@@ -4,7 +4,6 @@ use std::time::Duration;
 use std::{mem, ptr};
 
 use anyhow::{Result, bail, ensure};
-use tauri::WebviewWindow;
 use windows_sys::Win32::Foundation::{CloseHandle, HWND, LPARAM, RECT};
 use windows_sys::Win32::Graphics::Dwm::{
     DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS, DwmGetWindowAttribute,
@@ -17,7 +16,9 @@ use windows_sys::Win32::System::Threading::{
     GetCurrentProcessId, OpenProcess, OpenProcessToken, PROCESS_QUERY_LIMITED_INFORMATION,
     QueryFullProcessImageNameW,
 };
-use windows_sys::Win32::UI::Shell::ShellExecuteW;
+use windows_sys::Win32::UI::Shell::{
+    SEE_MASK_FLAG_NO_UI, SEE_MASK_NOASYNC, SHELLEXECUTEINFOW, ShellExecuteExW,
+};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     EnumWindows, FindWindowExW, GA_ROOTOWNER, GW_OWNER, GWL_EXSTYLE, GetAncestor, GetClassNameW,
     GetForegroundWindow, GetShellWindow, GetWindow, GetWindowLongW, GetWindowRect,
@@ -30,6 +31,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 use windows_sys::w;
 
 use super::answering::{answers, ensure_answers};
+use super::apps::in_shell;
 use super::{Output, screens};
 use crate::actions::{Move, Turn};
 use crate::platform::apps::{Program, file_name};
@@ -218,9 +220,11 @@ pub fn raise(app: &Program, choose: impl FnOnce(&Windows) -> Option<Go>) -> Resu
     let front = Some(front).filter(|front| all.contains(front));
     match choose(&Windows { all, front }) {
         None => return Ok(false),
-        // SAFETY: a plain call; it does nothing to a window that is gone.
         Some(Go::Minimize(window)) => {
-            _ = unsafe { ShowWindow(window as usize as HWND, SW_MINIMIZE) }
+            let window = window as usize as HWND;
+            ensure_answers(window)?;
+            // SAFETY: a plain call; it does nothing to a window that is gone.
+            unsafe { ShowWindow(window, SW_MINIMIZE) };
         }
         Some(Go::Show(window)) => show(window as usize as HWND, &app.id)?,
     }
@@ -233,6 +237,7 @@ fn show(window: HWND, app: &str) -> Result<()> {
     // SAFETY: plain calls; they do nothing to a window that is gone.
     let raised = unsafe {
         if IsIconic(window) != 0 {
+            ensure_answers(window)?;
             ShowWindow(window, SW_RESTORE);
         }
         SetForegroundWindow(window) != 0
@@ -271,19 +276,24 @@ fn windows() -> Vec<HWND> {
 
 /// Starts a program by its name or path, or opens a link.
 pub fn start(program: &str) -> Result<()> {
+    in_shell(|| execute(program))?
+}
+
+fn execute(program: &str) -> Result<()> {
     let program: Vec<u16> = program.encode_utf16().chain([0]).collect();
-    // SAFETY: `program` ends with a zero; everything else may be null.
-    let answer = unsafe {
-        ShellExecuteW(
-            ptr::null_mut(),
-            ptr::null(),
-            program.as_ptr(),
-            ptr::null(),
-            ptr::null(),
-            SW_SHOWNORMAL,
-        )
+    let mut what = SHELLEXECUTEINFOW {
+        cbSize: size_of::<SHELLEXECUTEINFOW>() as u32,
+        // This thread ends right after, and what it left to be done later would be lost.
+        fMask: SEE_MASK_NOASYNC | SEE_MASK_FLAG_NO_UI,
+        lpFile: program.as_ptr(),
+        nShow: SW_SHOWNORMAL,
+        ..SHELLEXECUTEINFOW::default()
     };
-    started(answer as usize)
+    // SAFETY: `program` ends with a zero and outlives the call; everything else may be null.
+    if unsafe { ShellExecuteExW(&mut what) } != 0 {
+        return Ok(());
+    }
+    started(what.hInstApp as usize)
 }
 
 /// Moves the window in front.
@@ -395,16 +405,6 @@ pub fn keep_on_top(turn: Turn) -> Result<bool> {
     Ok(on)
 }
 
-/// Puts a window of this app above all others, also above those that stay on top. It is not
-/// drawn anew for that, so nothing flickers.
-pub fn bring_up(window: &WebviewWindow) -> Result<()> {
-    let window = window.hwnd()?.0;
-    let flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS;
-    // SAFETY: a plain call; it fails for a window that is gone.
-    unsafe { SetWindowPos(window, HWND_TOPMOST, 0, 0, 0, 0, flags) };
-    Ok(())
-}
-
 /// The window the user works in. A dialogue stands for the one it belongs to.
 fn window_in_front() -> Result<HWND> {
     let mut process = 0;
@@ -439,5 +439,49 @@ fn bounds(window: HWND) -> (Area, Area) {
         let size = mem::size_of::<RECT>() as u32;
         DwmGetWindowAttribute(window, attribute, (&raw mut seen).cast(), size);
         (outer.into(), seen.into())
+    }
+}
+
+/// What is open now. Nothing tells which programs or titles those are.
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn names_the_app_in_front() {
+        for app in [Foreground::new().app(), app_in_front()] {
+            // There is none on a computer that nobody uses, and for a moment between two.
+            println!("an app in front: {}", app.is_some());
+            let is_name = |app: String| !app.is_empty() && !app.contains(['\\', '/', '\0']);
+            assert!(app.is_none_or(is_name), "not the name of a program");
+        }
+    }
+
+    #[test]
+    fn knows_the_programs_of_the_open_windows() {
+        let all = windows();
+        let known = all.iter().filter_map(|window| program(*window)).count();
+        println!("{} windows, and the programs of {known}", all.len());
+        for window in all {
+            let (outer, seen) = bounds(window);
+            assert!(outer.width >= 0 && seen.width >= 0);
+        }
+    }
+
+    #[test]
+    fn knows_its_own_rights() {
+        // SAFETY: a plain query.
+        let own = unsafe { GetCurrentProcessId() };
+        // From untrusted (0) over medium (0x2000) to those of Windows itself (0x4000).
+        let own = rights(own).unwrap();
+        assert!((0..=0x5000).contains(&own), "{own:#x}");
+        assert_eq!(rights(u32::MAX), None, "no such program");
+    }
+
+    #[test]
+    #[ignore = "asks Windows to start a program that does not exist; run it by hand with --ignored"]
+    fn says_when_there_is_no_such_program() {
+        let error = start(r"C:\no\such\app.exe").unwrap_err();
+        assert!(error.is::<std::io::Error>(), "{error:#}");
     }
 }

@@ -424,6 +424,12 @@ next one works, and for a moment [on the screen](#labels).
   One that ran for longer did start, and how it ends is not reported. Explorer always ends with an
   error on Windows, so that one is ignored.
 
+- **Sleep on Windows:** many laptops have Modern Standby, and refuse to be sent to sleep
+  (`SetSuspendState`). There `sleep` turns the screen off, and the label says so: _Screen off_. Windows sends
+  such a computer to sleep by itself, but only once the time is over that the user chose for that, and while no
+  program keeps it awake. So _Staying awake_ is turned off first. With sleep on _Never_, it only gets dark. Which
+  kind a computer is, Windows tells (`GetPwrCapabilities`). One without either way, such as a virtual machine,
+  says that it offers none.
 - **Staying awake** keeps the computer from sleeping and its screen from turning off by themselves,
   until it is turned off or the app quits. The tray menu shows it too. Windows is asked with a power
   request; Linux through `org.freedesktop.ScreenSaver` and logind, whichever answer.
@@ -1107,7 +1113,7 @@ is at most 2000 ms and `base` at most 31. Entries that make no sense are ignored
 
 Many actions give no sign: which sound output is the next one, or whether the microphone is muted now. After
 those, the overlay's window shows a few words for a second and a half, near the bottom of the display the
-mouse is on: _Sound: Headset_, _Keyboard: Russian_, _Volume 40%_, _Firefox 40%_, _Brightness 40%_, _Stays on top_, _Left two thirds_, _Microphone muted_, _Keyboard lights off_, _Scene: Film night_,
+mouse is on: _Sound: Headset_, _Keyboard: Russian_, _Volume 40%_, _Firefox 40%_, _Brightness 40%_, _Stays on top_, _Left two thirds_, _Screen off_, _Microphone muted_, _Keyboard lights off_, _Scene: Film night_,
 _Profile: Work_, _Staying awake_, _Live lights: Music light on_.
 
 - **It tells what came of it,** not what was asked for: the core looks at the volume, the output in use and
@@ -1122,6 +1128,8 @@ _Profile: Work_, _Staying awake_, _Live lights: Music light on_.
 - **On top of everything,** also of an app that fills the screen, but clicks go through it. On Windows it goes
   above the others each time it is shown, as a window that is [kept on top](#keeping-a-window-on-top) comes above
   it otherwise.
+- **The window in front stays in front.** On Windows the core shows and hides the overlay's window itself
+  (`platform/windows/overlay.rs`), as tao would have it take the keys. It has no button on the taskbar.
 - **The hotkeys and layers go first.** A label waits behind them, and is gone when its time is over.
 - **Hotkeys, text shortcuts and `rust-via --do`** have labels. Automations have one only when they fail.
 - **On to begin with,** because it answers a key the user has just pressed, never takes the keys and
@@ -1167,10 +1175,19 @@ lighting of whatever profile is in use, until it is pressed again; `next` goes t
   - bindings apply to every keyboard, because the hook cannot tell keyboards apart;
   - apps running as administrator only see changed keys if rust-via also runs as administrator.
 - **Problems:** if Windows refuses the hook, the Profiles tab says so.
-- **A hook that was dropped:** Windows drops a hook that once took too long to answer, and tells nobody. So
-  every minute a new one takes the place of the old, the new one first. Keys are reported only while the
-  hook's thread waits for messages, so none is missed or seen twice. It is put off, a second at a time,
-  while a key is down that the engine did not see going down, as its repeats would look like a new press.
+- **In its own window,** too, the hook hears the keys, for [trying hotkeys](#trying-hotkeys) and the check of
+  what works. tao would ask Windows for the keys as raw input, and Windows then leaves out the hooks of that
+  same program while its window is in front. So `main.rs` has tao not ask (`DeviceEventFilter::Always`).
+- **A hook that was dropped:** Windows drops a hook that took too long to answer, and tells nobody. So the
+  hook's thread goes before all others, as AutoHotkey's does, and every minute a new hook takes the place of
+  the old, the new one first. After an answer that took 200 ms or more (Windows waits 300 ms) that happens
+  within a second or so. Keys are reported only while the thread waits for messages, so none is missed or seen
+  twice. It is put off, a second at a time, while a key is down that the engine did not see going down, as its
+  repeats would look like a new press.
+- **Whether it was dropped** is not for a program to know, says Microsoft. There is a strong sign, though: Windows
+  does not know the old hook any more when the app takes it away. Then all keys count as let go, and
+  [Does everything work here?](configurator.md#does-everything-work-here) says how often that seems to have
+  happened, and when last. The new hook takes its place either way.
 
 **Linux**
 

@@ -18,7 +18,7 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     FindWindowExW, GUITHREADINFO, GetForegroundWindow, GetGUIThreadInfo, GetWindowThreadProcessId,
-    PostMessageW, WM_INPUTLANGCHANGEREQUEST,
+    MSG, PM_REMOVE, PeekMessageW, PostMessageW, WM_INPUTLANGCHANGEREQUEST, WM_KEYFIRST, WM_KEYLAST,
 };
 use windows_sys::w;
 
@@ -327,9 +327,24 @@ fn write(key: Key, shift: bool, layout: HKL) -> Option<Letter> {
     Some(Letter { text, is_accent })
 }
 
+/// For a thread without windows.
 pub fn caps_lock() -> bool {
-    // SAFETY: a plain query; the lowest bit says whether it is on.
-    unsafe { GetKeyState(VK_CAPITAL.into()) & 1 != 0 }
+    let mut message = MSG::default();
+    // SAFETY: plain queries, and room for a message. Only messages about keys are taken, which
+    // this thread gets none of, as it has no window.
+    unsafe {
+        // What a thread knows about the keys changes only while it looks for such messages.
+        while PeekMessageW(
+            &mut message,
+            ptr::null_mut(),
+            WM_KEYFIRST,
+            WM_KEYLAST,
+            PM_REMOVE,
+        ) != 0
+        {}
+        // The lowest bit says whether it is on.
+        GetKeyState(VK_CAPITAL.into()) & 1 != 0
+    }
 }
 
 #[cfg(test)]
@@ -343,6 +358,19 @@ mod tests {
             (german.code.as_str(), german.name.as_str()),
             ("de-DE", "German (Germany)")
         );
+    }
+
+    /// Those this computer has. Nothing is switched.
+    #[test]
+    fn reads_the_layouts_of_this_computer() {
+        let all = layouts().unwrap().all;
+        for (n, layout) in all.iter().enumerate() {
+            let written = writing(layout).map(|writing| writing.len());
+            println!("layout {n}: {written:?} keys write");
+            assert!(!layout.name.is_empty());
+            assert!(written.is_none_or(|keys| keys > 30));
+        }
+        assert!(!all.is_empty());
     }
 
     #[test]

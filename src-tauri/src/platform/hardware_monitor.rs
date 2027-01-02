@@ -143,6 +143,10 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(
+        windows,
+        ignore = "listens on the computer's own network; run it by hand with --ignored"
+    )]
     fn asks_over_http() {
         let server = TcpListener::bind("127.0.0.1:0").unwrap();
         let address = server.local_addr().unwrap();

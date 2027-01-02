@@ -101,6 +101,8 @@ The status table below is the source of truth for what is done.
 | 71  | One screen light instead of two                                               | Done. See [screen-colour.md](screen-colour.md#two-that-became-one). Not tried with a real keyboard.                                                                                                                          |
 | 72  | Windows in thirds, and the right size on a display of another scale           | Done. See [profiles.md](profiles.md#moving-a-window). Not tried on real displays.                                                                                                                                            |
 | 73  | Settings that begin with the app                                              | Done. See [configurator.md](configurator.md#settings).                                                                                                                                                                       |
+| 74  | Hotkeys in the app's own window, and labels without the focus, on Windows     | Done. See [profiles.md](profiles.md#labels). Written by the documentation; not tried on Windows yet.                                                                                                                         |
+| 75  | Tests of the core that run on Windows                                         | Done. See [packaging.md](packaging.md#tests-on-windows). They have not run yet.                                                                                                                                              |
 
 ### Verified so far
 
@@ -109,7 +111,7 @@ All of this runs in Docker and on CI:
 - 876 UI unit and component tests, at about 95% statement coverage;
 - 42 Playwright end-to-end tests;
 - a standalone C test for the optional firmware extension;
-- 510 Rust unit tests;
+- 520 Rust unit tests;
 - clippy with warnings as errors for Linux and Windows;
 - Linux deb and rpm packages build.
 

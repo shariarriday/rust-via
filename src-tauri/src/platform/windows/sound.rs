@@ -358,3 +358,30 @@ fn sessions(device: &IMMDevice) -> windows::core::Result<Vec<IAudioSessionContro
         Ok(found)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    #[ignore = "asks the sound devices, and changes nothing; run it by hand with --ignored"]
+    fn reads_the_sound_of_this_computer() {
+        let outputs = sound_outputs().unwrap();
+        for (n, output) in outputs.iter().enumerate() {
+            println!("output {n}, in use: {}", output.current);
+            assert!(!output.id.is_empty() && !output.name.is_empty());
+        }
+        if !outputs.is_empty() {
+            let now = loudness().unwrap();
+            println!(
+                "{now:?}, and {} programs with sound",
+                streams().unwrap().len()
+            );
+            assert!(now.percent <= 100);
+        }
+        for id in usual_microphones().unwrap() {
+            println!("a microphone, muted: {}", is_muted(&id).unwrap());
+        }
+        println!("{:?}", microphone().unwrap());
+    }
+}

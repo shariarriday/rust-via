@@ -21,6 +21,11 @@ pub fn power(what: Power) -> Result<()> {
     }
 }
 
+/// Whether all that `Power::Sleep` can do here is to turn the screen off.
+pub fn sleep_is_screen_off() -> bool {
+    false
+}
+
 fn run(program: &str, args: &[&str]) -> Result<()> {
     let answer = background_command(program).args(args).output();
     let answer = answer.with_context(|| format!("cannot run {program}"))?;

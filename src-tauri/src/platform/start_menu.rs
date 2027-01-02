@@ -53,7 +53,7 @@ pub fn executable(manifest: &str, id: &str) -> Option<String> {
     known(path).map(|_| path.to_owned())
 }
 
-/// What `ShellExecuteW` answers. Up to 32 is an error.
+/// What `ShellExecuteExW` leaves behind. Up to 32 is an error.
 pub fn started(answer: usize) -> Result<()> {
     match answer {
         33.. => Ok(()),

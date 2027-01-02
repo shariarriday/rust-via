@@ -4,7 +4,7 @@
 use std::fs;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use anyhow::{Context as _, Error, Result, anyhow};
 use tauri::{AppHandle, Manager};
@@ -18,7 +18,7 @@ use crate::device::{Connection, DeviceInfo, Refusal, driver_for, keymap, probe};
 use crate::engine::Engine;
 use crate::lighting::{self, Lights, StripState};
 use crate::platform::{
-    self, ANY_KEYBOARD, Layouts, Loudness, Microphone, NO_KEYBOARD, Sensors, Shine, Vitals,
+    self, ANY_KEYBOARD, Dropped, Layouts, Loudness, Microphone, NO_KEYBOARD, Sensors, Shine, Vitals,
 };
 use crate::plugins::{Brief, Host};
 use crate::{lock, plugins};
@@ -177,6 +177,8 @@ struct Keys {
     watched: bool,
     /// One went down since the user asked.
     came: bool,
+    /// How often Windows seems to have stopped telling about them.
+    dropped: Option<Dropped>,
 }
 
 impl Keys {
@@ -208,11 +210,40 @@ impl Keys {
             any_keyboard: ANY_KEYBOARD,
             watched,
             came,
+            dropped: platform::dropped(),
         }
     }
 }
 
+/// What to add when Windows seems to have stopped telling about keys; nothing otherwise.
+fn about_drops(dropped: Option<Dropped>) -> String {
+    let Some(Dropped { times, last }) = dropped else {
+        return String::new();
+    };
+    let times = match times {
+        1 => "once".into(),
+        times => format!("{times} times"),
+    };
+    format!(
+        " Since the app started, Windows seems to have stopped telling it about keys {times}, the \
+         last time {}, as it may when an answer comes too late. The app has asked anew since.",
+        ago(last.elapsed())
+    )
+}
+
+fn ago(time: Duration) -> String {
+    let minutes = time.as_secs() / 60;
+    let (count, unit) = match minutes {
+        0 => return "less than a minute ago".into(),
+        1..60 => (minutes, "minute"),
+        _ => (minutes / 60, "hour"),
+    };
+    let plural = if count == 1 { "" } else { "s" };
+    format!("{count} {unit}{plural} ago")
+}
+
 fn keys(facts: &Keys) -> Found {
+    let drops = about_drops(facts.dropped);
     let from = match &facts.keyboard {
         Some(info) if !facts.any_keyboard => format!(" on the {}", info.name),
         _ => String::new(),
@@ -231,7 +262,7 @@ fn keys(facts: &Keys) -> Found {
         };
         Found::missing(needed, format!("{problem}{next}")).with(rule.map(Help::Rule))
     } else if facts.came {
-        Found::works(format!("A key press{from} has arrived."))
+        Found::works(format!("A key press{from} has arrived.{drops}"))
     } else if !facts.any_keyboard && facts.keyboard.is_none() {
         Found::missing(needed, NO_KEYBOARD)
     } else if !facts.watched {
@@ -239,7 +270,7 @@ fn keys(facts: &Keys) -> Found {
     } else {
         Found::unchecked(format!(
             "Press any key{from} now. If this line stays as it is, key presses do not reach the \
-             app: quit it and start it again."
+             app: quit it and start it again.{drops}"
         ))
     }
 }
@@ -598,6 +629,40 @@ mod tests {
             ..Keys::default()
         };
         assert_eq!(state(&keys(&idle)), State::Unused);
+    }
+
+    #[test]
+    fn says_when_windows_seems_to_have_stopped_telling_about_keys() {
+        let hours = |hours: u64| Duration::from_secs(hours * 3600);
+        for (time, text) in [
+            (Duration::from_secs(59), "less than a minute ago"),
+            (Duration::from_secs(60), "1 minute ago"),
+            (Duration::from_secs(3599), "59 minutes ago"),
+            (hours(1), "1 hour ago"),
+            (hours(50), "50 hours ago"),
+        ] {
+            assert_eq!(ago(time), text);
+        }
+        let after = |times, came| {
+            keys(&Keys {
+                changed: true,
+                any_keyboard: true,
+                watched: true,
+                came,
+                dropped: Some(Dropped {
+                    times,
+                    last: Instant::now(),
+                }),
+                ..Keys::default()
+            })
+        };
+        let again = after(1, true);
+        assert_eq!(state(&again), State::Works);
+        let told = "about keys once, the last time less than a minute ago,";
+        assert!(again.text.contains(told), "{}", again.text);
+        let waits = after(3, false);
+        assert_eq!(state(&waits), State::Unchecked);
+        assert!(waits.text.contains("about keys 3 times,"), "{}", waits.text);
     }
 
     #[test]

@@ -101,17 +101,11 @@ fn show(app: &AppHandle, view: Option<&View>) -> Result<()> {
     // Also when it goes away, so that it does not come back with what was there before.
     app.emit_to(LABEL, "overlay-shown", view)?;
     if view.is_none() {
-        return Ok(window.map_or(Ok(()), |window| window.hide())?);
+        return window.map_or(Ok(()), |window| platform::hide_overlay(&window));
     }
     let window = window.map_or_else(|| build(app), Ok)?;
     place(app, &window)?;
-    window.show()?;
-    // A window that the user keeps on top may have come above it since, and showing it again
-    // does not change that.
-    platform::bring_up(&window)?;
-    // Not sooner: on Linux there is no window to set this for before it shows.
-    window.set_ignore_cursor_events(true)?;
-    Ok(())
+    platform::show_overlay(&window)
 }
 
 fn build(app: &AppHandle) -> Result<WebviewWindow> {

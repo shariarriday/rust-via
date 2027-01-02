@@ -4,6 +4,7 @@
 //! fixed 32-byte reports. Every request gets one reply that starts with the same
 //! command id, or with 0xFF when the firmware does not know the command.
 
+mod bell;
 mod driver;
 pub mod keymap;
 mod nut65;
@@ -17,10 +18,11 @@ use anyhow::{Context, Result, anyhow, bail};
 use hidapi::{HidApi, HidDevice, HidError};
 use serde::{Deserialize, Serialize};
 
+use bell::Bell;
 pub use driver::{Backlight, KeyLights, Strip, driver_for, probe, qmk_hue};
 pub use nut65::MAX_COLORS;
 
-use crate::lock;
+use crate::{lock, platform};
 
 pub const REPORT_SIZE: usize = 32;
 /// VIA's commands for custom values, addressed by channel and id.
@@ -35,7 +37,12 @@ pub const UNHANDLED: u8 = 0xFF;
 const VIA_USAGE_PAGE: u16 = 0xFF60;
 const VIA_USAGE: u16 = 0x61;
 const REPLY_TIMEOUT: Duration = Duration::from_millis(500);
+/// How often to look for keyboards while one may be about to appear, or to let itself be opened.
 const PLUG_POLL: Duration = Duration::from_secs(1);
+/// How often to look although the system told of nothing new. Each look opens every HID device.
+const SELDOM: Duration = Duration::from_secs(30);
+/// How long a keyboard may take after the system told of it, until it can be used.
+const SETTLING: Duration = Duration::from_secs(5);
 
 pub type Report = [u8; REPORT_SIZE];
 
@@ -208,6 +215,8 @@ pub struct Connection {
     keyboard: Mutex<Option<Keyboard>>,
     /// Kept apart, so asking about keyboards never waits for a command.
     known: Mutex<Known>,
+    /// Rings when it is time to look for keyboards.
+    bell: Bell,
 }
 
 #[derive(Default)]
@@ -246,9 +255,10 @@ impl Connection {
         lock(&self.known).refusal.clone()
     }
 
-    /// Chooses the keyboard to use when several are plugged in, from the next poll on.
+    /// Chooses the keyboard to use when several are plugged in.
     pub fn prefer(&self, model: Option<Model>) {
         lock(&self.known).preferred = model;
+        self.bell.ring();
     }
 
     /// Runs several commands on one keyboard, with none in between. `None` when
@@ -266,6 +276,7 @@ impl Connection {
         if result.as_ref().is_err_and(|error| error.is::<HidError>()) {
             *current = None;
             lock(&self.known).connected = None;
+            self.bell.ring();
         }
         result.map(Some)
     }
@@ -298,7 +309,10 @@ pub struct Seen {
 /// one found and lets go when it is unplugged. Tells `on_change` what is known whenever
 /// that changes.
 pub fn watch(connection: Arc<Connection>, on_change: impl Fn(Seen) + Send + 'static) {
+    let plugged = connection.clone();
+    let told = platform::watch_plugs(move || plugged.bell.ring()).is_ok();
     thread::spawn(move || {
+        let mut settled = Instant::now() + SETTLING;
         let mut api = None;
         let mut announced = None;
         let mut refused = None;
@@ -307,13 +321,12 @@ pub fn watch(connection: Arc<Connection>, on_change: impl Fn(Seen) + Send + 'sta
                 Ok(refusal) => refusal,
                 Err(error) => Some(Refusal::new(None, &error)),
             };
-            // One that was just plugged in is often refused for a moment, until the system
-            // has settled who may use it.
-            lock(&connection.known).refusal = refusal.clone().filter(|_| refusal == refused);
+            let in_use = connection.info();
+            lock(&connection.known).refusal = complaint(&refusal, &refused, in_use.is_some());
             refused = refusal;
 
             let now = Some(Seen {
-                active: connection.info(),
+                active: in_use,
                 present: connection.present(),
                 refusal: connection.refusal(),
             });
@@ -321,13 +334,37 @@ pub fn watch(connection: Arc<Connection>, on_change: impl Fn(Seen) + Send + 'sta
                 announced = now.clone();
                 now.into_iter().for_each(&on_change);
             }
-            thread::sleep(PLUG_POLL);
+            let is_settled = refused.is_none() && Instant::now() > settled;
+            if connection.bell.wait(pause(told, is_settled)) {
+                settled = Instant::now() + SETTLING;
+            }
         }
     });
 }
 
-/// Looks for keyboards once, and connects to the best one. Returns why the best one
-/// cannot be used, when none can.
+/// What to tell about a keyboard that is refused: nothing while another one is in use. One that
+/// was just plugged in is often refused for a moment, until the system has settled who may use
+/// it, so it has to be the same as the time before.
+fn complaint(
+    now: &Option<Refusal>,
+    before: &Option<Refusal>,
+    has_keyboard: bool,
+) -> Option<Refusal> {
+    now.clone().filter(|_| now == before && !has_keyboard)
+}
+
+/// How long to wait before looking again. `told` says whether the system tells of what is
+/// plugged in, and `is_settled` that nothing is expected to change by itself.
+fn pause(told: bool, is_settled: bool) -> Duration {
+    if told && is_settled {
+        SELDOM
+    } else {
+        PLUG_POLL
+    }
+}
+
+/// Looks for keyboards once, and connects to the best one that can be used. Returns why one that
+/// comes before it cannot.
 fn look(api: &mut Option<HidApi>, connection: &Connection) -> Result<Option<Refusal>> {
     let api = match api {
         Some(api) => api,
@@ -357,7 +394,7 @@ fn look(api: &mut Option<HidApi>, connection: &Connection) -> Result<Option<Refu
 
 /// Opens the first keyboard that can be, unless that is the one in use. Opening can fail,
 /// for example without permission: then the next one is tried, and all of them again later.
-/// When none is left to use, tells why the first one cannot be opened.
+/// Tells why the first one cannot be opened, also when another can.
 fn open_best<T>(
     candidates: Vec<DeviceInfo>,
     in_use: Option<DeviceInfo>,
@@ -366,10 +403,10 @@ fn open_best<T>(
     let mut refusal = None;
     for info in candidates {
         if in_use.as_ref() == Some(&info) {
-            return (None, None);
+            break;
         }
         match open(info.clone()) {
-            Ok(keyboard) => return (Some(keyboard), None),
+            Ok(keyboard) => return (Some(keyboard), refusal),
             Err(error) => _ = refusal.get_or_insert_with(|| Refusal::new(Some(info), &error)),
         }
     }
@@ -601,14 +638,60 @@ mod tests {
         assert_eq!(refusal.reason, "no access to 1");
         assert_eq!(refusal.system, std::env::consts::OS);
 
-        // Another one works, or is in use already: nothing to complain about.
+        // Another one works, or is in use already. The first one is still wanted.
         let second = |info: DeviceInfo| match info.product_id {
             2 => Ok(2),
             _ => denied(info),
         };
-        assert_eq!(open_best(all(), None, second), (Some(2), None));
-        assert_eq!(open_best(all(), Some(keyboard(2)), denied), (None, None));
+        let first = Some(refusal);
+        assert_eq!(open_best(all(), None, second), (Some(2), first.clone()));
+        let in_use = |id| open_best(all(), Some(keyboard(id)), denied);
+        assert_eq!(in_use(2), (None, first));
+        assert_eq!(in_use(1), (None, None), "no other comes before it");
         assert_eq!(open_best(Vec::new(), None, denied), (None, None));
+    }
+
+    #[test]
+    fn complains_only_when_no_keyboard_works_and_not_at_once() {
+        let refused = |id| Some(Refusal::for_tests(Some(keyboard(id)), "no access"));
+        assert_eq!(complaint(&refused(1), &refused(1), false), refused(1));
+        assert_eq!(complaint(&refused(1), &refused(1), true), None);
+        for before in [None, refused(2)] {
+            assert_eq!(complaint(&refused(1), &before, false), None);
+        }
+        assert_eq!(complaint(&None, &None, false), None);
+    }
+
+    #[test]
+    fn looks_seldom_only_where_the_system_tells_what_is_plugged_in() {
+        assert_eq!(pause(true, true), SELDOM);
+        for (told, is_settled) in [(false, true), (true, false), (false, false)] {
+            assert_eq!(pause(told, is_settled), PLUG_POLL);
+        }
+    }
+
+    #[test]
+    fn another_choice_is_looked_at_soon() {
+        let connection = Connection::default();
+        assert!(!connection.bell.wait(Duration::ZERO));
+        connection.prefer(None);
+        assert!(connection.bell.wait(Duration::ZERO));
+    }
+
+    /// Only asks each HID device who it is, as the app does.
+    #[cfg(windows)]
+    #[test]
+    fn lists_the_keyboards_that_are_plugged_in() {
+        let mut api = HidApi::new().unwrap();
+        let found = list(&mut api).unwrap();
+        println!("{} VIA keyboards", found.len());
+        // What they are is not said.
+        assert!(
+            found
+                .iter()
+                .all(|info| !info.path.is_empty() && !info.name.is_empty())
+        );
+        assert!(list(&mut api).unwrap() == found, "not the same twice");
     }
 
     #[test]

@@ -15,7 +15,10 @@ use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::System::StationsAndDesktops::{
     GetThreadDesktop, GetUserObjectInformationW, UOI_IO,
 };
-use windows_sys::Win32::System::Threading::GetCurrentThreadId;
+use windows_sys::Win32::System::SystemInformation::GetTickCount;
+use windows_sys::Win32::System::Threading::{
+    GetCurrentThread, GetCurrentThreadId, SetThreadPriority, THREAD_PRIORITY_TIME_CRITICAL,
+};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     GetAsyncKeyState, MAPVK_VK_TO_VSC_EX, MapVirtualKeyW, VK_LBUTTON, VK_LSHIFT, VK_LWIN,
     VK_MBUTTON, VK_MENU, VK_RBUTTON, VK_RMENU, VK_RWIN, VK_SHIFT,
@@ -34,6 +37,7 @@ use crate::device::Connection;
 use crate::engine::{Engine, Press, Step};
 use crate::keys::Key;
 use crate::lock;
+use crate::platform::dropped::{is_late, note_dropped};
 use crate::platform::line::Line;
 use crate::platform::{Problem, dispatch};
 use crate::worker::Task;
@@ -76,11 +80,14 @@ pub fn watch_keys(
     problem: Problem,
 ) -> Output {
     if HOOK.set(Hook { engine, later }).is_ok() {
-        thread::spawn(move || match install() {
-            Some(hook) => watch(hook),
-            None => {
-                *lock(&problem) =
-                    Some("Key bindings are off: Windows refused to report key presses.".into());
+        thread::spawn(move || {
+            hurry();
+            match install() {
+                Some(hook) => watch(hook),
+                None => {
+                    *lock(&problem) =
+                        Some("Key bindings are off: Windows refused to report key presses.".into());
+                }
             }
         });
     }
@@ -94,6 +101,13 @@ pub fn watches_keys(_: &Engine) -> bool {
 
 pub fn can_watch_keys(_: (u16, u16)) -> Result<()> {
     Ok(())
+}
+
+/// Goes before everything else, as Windows drops a hook that answers late. AutoHotkey does the
+/// same.
+fn hurry() {
+    // SAFETY: a plain call about this very thread.
+    unsafe { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL) };
 }
 
 fn install() -> Option<HHOOK> {
@@ -135,9 +149,9 @@ fn watch(mut hook: HHOOK) {
     }
 }
 
-/// Windows drops a hook that once took too long, without a word. So a new one takes its
-/// place now and then. This thread hears about keys only while it waits for messages, so
-/// none gets past both hooks, and none is seen by both.
+/// Windows drops a hook that took too long, without a word. So a new one takes its place now
+/// and then, and soon after a late answer. This thread hears about keys only while it waits
+/// for messages, so none gets past both hooks, and none is seen by both.
 fn renew(hook: &mut HHOOK, at_any_rate: bool) -> bool {
     // A key that went down unseen has to come up first: its repeats would look new.
     if is_typing() || !at_any_rate && unseen_key_is_down() {
@@ -146,7 +160,8 @@ fn renew(hook: &mut HHOOK, at_any_rate: bool) -> bool {
     let Some(new) = install() else { return false };
     // SAFETY: the old one is used nowhere else.
     if unsafe { UnhookWindowsHookEx(mem::replace(hook, new)) } == 0 {
-        // It was gone already, and with it whatever happened to the keys held then.
+        // It seems to be gone already, and with it whatever happened to the keys held then.
+        note_dropped();
         let_go_of_all();
     }
     true
@@ -328,9 +343,7 @@ fn handle(info: &KBDLLHOOKSTRUCT, down: bool) -> bool {
         set_timer(next);
     }
     if talks {
-        // Once no key has come for a moment, see whether Windows has dropped the hook.
-        // SAFETY: moves this thread's own timer.
-        unsafe { SetTimer(ptr::null_mut(), RENEWAL.get(), RETRY, None) };
+        renew_soon();
     }
     let itself = || {
         let press = if down { Press::Down } else { Press::Up };
@@ -340,6 +353,12 @@ fn handle(info: &KBDLLHOOKSTRUCT, down: bool) -> bool {
     let handled = steps.is_some();
     carry_out(steps.unwrap_or_default());
     handled
+}
+
+/// Sees whether Windows has dropped the hook, once no key has come for a moment.
+fn renew_soon() {
+    // SAFETY: moves this thread's own timer.
+    unsafe { SetTimer(ptr::null_mut(), RENEWAL.get(), RETRY, None) };
 }
 
 /// Another program types. Some rewrite words, such as those for Vietnamese, or make another
@@ -361,10 +380,32 @@ unsafe extern "system" fn on_key(code: i32, wparam: WPARAM, lparam: LPARAM) -> L
             if down && info.dwExtraInfo != OURS {
                 meet_others(info.vkCode as u16);
             }
-        } else if handle(info, down) {
-            return 1;
+        } else {
+            let handled = handle(info, down);
+            // SAFETY: a plain query.
+            if is_late(info.time, unsafe { GetTickCount() }) {
+                renew_soon();
+            }
+            if handled {
+                return 1;
+            }
         }
     }
     // SAFETY: passes the event on unchanged, as the hook chain requires.
     unsafe { CallNextHookEx(ptr::null_mut(), code, wparam, lparam) }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// What `renew` goes by to tell a hook that was dropped.
+    #[test]
+    #[ignore = "watches the keys of the computer for an instant; run it by hand with --ignored"]
+    fn a_hook_that_is_gone_cannot_be_taken_away() {
+        let hook = install().unwrap();
+        // SAFETY: it is used nowhere else, and Windows refuses the handle the second time.
+        let taken = unsafe { [UnhookWindowsHookEx(hook), UnhookWindowsHookEx(hook)] };
+        assert!(taken[0] != 0 && taken[1] == 0);
+    }
 }

@@ -3,12 +3,10 @@
 
 use std::ops::RangeInclusive;
 use std::time::{Duration, Instant};
-use std::{ptr, slice, thread};
+use std::{io, ptr, slice, thread};
 
 use anyhow::{Result, bail, ensure};
-use windows_sys::Win32::Foundation::{
-    ERROR_ACCESS_DENIED, ERROR_INVALID_WINDOW_HANDLE, GetLastError, GlobalFree, HANDLE,
-};
+use windows_sys::Win32::Foundation::{GlobalFree, HANDLE, HWND};
 use windows_sys::Win32::Graphics::Gdi::{GetEnhMetaFileBits, SetEnhMetaFileBits};
 use windows_sys::Win32::System::DataExchange::{
     CloseClipboard, EmptyClipboard, EnumClipboardFormats, GetClipboardData, GetClipboardOwner,
@@ -18,10 +16,10 @@ use windows_sys::Win32::System::DataExchange::{
 use windows_sys::Win32::System::Memory::{
     GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock,
 };
-use windows_sys::Win32::UI::WindowsAndMessaging::{
-    SMTO_ABORTIFHUNG, SMTO_BLOCK, SendMessageTimeoutW, WM_NULL,
-};
+use windows_sys::Win32::UI::WindowsAndMessaging::{CreateWindowExW, DestroyWindow, HWND_MESSAGE};
 use windows_sys::core::w;
+
+use super::answering::answers;
 
 /// The formats, by their numbers, and what they hold.
 pub type Contents = Vec<(u32, Vec<u8>)>;
@@ -102,34 +100,69 @@ fn decode(bytes: &[u8]) -> String {
 /// Programs may hand out what they copied only when asked. Windows would wait for one that
 /// hangs, with the clipboard closed to everyone.
 fn check_owner() -> Result<()> {
-    // SAFETY: a message that does nothing, to a window that may be gone, and no longer than
-    // that. `answer` outlives the call.
-    let (answered, error) = unsafe {
-        let owner = GetClipboardOwner();
-        if owner.is_null() {
-            return Ok(());
-        }
-        let (wait, mut answer) = (SMTO_ABORTIFHUNG | SMTO_BLOCK, 0);
-        let sent = SendMessageTimeoutW(owner, WM_NULL, 0, 0, wait, 500, &mut answer);
-        (sent != 0, GetLastError())
-    };
+    // SAFETY: a plain query.
+    let owner = unsafe { GetClipboardOwner() };
     ensure!(
-        answered || [ERROR_ACCESS_DENIED, ERROR_INVALID_WINDOW_HANDLE].contains(&error),
+        owner.is_null() || answers(owner),
         "the program that has the clipboard does not answer"
     );
     Ok(())
 }
 
+/// A window that is never shown. Windows promises to take something for the clipboard only from
+/// whoever has opened it for a window.
+struct Hidden(HWND);
+
+impl Hidden {
+    fn new() -> Result<Self> {
+        let (kind, none, about) = (w!("STATIC"), ptr::null_mut(), ptr::null());
+        // SAFETY: a plain call with a class that Windows has. Nobody sends such a window
+        // anything by themselves, so it needs no message loop. `drop` takes it away.
+        let window = unsafe {
+            CreateWindowExW(
+                0,
+                kind,
+                kind,
+                0,
+                0,
+                0,
+                0,
+                0,
+                HWND_MESSAGE,
+                none,
+                none,
+                about,
+            )
+        };
+        ensure!(
+            !window.is_null(),
+            "Windows refused: {}",
+            io::Error::last_os_error()
+        );
+        Ok(Self(window))
+    }
+}
+
+impl Drop for Hidden {
+    fn drop(&mut self) {
+        // SAFETY: made by this thread, which alone has it.
+        unsafe { DestroyWindow(self.0) };
+    }
+}
+
 /// The clipboard, open for this thread and closed to everyone else.
-struct Open;
+struct Open {
+    _window: Hidden,
+}
 
 impl Open {
     fn new() -> Result<Self> {
+        let window = Hidden::new()?;
         let until = Instant::now() + Duration::from_millis(500);
         loop {
-            // SAFETY: a plain call; `drop` closes it again.
-            if unsafe { OpenClipboard(ptr::null_mut()) } != 0 {
-                return Ok(Self);
+            // SAFETY: a plain call with a window of this thread; `drop` closes it again.
+            if unsafe { OpenClipboard(window.0) } != 0 {
+                return Ok(Self { _window: window });
             }
             ensure!(
                 Instant::now() < until,
@@ -246,7 +279,7 @@ impl Open {
 
 impl Drop for Open {
     fn drop(&mut self) {
-        // SAFETY: this thread has opened it.
+        // SAFETY: this thread has opened it. Its window goes only after this.
         unsafe { CloseClipboard() };
     }
 }

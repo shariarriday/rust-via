@@ -23,6 +23,21 @@ jobs:
       - name: Run every quality gate in Docker
         run: docker compose run --rm check
 
+  windows:
+    name: Tests of the core on Windows
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+      # The build looks for the UI, which these tests do without.
+      - run: mkdir dist
+      # Without those that press keys, show windows or the like: see spec/packaging.md.
+      - run: cargo test
+        working-directory: src-tauri
+
   e2e:
     name: End-to-end UI tests (Chromium)
     runs-on: ubuntu-latest

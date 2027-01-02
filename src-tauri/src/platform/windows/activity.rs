@@ -3,6 +3,7 @@
 //! the taskbar describes itself to screen readers, progress bars included. Songs
 //! and films come from the media controls that the volume flyout shows.
 
+use std::sync::mpsc::{self, Sender};
 use std::time::Duration;
 
 use anyhow::{Context, Result};
@@ -27,6 +28,9 @@ use crate::platform::Progress;
 
 /// The main taskbar, and those on further displays.
 const TASKBARS: [PCWSTR; 2] = [w!("Shell_TrayWnd"), w!("Shell_SecondaryTrayWnd")];
+
+/// How long a player may take to say what it plays.
+const PATIENCE: Duration = Duration::from_secs(1);
 
 pub struct Watcher {
     automation: IUIAutomation,
@@ -54,7 +58,9 @@ impl Watcher {
             Ok(Self {
                 automation,
                 progress_bars,
-                sessions: Sessions::RequestAsync().and_then(|asked| asked.join()).ok(),
+                sessions: soon(|tell| {
+                    Sessions::RequestAsync()?.when(move |all| _ = tell.send(all))
+                }),
             })
         }
     }
@@ -125,6 +131,15 @@ fn program(button: &str) -> &str {
     button.rsplit_once(" - ").map_or(button, |(name, _)| name)
 }
 
+/// Asks for something, but does not wait for ever: a player that hangs never answers.
+fn soon<T>(
+    ask: impl FnOnce(Sender<windows::core::Result<T>>) -> windows::core::Result<()>,
+) -> Option<T> {
+    let (tell, told) = mpsc::channel();
+    ask(tell).ok()?;
+    told.recv_timeout(PATIENCE).ok()?.ok()
+}
+
 fn playing(session: &Session) -> windows::core::Result<Option<Progress>> {
     let info = session.GetPlaybackInfo()?;
     if info.PlaybackStatus()? != Playback::Playing {
@@ -144,11 +159,12 @@ fn playing(session: &Session) -> windows::core::Result<Option<Progress>> {
         .PlaybackRate()
         .and_then(|rate| rate.Value())
         .unwrap_or(1.0);
-    let title = session
-        .TryGetMediaPropertiesAsync()
-        .and_then(|asked| asked.join())
-        .and_then(|about| about.Title())
-        .unwrap_or_default();
+    let about = soon(|tell| {
+        let asked = session.TryGetMediaPropertiesAsync()?;
+        asked.when(move |about| _ = tell.send(about))
+    });
+    let title = about.and_then(|about| about.Title().ok());
+    let title = title.unwrap_or_default();
     Ok(played(position, since, rate, length).map(|done| Progress {
         name: title.to_string(),
         done: Some(done),
@@ -180,6 +196,23 @@ mod tests {
         assert_eq!(program("Files - 2 running windows"), "Files");
         assert_eq!(program("a - b - 1 running window"), "a - b");
         assert_eq!(program("Files"), "Files");
+    }
+
+    #[test]
+    fn does_not_wait_for_a_player_that_hangs() {
+        let answers = |tell: Sender<_>| {
+            _ = tell.send(Ok(1));
+            Ok(())
+        };
+        assert_eq!(soon(answers), Some(1));
+        // It could still answer.
+        let mut kept = None;
+        let hangs = |tell: Sender<windows::core::Result<i32>>| {
+            kept = Some(tell);
+            Ok(())
+        };
+        assert_eq!(soon(hangs), None);
+        assert!(kept.is_some());
     }
 
     #[test]

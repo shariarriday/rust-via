@@ -623,7 +623,10 @@ mod tests {
         button.hold(None);
         go_on.send(()).unwrap();
         assert!(asks.recv().unwrap(), "muted as soon as it can be");
-        go_on.send(()).unwrap();
+        // It may be asked once more, when the app quits before that is done.
+        for _ in 0..2 {
+            go_on.send(()).unwrap();
+        }
         button.close();
         assert!(fake.muted("a"));
     }

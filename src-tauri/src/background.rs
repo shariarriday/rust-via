@@ -630,6 +630,14 @@ mod tests {
     use crate::plugins::{self, Context, Host, SCREEN_LIGHT};
     use crate::screen::ScreenLight;
 
+    /// What plugins get to know. The screen light sees no real screen.
+    fn context() -> Context {
+        Context {
+            displays: Displays::for_tests(),
+            ..Context::default()
+        }
+    }
+
     /// One with a folder of its own, and what it types.
     fn begin(
         name: &str,
@@ -647,7 +655,7 @@ mod tests {
             file: Mutex::new(file),
             engine: Arc::default(),
             lights: Lights::start(dir.join("lights.json"), Arc::default()),
-            follower: Follower::start(Displays::default(), |_, _| {}),
+            follower: Follower::start(Displays::for_tests(), |_, _| {}),
             status: Mutex::default(),
             keys_problem: Problem::default(),
             worker: Worker::start(
@@ -831,7 +839,7 @@ mod tests {
             dir.join("plugins"),
             dir.join("plugins.json"),
             background.lights.clone(),
-            Context::default,
+            context,
         );
         let unite = |anyway| unite_screen_light(&background, &host, anyway).unwrap();
 
@@ -881,7 +889,7 @@ mod tests {
                 dir.join("plugins"),
                 dir.join("plugins.json"),
                 background.lights.clone(),
-                Context::default,
+                context,
             )
         };
         let apart = |host: &Host| {

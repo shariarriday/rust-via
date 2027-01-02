@@ -13,7 +13,6 @@ use std::env;
 use std::path::Path;
 
 use anyhow::{Context, Result, bail};
-use tauri::WebviewWindow;
 
 use super::on_wayland;
 use crate::actions::{Move, Turn};
@@ -169,11 +168,6 @@ pub fn raise(app: &Program, choose: impl FnOnce(&Windows) -> Option<Go>) -> Resu
     };
     desktop.go(go)?;
     Ok(true)
-}
-
-/// Only Windows needs this: a window manager puts a window on top as it appears.
-pub fn bring_up(_: &WebviewWindow) -> Result<()> {
-    Ok(())
 }
 
 /// The display that the window in front is on, if the desktop tells.

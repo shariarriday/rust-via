@@ -120,3 +120,17 @@ pub fn clock() -> Clock {
         minute: now.wMinute as u8,
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reads_whether_somebody_is_there() {
+        let away = Presence::new().read();
+        println!("{away:?}, and {:?}", clock());
+        assert!(away.idle.is_some());
+        let now = clock();
+        assert!((1..=12).contains(&now.month) && (1..=31).contains(&now.day));
+    }
+}

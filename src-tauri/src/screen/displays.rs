@@ -41,6 +41,14 @@ struct Ask {
 pub struct Displays(Arc<OnceLock<Sender<Ask>>>);
 
 impl Displays {
+    /// Ones that are black, so that no test reads the screen of whoever runs it.
+    #[cfg(test)]
+    pub fn for_tests() -> Self {
+        let black = || Ok(vec![[0; 3]; COLUMNS * HALF * 2]);
+        let ask = start(move |_| Ok(Box::new(black)));
+        Self(Arc::new(OnceLock::from(ask)))
+    }
+
     /// Colours spread over a display, row by row: what it shows now, or what somebody else saw
     /// less than `fresh` ago. There can be more of it than was asked for, above.
     pub fn look(&self, display: usize, part: Part, fresh: Duration) -> Result<Vec<Rgb>> {

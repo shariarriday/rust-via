@@ -17,9 +17,9 @@ client is `src/lib/via/`, the Rust transport is in `src-tauri/src/device/`, and 
   for this one. Other reports are skipped. With no matching reply within 500 ms the request fails.
 - **One request at a time:** the core's `Connection` holds a lock for each request and reply, so
   the UI and the background service never interleave.
-- **Connection:** the core polls for keyboards every second and connects to the first one that
-  opens. A failed HID read or write drops the connection, so the next poll opens the keyboard
-  again; this also covers a quick replug on the same path. Unplugging is noticed on the next poll.
+- **Connection:** the core [looks for keyboards](architecture.md#finding-keyboards) when the system tells of
+  something new, and connects to the first one that opens. A failed HID read or write drops the connection,
+  and the core looks at once and opens the keyboard again; this also covers a quick replug on the same path.
 - **Cable only:** the NUT65 also works over Bluetooth and 2.4 GHz, but VIA is only reachable over
   the USB cable, and the connect screen says so.
 

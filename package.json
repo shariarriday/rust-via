@@ -21,6 +21,7 @@
     "verify": "npm run lint && npm run check && npm run test:coverage && npm run build && npm run test:bar && npm run verify:rust",
     "test:bar": "cc -std=c11 -Wall -Wextra -Werror firmware/nut65/test.c -o /tmp/nut65-bar-test && /tmp/nut65-bar-test",
     "tauri": "tauri",
+    "build:windows-tests": "sh docker/windows-tests.sh",
     "verify:rust": "cd src-tauri && cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo clippy --all-targets --target x86_64-pc-windows-gnu -- -D warnings && cargo test"
   },
   "devDependencies": {

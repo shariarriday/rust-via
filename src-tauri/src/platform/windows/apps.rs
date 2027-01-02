@@ -46,11 +46,11 @@ pub fn listed_apps() -> Result<Vec<App>> {
 }
 
 pub fn launch(app: &App) -> Result<()> {
-    in_shell(|| start(&app.start))?
+    start(&app.start)
 }
 
 /// Does something in a thread of its own, set up as the shell's objects ask for.
-fn in_shell<T: Send>(work: impl FnOnce() -> T + Send) -> Result<T> {
+pub(super) fn in_shell<T: Send>(work: impl FnOnce() -> T + Send) -> Result<T> {
     let work = || {
         // SAFETY: the thread is new and ends right after, and `work` keeps no object.
         let begun = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
@@ -196,4 +196,35 @@ unsafe fn taken(text: PWSTR) -> String {
 fn text(buffer: &[u16]) -> String {
     let end = buffer.iter().position(|&unit| unit == 0);
     String::from_utf16_lossy(&buffer[..end.unwrap_or(buffer.len())])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::platform::installed_apps;
+
+    /// Reads the Start menu of this computer, and prints only how much there is.
+    #[test]
+    fn lists_the_apps_of_the_start_menu() {
+        let listed = listed_apps().unwrap();
+        let known = listed.iter().filter(|app| app.program.is_some()).count();
+        let store = |app: &&App| app.start.starts_with("shell:");
+        let store = listed.iter().filter(store).count();
+        println!(
+            "{} apps, {store} of them from the Store, and the programs of {known}",
+            listed.len()
+        );
+        assert!(known > 0);
+        for app in &listed {
+            assert!(!app.name.is_empty() && !app.start.is_empty());
+            let program = app.program.as_deref().unwrap_or_default();
+            assert!(
+                !program.contains(['\\', '/', '\0']),
+                "a path and not a name"
+            );
+        }
+        let shown = installed_apps().unwrap();
+        println!("{} in the list", shown.len());
+        assert!(!shown.is_empty() && shown.len() <= listed.len());
+    }
 }

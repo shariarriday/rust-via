@@ -46,6 +46,8 @@ pub enum Now {
     },
     Lights(bool),
     Awake(bool),
+    /// That of the computer, where sending it to sleep does no more.
+    ScreenOff,
     /// The window in front stays above the others.
     OnTop(bool),
     /// Which of several places a window has now.
@@ -80,6 +82,7 @@ impl fmt::Display for Now {
             Self::Lights(on) => write!(f, "Keyboard lights {}", word(on)),
             Self::Awake(true) => write!(f, "Staying awake"),
             Self::Awake(false) => write!(f, "May go to sleep again"),
+            Self::ScreenOff => write!(f, "Screen off"),
             Self::OnTop(true) => write!(f, "Stays on top"),
             Self::OnTop(false) => write!(f, "No longer on top"),
             Self::Placed(now) => write!(f, "{now}"),
@@ -275,6 +278,7 @@ mod tests {
             (Now::Microphone { muted: true }, "Microphone muted"),
             (Now::Lights(false), "Keyboard lights off"),
             (Now::Awake(true), "Staying awake"),
+            (Now::ScreenOff, "Screen off"),
             (Now::OnTop(true), "Stays on top"),
             (Now::OnTop(false), "No longer on top"),
             (placed(true), "Right two thirds"),

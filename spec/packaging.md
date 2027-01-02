@@ -44,14 +44,44 @@ Keeping it off the host keeps builds fast on Windows hosts. The entrypoint reins
 The e2e suite (`docker compose run --rm e2e`) drives the browser build in Chromium: the connect
 screen, the demo keyboard and the main flows.
 
+### Tests on Windows
+
+`docker compose run --rm dev npm run build:windows-tests` builds the core's tests for Windows and puts them in
+`windows-tests/`: `rust-via-tests.exe`, and `WebView2Loader.dll`, which has to stay beside it. Nothing is
+installed for it. To run them on a Windows computer:
+
+- **`rust-via-tests.exe`** runs the default tests, which disturb nobody. With `--nocapture` they say what they
+  found.
+- **`rust-via-tests.exe --ignored --list`** lists the others, and **`--ignored --exact <name>`** runs one of them.
+- **Never a bare `--ignored`:** it runs all of those at once. They watch the keys for an instant, show a tiny
+  window, start programs, use the clipboard, change the brightness, ask the sound devices and listen on the
+  computer's own network.
+
+What the default tests do on the computer they run on:
+
+- **They read:** how many apps the Start menu has and how many windows are open, whether an app is in front, and
+  whether their names can be told; whether the desktop answers; the keyboard layouts; the size, place and scale
+  of the displays; which HID devices there are, by asking each who it is, as the app does; the loads and
+  temperatures; how long nobody has used the computer, and whether it is locked; the time; and how the computer
+  sleeps.
+- **They say** only numbers, sizes and yes or no: no names of programs, windows, keyboards, displays or people,
+  and no paths. Only one that fails may name its own temporary folder, which has the name of the user in it.
+- **They write** only to folders of their own in the temporary folder, and remove them.
+- **They never** press or watch keys, show a window, look at the screen, listen, use the clipboard or the
+  network, start a program, change a setting, or send anything to a keyboard's lights or keymap.
+
+New tests have to keep to that: whatever a user at the computer could notice, or would want to be asked about,
+is `#[ignore]`d, with the reason.
+
 ## CI (`.github/workflows/ci.yml`)
 
-It runs on pushes to `main` and on pull requests, in two jobs:
+It runs on pushes to `main` and on pull requests, in three jobs:
 
 - **verify:** builds the image and runs `check`;
+- **windows:** runs the [core's tests on Windows](#tests-on-windows), without Docker;
 - **e2e:** runs Playwright, and uploads the report when it fails.
 
-Both use the same Docker setup as local development.
+The others use the same Docker setup as local development.
 
 ## Releases (`.github/workflows/release.yml`)
 

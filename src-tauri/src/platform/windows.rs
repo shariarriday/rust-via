@@ -34,6 +34,8 @@ mod clipboard;
 mod desktop;
 mod hook;
 mod language;
+mod overlay;
+mod plugs;
 mod power;
 mod presence;
 mod sensors;
@@ -44,12 +46,12 @@ pub use apps::{Start, launch, listed_apps};
 pub use audio::Recording;
 pub use brightness::{display_in_front, panel_of};
 pub use clipboard::{Clipboard, Contents, clipboard_in_reach};
-pub use desktop::{
-    Foreground, app_in_front, bring_up, can_raise, keep_on_top, place_window, raise, start,
-};
+pub use desktop::{Foreground, app_in_front, can_raise, keep_on_top, place_window, raise, start};
 pub use hook::{can_watch_keys, watch_keys, watches_keys};
 pub use language::{Languages, caps_lock, composes, layouts, legends, use_layout, writing};
-pub use power::{Awake, power};
+pub use overlay::{hide_overlay, show_overlay};
+pub use plugs::watch_plugs;
+pub use power::{Awake, power, sleep_is_screen_off};
 pub use presence::{Presence, clock};
 pub use sensors::{CPU_TEMPERATURE_HELP, Sensors};
 pub use sound::{
@@ -353,5 +355,53 @@ impl Drop for Capture {
             DeleteDC(self.memory);
             ReleaseDC(ptr::null_mut(), self.screen);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use windows_sys::Win32::Foundation::POINT;
+    use windows_sys::Win32::Graphics::Gdi::{MONITOR_DEFAULTTONULL, MonitorFromPoint};
+    use windows_sys::Win32::UI::HiDpi::{
+        DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, GetDpiForMonitor, MDT_EFFECTIVE_DPI,
+        SetThreadDpiAwarenessContext,
+    };
+
+    use super::*;
+
+    /// The displays of this computer, and how large Windows draws on each.
+    #[test]
+    fn reads_the_displays() {
+        // SAFETY: a plain call about this thread only. As the app does, it asks for real pixels.
+        unsafe { SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
+        let all = screens().unwrap();
+        for Screen {
+            display,
+            area,
+            usable,
+        } in &all
+        {
+            let (mut dpi, mut same) = (0, 0);
+            let corner = POINT {
+                x: area.x,
+                y: area.y,
+            };
+            // SAFETY: plain queries, which fill in two numbers.
+            unsafe {
+                let monitor = MonitorFromPoint(corner, MONITOR_DEFAULTTONULL);
+                GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &mut dpi, &mut same);
+            }
+            println!("a display at {area:?}, usable {usable:?}, {dpi} dpi");
+            assert!(
+                !display.name.contains(['\\', '\0']),
+                "a path and not a name"
+            );
+            assert!((96..=480).contains(&dpi));
+            assert!(usable.width > 0 && usable.width <= area.width);
+            assert!(usable.height > 0 && usable.height <= area.height);
+        }
+        let primary: Vec<_> = all.iter().filter(|screen| screen.display.primary).collect();
+        assert_eq!(primary.len(), 1);
+        assert_eq!((primary[0].area.x, primary[0].area.y), (0, 0));
     }
 }

@@ -4,8 +4,8 @@
 //!   `can_watch_keys`, for whether it does and could; `untypable`, for what it cannot type;
 //!   and the `Clipboard`, with all its `Contents`, and whether it is `clipboard_in_reach`;
 //! - windows: `Foreground`, `app_in_front`, `raise`, and `can_raise` where that does
-//!   anything; `start`, `place_window` and `keep_on_top`, and `bring_up`
-//!   for one of this app;
+//!   anything; `start`, `place_window` and `keep_on_top`; `show_overlay` and
+//!   `hide_overlay` for one of this app;
 //! - apps: `listed_apps`, and `launch`, which takes their `Start`;
 //! - the screen: `monitors`, `Capture`, and for its brightness `display_in_front` and
 //!   `panel_of`;
@@ -14,8 +14,10 @@
 //! - the microphone: `microphone`, `turn_microphone`, and for a certain one
 //!   `usual_microphones`, `is_muted` and `mute_microphone`;
 //! - the end: `on_ending`, on Linux only;
+//! - what is plugged in: `watch_plugs`;
 //! - the computer: `Sensors`, `Watcher` for what is under way, `Alerts` for programs
-//!   that want attention, `Presence`, `clock`, `power`, `Awake` and `on_wayland`;
+//!   that want attention, `Presence`, `clock`, `power`, `sleep_is_screen_off`, `Awake` and
+//!   `on_wayland`;
 //! - what keys write: `Languages`, `layouts`, `use_layout`, `writing`, `legends` and
 //!   `caps_lock`.
 
@@ -29,7 +31,7 @@ use std::time::{Duration, Instant};
 use anyhow::{Context as _, Error, Result, anyhow, ensure};
 use serde::Serialize;
 
-use crate::actions::{self, Act, Turn};
+use crate::actions::{self, Act, Power, Switch, Turn};
 use crate::engine::Step;
 use crate::lock;
 use crate::macros::Fill;
@@ -59,6 +61,8 @@ use app_sound::program_behind;
 pub use app_sound::{app_loudness, set_app_volume};
 mod audio;
 pub use audio::Audio;
+mod dropped;
+pub use dropped::{Dropped, dropped};
 mod brightness;
 pub use brightness::{Shine, brightness_now, change_brightness, read_brightness};
 
@@ -355,6 +359,16 @@ pub fn act(act: Act, report: impl FnOnce(&Error) + Send + 'static) -> Result<Opt
         Act::Language(name) => switch_layout(&name)?,
         Act::Window(to) => place_window(to)?,
         Act::OnTop(turn) => keep_on_top_now(turn)?,
+        Act::System(Power::Sleep) if sleep_is_screen_off() => {
+            // Later, so that the label can be read that says what happens.
+            thread::spawn(move || {
+                if let Err(error) = power(Power::Sleep) {
+                    report(&error);
+                }
+            });
+            // Otherwise this app itself would keep the computer from sleeping after that.
+            return Ok(Some(Act::Toggle(Switch::Awake, Turn::Off)));
+        }
         Act::System(what) => power(what)?,
         act => return Ok(Some(act)),
     }
@@ -504,6 +518,7 @@ mod tests {
     use super::*;
 
     #[test]
+    #[cfg_attr(windows, ignore = "starts programs; run it by hand with --ignored")]
     fn hears_about_commands_that_do_not_work() {
         let (tell, told) = mpsc::channel();
         let run = |command: &str| {
@@ -525,6 +540,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(windows, ignore = "starts programs; run it by hand with --ignored")]
     fn does_not_wait_for_a_command() {
         let begun = Instant::now();
         run("sleep 3".into(), |_| ()).unwrap();

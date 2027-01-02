@@ -346,8 +346,13 @@ mod tests {
 
     #[test]
     fn the_example_can_be_used() {
-        let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("../examples/plugins/clock");
+        // Part of the test program, which may run on another computer than it was built on.
+        let about = include_str!("../../../examples/plugins/clock/plugin.json");
+        let folder = std::env::temp_dir().join(format!("rust-via-example-{}", std::process::id()));
+        fs::create_dir_all(&folder).unwrap();
+        fs::write(folder.join("plugin.json"), about).unwrap();
         let clock = load(&folder).unwrap().manifest();
+        fs::remove_dir_all(folder).unwrap();
         assert_eq!((clock.id.as_str(), clock.fields.len()), ("clock", 2));
     }
 

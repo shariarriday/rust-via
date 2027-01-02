@@ -46,6 +46,7 @@ It targets Windows and Linux. It should stay easy to extend to other VIA keyboar
 | UI in a browser, demo keyboard                   | `docker compose up ui`, then <http://localhost:5173> |
 | Shell with Node and Rust                         | `docker compose run --rm dev`                        |
 | Rust only (inside `dev`)                         | `npm run verify:rust`                                |
+| Tests for Windows, to run there (inside `dev`)   | `npm run build:windows-tests`                        |
 | Linux packages (inside `dev`)                    | `npx tauri build --bundles deb,rpm`                  |
 | Format (inside `dev`)                            | `npm run format`, and `cargo fmt` in `src-tauri/`    |
 

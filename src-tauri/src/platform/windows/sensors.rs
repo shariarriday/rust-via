@@ -231,7 +231,28 @@ fn gpu_temperature() -> Option<f32> {
 
 #[cfg(test)]
 mod tests {
+    use std::thread;
+
     use super::*;
+
+    /// Only asks Windows, and not LibreHardwareMonitor, which would take the network.
+    #[test]
+    fn reads_loads_and_temperatures() {
+        let counters = Counters::open().unwrap();
+        thread::sleep(Duration::from_millis(300));
+        let (cpu, gpu, zone) = counters.read();
+        println!("loads: processor {cpu:?}, graphics card {gpu:?}");
+        println!(
+            "degrees: zone {zone:?}, graphics card {:?}",
+            gpu_temperature()
+        );
+        let is_percent = |load: f32| (0.0..=100.0).contains(&load);
+        assert!(cpu.is_some_and(is_percent));
+        assert!(gpu.is_none_or(is_percent));
+        for degrees in [zone, gpu_temperature()].into_iter().flatten() {
+            assert!((1.0..150.0).contains(&degrees), "{degrees}");
+        }
+    }
 
     #[test]
     fn adds_up_programs_and_takes_the_busiest_part() {

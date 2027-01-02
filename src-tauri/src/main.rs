@@ -206,6 +206,9 @@ fn main() {
             tauri_plugin_autostart::MacosLauncher::LaunchAgent,
             Some(vec![HIDDEN_ARG]),
         ))
+        // Otherwise tao asks Windows for the keys as raw input, and a program that does so hears
+        // nothing from its own keyboard hook while its window has the keys.
+        .device_event_filter(tauri::DeviceEventFilter::Always)
         .manage(connection.clone())
         .manage(commands::Unsaved::default())
         .invoke_handler(tauri::generate_handler![
